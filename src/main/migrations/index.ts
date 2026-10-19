@@ -15,7 +15,30 @@ const migrations: Migration[] = [
   }
 ]
 
+function validateMigrationRegistrations(): void {
+  const registeredVersions = new Set<number>()
+  let previousVersion = 0
+
+  for (const migration of migrations) {
+    if (!Number.isInteger(migration.version) || migration.version <= 0) {
+      throw new Error(`Invalid migration version ${migration.version}; versions must be positive integers`)
+    }
+    if (registeredVersions.has(migration.version)) {
+      throw new Error(`Duplicate migration version ${migration.version}`)
+    }
+    if (migration.version <= previousVersion) {
+      throw new Error('Migration versions must be registered in strictly increasing order')
+    }
+
+    registeredVersions.add(migration.version)
+    previousVersion = migration.version
+  }
+}
+
 export function runMigrations(database: DatabaseSync): number {
+  validateMigrationRegistrations()
+  const latestMigrationVersion = migrations[migrations.length - 1]?.version ?? 0
+
   database.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY,
@@ -28,6 +51,13 @@ export function runMigrations(database: DatabaseSync): number {
     .prepare('SELECT version FROM schema_migrations')
     .all() as Array<{ version: number }>
   const appliedVersions = new Set(appliedRows.map((row) => row.version))
+  const appliedSchemaVersion = Math.max(0, ...appliedVersions)
+
+  if (appliedSchemaVersion > latestMigrationVersion) {
+    throw new Error(
+      `Database schema version ${appliedSchemaVersion} is newer than the highest bundled migration ${latestMigrationVersion}`
+    )
+  }
 
   for (const migration of migrations) {
     if (appliedVersions.has(migration.version)) {

@@ -4,17 +4,15 @@ import { closeDatabase, initializeDatabase } from './database'
 
 app.setName('IMS Local')
 
+const hasSingleInstanceLock = app.requestSingleInstanceLock()
+
 async function loadRenderer(window: BrowserWindow): Promise<void> {
   const developmentUrl = process.env.ELECTRON_RENDERER_URL
 
-  try {
-    if (developmentUrl) {
-      await window.loadURL(developmentUrl)
-    } else {
-      await window.loadFile(join(__dirname, '../renderer/index.html'))
-    }
-  } catch (error) {
-    console.error('Failed to load renderer:', error)
+  if (developmentUrl) {
+    await window.loadURL(developmentUrl)
+  } else {
+    await window.loadFile(join(__dirname, '../renderer/index.html'))
   }
 }
 
@@ -36,7 +34,13 @@ function createWindow(): void {
     mainWindow.show()
   })
 
-  void loadRenderer(mainWindow)
+  void loadRenderer(mainWindow).catch((error: unknown) => {
+    console.error('Failed to load renderer:', error)
+    if (!mainWindow.isDestroyed()) {
+      mainWindow.destroy()
+    }
+    app.exit(1)
+  })
 }
 
 async function startApplication(): Promise<void> {
@@ -52,21 +56,42 @@ async function startApplication(): Promise<void> {
   })
 }
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit()
-  }
-})
+if (hasSingleInstanceLock) {
+  app.on('second-instance', () => {
+    const mainWindow = BrowserWindow.getAllWindows()[0]
 
-app.on('before-quit', () => {
-  try {
-    closeDatabase()
-  } catch (error) {
-    console.error('Failed to close SQLite database:', error)
-  }
-})
+    if (!mainWindow) {
+      if (app.isReady()) {
+        createWindow()
+      }
+      return
+    }
 
-void startApplication().catch((error: unknown) => {
-  console.error('Failed to start IMS Local:', error)
-  app.exit(1)
-})
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore()
+    }
+    mainWindow.show()
+    mainWindow.focus()
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit()
+    }
+  })
+
+  app.on('before-quit', () => {
+    try {
+      closeDatabase()
+    } catch (error) {
+      console.error('Failed to close SQLite database:', error)
+    }
+  })
+
+  void startApplication().catch((error: unknown) => {
+    console.error('Failed to start IMS Local:', error)
+    app.exit(1)
+  })
+} else {
+  app.quit()
+}
