@@ -1,5 +1,5 @@
 appId: com.ims.local
-productName: IMS Local
+productName: 货品管理
 asar: true
 directories:
   output: release

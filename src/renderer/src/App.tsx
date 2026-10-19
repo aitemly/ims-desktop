@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { APP_DISPLAY_NAME } from '../../shared/app-info'
 import type { Goods } from '../../shared/goods'
 import { GoodsForm } from './components/GoodsForm'
 import { GoodsGrid } from './components/GoodsGrid'
@@ -243,7 +244,7 @@ function App() {
               <span><Icon name="check" /> 数据保存在本机</span>
             </footer>
           </section>
-          <p className="workspace-note">IMS Local <span>·</span> 简单管理，专注货品</p>
+          <p className="workspace-note">{APP_DISPLAY_NAME} <span>·</span> 简单管理，专注货品</p>
         </main>
       </div>
 

@@ -1,10 +1,12 @@
 import { app, BrowserWindow } from 'electron'
 import { join } from 'node:path'
+import { APP_DISPLAY_NAME } from '../shared/app-info'
+import { configureAboutPanel, configureAppDisplay } from './app-display'
 import { closeDatabase, initializeDatabase } from './database'
 import { handleGoodsImageProtocol, registerGoodsImageScheme } from './goods-images'
 import { registerGoodsHandlers } from './goods'
 
-app.setName('IMS Local')
+configureAppDisplay()
 registerGoodsImageScheme()
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock()
@@ -21,6 +23,7 @@ async function loadRenderer(window: BrowserWindow): Promise<void> {
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
+    title: APP_DISPLAY_NAME,
     width: 1000,
     height: 700,
     show: false,
@@ -48,6 +51,7 @@ function createWindow(): void {
 
 async function startApplication(): Promise<void> {
   await app.whenReady()
+  configureAboutPanel()
   const databaseInfo = initializeDatabase()
   console.log(`SQLite initialized at ${databaseInfo.filePath} (schema v${databaseInfo.schemaVersion})`)
   handleGoodsImageProtocol()

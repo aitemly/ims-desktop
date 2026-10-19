@@ -1,4 +1,6 @@
-# IMS Local
+# 货品管理
+
+应用、安装包、窗口和“关于”信息显示为“货品管理”。内部包名 `ims-local`、应用标识 `com.ims.local` 保持不变；用户数据和会话目录继续使用 `appData/IMS Local`，数据库及图片无需迁移。
 
 ## Planned Features
 
