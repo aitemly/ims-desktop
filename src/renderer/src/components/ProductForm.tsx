@@ -148,24 +148,31 @@ export function ProductForm({ product, onClose, onSaved }: ProductFormProps) {
 
         <div className="dialog-body">
           <section className="form-image">
-            <ProductThumb url={displayedImage} alt="主图预览" className="preview" />
-            <div className="form-image-actions">
-              <button type="button" className="button" onClick={() => fileInputRef.current?.click()}>
-                {displayedImage ? '更换主图' : '选择主图'}
-              </button>
-              {displayedImage && (
+            <button
+              type="button"
+              className="form-image-picker"
+              title={displayedImage ? '点击更换主图' : '点击上传主图'}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <ProductThumb url={displayedImage} alt="主图预览" className="preview" />
+              <span className={`picker-hint${displayedImage ? '' : ' always'}`}>
+                {displayedImage ? '更换图片' : '点击上传图片'}
+              </span>
+            </button>
+            {displayedImage && (
+              <div className="form-image-actions">
                 <button type="button" className="link-button danger" onClick={handleRemoveImage}>
                   移除
                 </button>
-              )}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept={IMAGE_ACCEPT}
-                hidden
-                onChange={(event) => handleImageChange(event.target.files?.[0])}
-              />
-            </div>
+              </div>
+            )}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={IMAGE_ACCEPT}
+              hidden
+              onChange={(event) => handleImageChange(event.target.files?.[0])}
+            />
           </section>
 
           <section className="form-fields">
