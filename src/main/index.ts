@@ -1,0 +1,61 @@
+import { app, BrowserWindow } from 'electron'
+import { join } from 'node:path'
+
+app.setName('IMS Local')
+
+async function loadRenderer(window: BrowserWindow): Promise<void> {
+  const developmentUrl = process.env.ELECTRON_RENDERER_URL
+
+  try {
+    if (developmentUrl) {
+      await window.loadURL(developmentUrl)
+    } else {
+      await window.loadFile(join(__dirname, '../renderer/index.html'))
+    }
+  } catch (error) {
+    console.error('Failed to load renderer:', error)
+  }
+}
+
+function createWindow(): void {
+  const mainWindow = new BrowserWindow({
+    width: 1000,
+    height: 700,
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show()
+  })
+
+  void loadRenderer(mainWindow)
+}
+
+async function startApplication(): Promise<void> {
+  await app.whenReady()
+  createWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+    }
+  })
+}
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit()
+  }
+})
+
+void startApplication().catch((error: unknown) => {
+  console.error('Failed to start IMS Local:', error)
+  app.exit(1)
+})
