@@ -5,3 +5,62 @@
 - Record product information
 - Import and export Excel
 - Export PDF
+
+## 技术栈
+
+- Electron + React + TypeScript
+- electron-vite
+- SQLite（Electron 内置 Node.js 的 `node:sqlite`）
+- electron-builder
+
+## 环境要求
+
+- Node.js 24 LTS
+- npm
+- 推荐使用 fnm 管理 Node.js 版本
+
+## 安装与开发
+
+```bash
+fnm use
+npm install
+npm run dev
+```
+
+常用命令：
+
+```bash
+npm run typecheck
+npm run build
+npm run start
+```
+
+`build` 会先执行类型检查，再构建主进程、预加载脚本和渲染进程。`start` 使用生产构建启动应用。
+
+## SQLite
+
+应用启动时会在 `app.getPath('userData')/ims-local.db` 创建数据库，启用外键和 WAL，并执行尚未应用的迁移。
+
+macOS 默认路径为：
+
+```text
+~/Library/Application Support/IMS Local/ims-local.db
+```
+
+当前仅包含迁移记录和应用内部元数据，不包含商品等业务表。数据库初始化失败会阻止应用启动。
+
+## 打包
+
+```bash
+npm run dist:mac
+npm run dist:win
+npm run dist:linux
+```
+
+- macOS：DMG、ZIP
+- Windows：NSIS
+- Linux：AppImage
+
+安装包输出到 `release/`。应在目标平台或配置好的 CI 环境构建对应安装包；当前初始化只在 macOS 上验证 DMG 和 ZIP。
+
+本次不包含代码签名和 Apple 公证。未签名、未公证的 macOS 应用可能受到 Gatekeeper 限制，正式分发前需要配置签名与公证。

@@ -1,0 +1,21 @@
+appId: com.ims.local
+productName: IMS Local
+asar: true
+directories:
+  output: release
+files:
+  - out/**
+mac:
+  category: public.app-category.productivity
+  target:
+    - dmg
+    - zip
+win:
+  target:
+    - nsis
+linux:
+  target:
+    - AppImage
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
