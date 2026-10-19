@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
 import type { Product } from '../../../shared/products'
 import { ColorSwatch, ProductThumb } from './ProductVisuals'
+import { Icon } from './Icon'
 
 interface ProductTableProps {
   products: Product[]
@@ -10,8 +11,12 @@ interface ProductTableProps {
 
 const SUMMARY_SWATCH_LIMIT = 6
 
+function formatDate(value: string): string {
+  return new Date(value).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
+}
+
 function formatTime(value: string): string {
-  return new Date(value).toLocaleString('zh-CN', { hour12: false })
+  return new Date(value).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
 }
 
 export function ProductTable({ products, onEdit, onDelete }: ProductTableProps) {
@@ -28,14 +33,14 @@ export function ProductTable({ products, onEdit, onDelete }: ProductTableProps) 
   }
 
   return (
-    <table className="product-table">
+    <table className="product-table" aria-label="商品列表">
       <thead>
         <tr>
           <th className="col-toggle" aria-label="展开" />
           <th className="col-image">主图</th>
-          <th>名称</th>
+          <th>商品名称</th>
           <th>货号</th>
-          <th>SKU</th>
+          <th>SKU 规格</th>
           <th>更新时间</th>
           <th className="col-actions">操作</th>
         </tr>
@@ -53,20 +58,30 @@ export function ProductTable({ products, onEdit, onDelete }: ProductTableProps) 
                     type="button"
                     className="icon-button"
                     aria-expanded={expanded}
-                    aria-label={expanded ? '收起 SKU' : '展开 SKU'}
+                    aria-controls={`sku-detail-${product.id}`}
+                    aria-label={`${expanded ? '收起' : '展开'} ${product.name} 的 SKU`}
                     onClick={() => toggle(product.id)}
                   >
-                    {expanded ? '▾' : '▸'}
+                    <Icon name="chevron" />
                   </button>
                 </td>
                 <td className="col-image">
                   <ProductThumb url={product.imageUrl} alt={product.name} className="small" />
                 </td>
                 <td className="cell-name">{product.name}</td>
-                <td className="mono">{product.articleNumber}</td>
                 <td>
-                  <button type="button" className="sku-summary" onClick={() => toggle(product.id)}>
-                    <span>{product.skus.length} 个</span>
+                  <span className="mono article-badge">{product.articleNumber}</span>
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    className="sku-summary"
+                    aria-expanded={expanded}
+                    aria-controls={`sku-detail-${product.id}`}
+                    aria-label={`${product.name}，${product.skus.length} 个 SKU`}
+                    onClick={() => toggle(product.id)}
+                  >
+                    <span>{product.skus.length} 个规格</span>
                     <span className="swatch-row">
                       {product.skus.slice(0, SUMMARY_SWATCH_LIMIT).map((sku) => (
                         <ColorSwatch key={sku.id} name={sku.colorName} hex={sku.colorHex} />
@@ -75,18 +90,23 @@ export function ProductTable({ products, onEdit, onDelete }: ProductTableProps) 
                     </span>
                   </button>
                 </td>
-                <td className="muted">{formatTime(product.updatedAt)}</td>
+                <td className="cell-time">
+                  <time dateTime={product.updatedAt}>
+                    {formatDate(product.updatedAt)}
+                    <small>{formatTime(product.updatedAt)}</small>
+                  </time>
+                </td>
                 <td className="col-actions">
                   <button type="button" className="link-button" onClick={() => onEdit(product)}>
-                    编辑
+                    <Icon name="edit" />编辑
                   </button>
                   <button type="button" className="link-button danger" onClick={() => onDelete(product)}>
-                    删除
+                    <Icon name="trash" />删除
                   </button>
                 </td>
               </tr>
               {expanded && (
-                <tr className="sku-detail-row">
+                <tr className="sku-detail-row" id={`sku-detail-${product.id}`}>
                   <td colSpan={7}>
                     <table className="sku-table">
                       <thead>

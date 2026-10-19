@@ -7,6 +7,7 @@ import {
   type ProductInput
 } from '../../../shared/products'
 import { ProductThumb } from './ProductVisuals'
+import { Icon } from './Icon'
 
 interface ProductFormProps {
   product: Product | null
@@ -134,6 +135,8 @@ export function ProductForm({ product, onClose, onSaved }: ProductFormProps) {
     <dialog
       ref={dialogRef}
       className="product-dialog"
+      aria-labelledby="product-dialog-title"
+      aria-describedby="product-dialog-description"
       onCancel={(event) => {
         event.preventDefault()
         if (!saving) {
@@ -143,14 +146,23 @@ export function ProductForm({ product, onClose, onSaved }: ProductFormProps) {
     >
       <form onSubmit={handleSubmit}>
         <header className="dialog-header">
-          <h2>{product ? '编辑商品' : '新增商品'}</h2>
+          <span className="stat-icon green"><Icon name="box" /></span>
+          <div>
+            <h2 id="product-dialog-title">{product ? '编辑商品' : '新增商品'}</h2>
+            <p id="product-dialog-description">完善商品信息，为每个颜色建立专属规格。</p>
+          </div>
+          <button type="button" className="icon-button" aria-label="关闭弹窗" onClick={onClose} disabled={saving}>
+            <Icon name="close" />
+          </button>
         </header>
 
         <div className="dialog-body">
           <section className="form-image">
+            <h3 className="form-section-title">商品主图</h3>
             <button
               type="button"
               className="form-image-picker"
+              aria-label={displayedImage ? '更换商品主图' : '上传商品主图'}
               title={displayedImage ? '点击更换主图' : '点击上传主图'}
               onClick={() => fileInputRef.current?.click()}
             >
@@ -159,6 +171,10 @@ export function ProductForm({ product, onClose, onSaved }: ProductFormProps) {
                 {displayedImage ? '更换图片' : '点击上传图片'}
               </span>
             </button>
+            <p className="form-image-note">
+              支持 PNG、JPG、WebP、GIF<br />
+              图片大小不超过 {PRODUCT_IMAGE_MAX_BYTES / 1024 / 1024} MB
+            </p>
             {displayedImage && (
               <div className="form-image-actions">
                 <button type="button" className="link-button danger" onClick={handleRemoveImage}>
@@ -176,14 +192,22 @@ export function ProductForm({ product, onClose, onSaved }: ProductFormProps) {
           </section>
 
           <section className="form-fields">
+            <h3 className="form-section-title">基本信息</h3>
             <label className="field">
               <span>商品名称</span>
-              <input value={name} onChange={(event) => setName(event.target.value)} maxLength={200} required />
+              <input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="例如：轻量日常帆布包"
+                maxLength={200}
+                required
+              />
             </label>
             <label className="field">
               <span>货号</span>
               <input
                 className="mono"
+                placeholder="例如：BG-2026-001"
                 value={articleNumber}
                 onChange={(event) => setArticleNumber(event.target.value)}
                 maxLength={100}
@@ -193,9 +217,9 @@ export function ProductForm({ product, onClose, onSaved }: ProductFormProps) {
 
             <div className="sku-editor">
               <div className="sku-editor-header">
-                <span>SKU</span>
+                <span>SKU 规格 <span className="muted">({skus.length})</span></span>
                 <button type="button" className="link-button" onClick={() => setSkus((current) => [...current, createDraft()])}>
-                  + 添加 SKU
+                  <Icon name="plus" /> 添加 SKU
                 </button>
               </div>
               <div className="sku-editor-labels">
@@ -209,6 +233,7 @@ export function ProductForm({ product, onClose, onSaved }: ProductFormProps) {
                   <input
                     className="mono"
                     aria-label="SKU 编码"
+                    placeholder="SKU 编码"
                     value={sku.code}
                     onChange={(event) => updateSku(sku.key, { code: event.target.value })}
                     maxLength={100}
@@ -216,6 +241,7 @@ export function ProductForm({ product, onClose, onSaved }: ProductFormProps) {
                   />
                   <input
                     aria-label="颜色名称"
+                    placeholder="颜色名称"
                     value={sku.colorName}
                     onChange={(event) => updateSku(sku.key, { colorName: event.target.value })}
                     maxLength={50}
@@ -245,7 +271,7 @@ export function ProductForm({ product, onClose, onSaved }: ProductFormProps) {
                     disabled={skus.length === 1}
                     onClick={() => setSkus((current) => current.filter((item) => item.key !== sku.key))}
                   >
-                    ✕
+                    <Icon name="close" />
                   </button>
                 </div>
               ))}
@@ -254,12 +280,12 @@ export function ProductForm({ product, onClose, onSaved }: ProductFormProps) {
         </div>
 
         <footer className="dialog-footer">
-          {error && <p className="form-error">{error}</p>}
+          {error && <p className="form-error" role="alert">{error}</p>}
           <button type="button" className="button" onClick={onClose} disabled={saving}>
             取消
           </button>
           <button type="submit" className="button primary" disabled={saving}>
-            {saving ? '保存中…' : '保存'}
+            {saving ? '保存中…' : <><Icon name="check" /> 保存商品</>}
           </button>
         </footer>
       </form>
