@@ -1,5 +1,6 @@
 import { app, BrowserWindow } from 'electron'
 import { join } from 'node:path'
+import { closeDatabase, initializeDatabase } from './database'
 
 app.setName('IMS Local')
 
@@ -40,6 +41,8 @@ function createWindow(): void {
 
 async function startApplication(): Promise<void> {
   await app.whenReady()
+  const databaseInfo = initializeDatabase()
+  console.log(`SQLite initialized at ${databaseInfo.filePath} (schema v${databaseInfo.schemaVersion})`)
   createWindow()
 
   app.on('activate', () => {
@@ -52,6 +55,14 @@ async function startApplication(): Promise<void> {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit()
+  }
+})
+
+app.on('before-quit', () => {
+  try {
+    closeDatabase()
+  } catch (error) {
+    console.error('Failed to close SQLite database:', error)
   }
 })
 
