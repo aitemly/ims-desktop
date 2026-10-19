@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
     "build": "pnpm run typecheck && electron-vite build",
     "start": "electron-vite preview",
     "dist:mac": "pnpm run build && electron-builder --mac",

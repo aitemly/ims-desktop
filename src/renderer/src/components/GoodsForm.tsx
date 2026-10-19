@@ -1,0 +1,365 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  GOODS_IMAGE_EXTENSIONS,
+  GOODS_IMAGE_MAX_BYTES,
+  type Goods,
+  type GoodsImageChange,
+  type GoodsInput
+} from '../../../shared/goods'
+import { GoodsThumb } from './GoodsVisuals'
+import { Icon } from './Icon'
+import { attributeDraft, createSkuDraft, type AttributeDraft, type SkuDraft } from './goods-drafts'
+
+interface GoodsFormProps {
+  goods: Goods | null
+  onClose: () => void
+  onSaved: () => void
+}
+
+const COLOR_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/
+const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
+const ATTRIBUTE_FIELDS = [
+  { key: 'unitPrice', label: '单价（元）', step: '0.01', max: Number.MAX_SAFE_INTEGER / 100 },
+  { key: 'volume', label: '体积（m³）', step: '0.000001', max: Number.MAX_SAFE_INTEGER },
+  { key: 'weight', label: '重量（kg）', step: '0.000001', max: Number.MAX_SAFE_INTEGER }
+] as const
+
+function fileExtension(file: File): string {
+  const dotIndex = file.name.lastIndexOf('.')
+  return dotIndex >= 0 ? file.name.slice(dotIndex + 1).toLowerCase() : ''
+}
+
+export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [name, setName] = useState(goods?.name ?? '')
+  const [articleNumber, setArticleNumber] = useState(goods?.articleNumber ?? '')
+  const [attributes, setAttributes] = useState<AttributeDraft>(() => attributeDraft(goods ?? undefined))
+  const [skus, setSkus] = useState<SkuDraft[]>(() =>
+    goods ? goods.skus.map((sku) => createSkuDraft(attributeDraft(goods), sku)) : []
+  )
+  const [newImage, setNewImage] = useState<File | null>(null)
+  const [imageRemoved, setImageRemoved] = useState(false)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    dialogRef.current?.showModal()
+  }, [])
+
+  useEffect(() => {
+    if (!newImage) {
+      setPreviewUrl(null)
+      return
+    }
+    const url = URL.createObjectURL(newImage)
+    setPreviewUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [newImage])
+
+  const displayedImage = newImage ? previewUrl : imageRemoved ? null : (goods?.imageUrl ?? null)
+  const stock = skus.reduce((total, sku) => total + Number(sku.stock), 0)
+
+  function updateSku(key: number, patch: Partial<Omit<SkuDraft, 'key'>>) {
+    setSkus((current) => current.map((sku) => (sku.key === key ? { ...sku, ...patch } : sku)))
+  }
+
+  function handleImageChange(file: File | undefined) {
+    if (!file) {
+      return
+    }
+    if (!(GOODS_IMAGE_EXTENSIONS as readonly string[]).includes(fileExtension(file))) {
+      setError(`主图仅支持 ${GOODS_IMAGE_EXTENSIONS.join('、')} 格式`)
+      return
+    }
+    if (file.size > GOODS_IMAGE_MAX_BYTES) {
+      setError(`主图不能超过 ${GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB`)
+      return
+    }
+    setError(null)
+    setNewImage(file)
+    setImageRemoved(false)
+  }
+
+  function handleRemoveImage() {
+    setNewImage(null)
+    setImageRemoved(true)
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (skus.length === 0) {
+      setError('请至少添加一个 SKU')
+      return
+    }
+    if (!Number.isSafeInteger(stock)) {
+      setError('货品总库存超出允许范围')
+      return
+    }
+    setSaving(true)
+    setError(null)
+
+    try {
+      const image: GoodsImageChange = newImage
+        ? { kind: 'replace', extension: fileExtension(newImage), data: new Uint8Array(await newImage.arrayBuffer()) }
+        : imageRemoved
+          ? { kind: 'remove' }
+          : { kind: 'keep' }
+      const input: GoodsInput = {
+        name,
+        articleNumber,
+        unitPrice: Number(attributes.unitPrice),
+        volume: Number(attributes.volume),
+        weight: Number(attributes.weight),
+        image,
+        skus: skus.map(({ code, colorName, colorHex, stock, unitPrice, volume, weight }) => ({
+          code,
+          colorName,
+          colorHex,
+          stock: Number(stock),
+          unitPrice: Number(unitPrice),
+          volume: Number(volume),
+          weight: Number(weight)
+        }))
+      }
+      const result = goods
+        ? await window.goodsApi.update(goods.id, input)
+        : await window.goodsApi.create(input)
+
+      if (result.ok) {
+        onSaved()
+      } else {
+        setError(result.message)
+      }
+    } catch (cause) {
+      console.error('Failed to save goods:', cause)
+      setError('保存失败，请重试')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="goods-dialog"
+      aria-labelledby="goods-dialog-title"
+      aria-describedby="goods-dialog-description"
+      onCancel={(event) => {
+        event.preventDefault()
+        if (!saving) {
+          onClose()
+        }
+      }}
+    >
+      <form onSubmit={handleSubmit}>
+        <header className="dialog-header">
+          <span className="stat-icon green"><Icon name="box" /></span>
+          <div>
+            <h2 id="goods-dialog-title">{goods ? '编辑货品' : '新增货品'}</h2>
+            <p id="goods-dialog-description">完善货品信息，为每个颜色建立专属规格。</p>
+          </div>
+          <button type="button" className="icon-button" aria-label="关闭弹窗" onClick={onClose} disabled={saving}>
+            <Icon name="close" />
+          </button>
+        </header>
+
+        <div className="dialog-body">
+          <section className="form-image">
+            <h3 className="form-section-title">货品主图</h3>
+            <button
+              type="button"
+              className="form-image-picker"
+              aria-label={displayedImage ? '更换货品主图' : '上传货品主图'}
+              title={displayedImage ? '点击更换主图' : '点击上传主图'}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <GoodsThumb url={displayedImage} alt="主图预览" className="preview" />
+              <span className={`picker-hint${displayedImage ? '' : ' always'}`}>
+                {displayedImage ? '更换图片' : '点击上传图片'}
+              </span>
+            </button>
+            <p className="form-image-note">
+              支持 PNG、JPG、WebP、GIF<br />
+              图片大小不超过 {GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB
+            </p>
+            {displayedImage && (
+              <div className="form-image-actions">
+                <button type="button" className="link-button danger" onClick={handleRemoveImage}>
+                  移除
+                </button>
+              </div>
+            )}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={IMAGE_ACCEPT}
+              hidden
+              onChange={(event) => handleImageChange(event.target.files?.[0])}
+            />
+          </section>
+
+          <section className="form-fields">
+            <h3 className="form-section-title">基本信息</h3>
+            <label className="field">
+              <span>货号（唯一）</span>
+              <input
+                className="mono"
+                placeholder="例如：BG-2026-001"
+                value={articleNumber}
+                onChange={(event) => setArticleNumber(event.target.value)}
+                maxLength={100}
+                required
+              />
+            </label>
+            <label className="field">
+              <span>货品名称</span>
+              <input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="例如：轻量日常帆布包"
+                maxLength={200}
+                required
+              />
+            </label>
+
+            <div className="attribute-fields">
+              <label className="field">
+                <span>货品库存（自动汇总）</span>
+                <input type="number" value={stock} readOnly aria-label="货品库存" />
+              </label>
+              {ATTRIBUTE_FIELDS.map(({ key, label, step, max }) => (
+                <label key={key} className="field">
+                  <span>{label}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max={max}
+                    step={step}
+                    value={attributes[key]}
+                    onChange={(event) => setAttributes((current) => ({ ...current, [key]: event.target.value }))}
+                    required
+                  />
+                </label>
+              ))}
+            </div>
+
+            <div className="sku-editor">
+              <div className="sku-editor-header">
+                <span>SKU 规格 <span className="muted">({skus.length})</span></span>
+                <button type="button" className="link-button" onClick={() => setSkus((current) => [...current, createSkuDraft(attributes)])}>
+                  <Icon name="plus" /> 添加 SKU
+                </button>
+              </div>
+              <p className="form-help">新增 SKU 自动填入当前货品单价、体积和重量，库存默认为 0；已有 SKU 的属性可独立修改。</p>
+              {skus.length === 0 && <p className="sku-editor-empty">先填写货品默认属性，再添加第一个 SKU。</p>}
+              {skus.map((sku, index) => (
+                <div key={sku.key} className="sku-editor-item">
+                  <div className="sku-item-heading">
+                    <span>SKU {index + 1}</span>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`删除 SKU ${index + 1}`}
+                      disabled={skus.length === 1}
+                      onClick={() => setSkus((current) => current.filter((item) => item.key !== sku.key))}
+                    >
+                      <Icon name="close" />
+                    </button>
+                  </div>
+                  <div className="sku-editor-row">
+                    <label className="field">
+                      <span>SKU 编码</span>
+                      <input
+                        className="mono"
+                        aria-label="SKU 编码"
+                        placeholder="SKU 编码"
+                        value={sku.code}
+                        onChange={(event) => updateSku(sku.key, { code: event.target.value })}
+                        maxLength={100}
+                        required
+                      />
+                    </label>
+                    <label className="field">
+                      <span>颜色名称</span>
+                      <input
+                        aria-label="颜色名称"
+                        placeholder="颜色名称"
+                        value={sku.colorName}
+                        onChange={(event) => updateSku(sku.key, { colorName: event.target.value })}
+                        maxLength={50}
+                        required
+                      />
+                    </label>
+                    <div className="field">
+                      <span>色值</span>
+                      <div className="color-input">
+                        <input
+                          type="color"
+                          aria-label="选择颜色"
+                          value={COLOR_HEX_PATTERN.test(sku.colorHex) ? sku.colorHex : '#000000'}
+                          onChange={(event) => updateSku(sku.key, { colorHex: event.target.value.toUpperCase() })}
+                        />
+                        <input
+                          className="mono"
+                          aria-label="色值"
+                          value={sku.colorHex}
+                          onChange={(event) => updateSku(sku.key, { colorHex: event.target.value })}
+                          pattern="#[0-9a-fA-F]{6}"
+                          title="格式为 #RRGGBB"
+                          required
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="attribute-fields">
+                    <label className="field">
+                      <span>库存</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max={Number.MAX_SAFE_INTEGER}
+                        step="1"
+                        value={sku.stock}
+                        onChange={(event) => updateSku(sku.key, { stock: event.target.value })}
+                        required
+                      />
+                    </label>
+                    {ATTRIBUTE_FIELDS.map(({ key, label, step, max }) => (
+                      <label key={key} className="field">
+                        <span>{label}</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max={max}
+                          step={step}
+                          value={sku[key]}
+                          onChange={(event) => updateSku(sku.key, { [key]: event.target.value })}
+                          required
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+
+        <footer className="dialog-footer">
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <button type="button" className="button" onClick={onClose} disabled={saving}>
+            取消
+          </button>
+          <button type="submit" className="button primary" disabled={saving}>
+            {saving ? '保存中…' : <><Icon name="check" /> 保存货品</>}
+          </button>
+        </footer>
+      </form>
+    </dialog>
+  )
+}

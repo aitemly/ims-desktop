@@ -1,23 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { Product } from '../../shared/products'
-import { ProductForm } from './components/ProductForm'
-import { ProductGrid } from './components/ProductGrid'
-import { ProductTable } from './components/ProductTable'
+import type { Goods } from '../../shared/goods'
+import { GoodsForm } from './components/GoodsForm'
+import { GoodsGrid } from './components/GoodsGrid'
+import { GoodsTable } from './components/GoodsTable'
 import { Icon } from './components/Icon'
 
 type ViewMode = 'table' | 'grid'
-type Editing = { product: Product | null } | null
+type Editing = { goods: Goods | null } | null
 
-function matchesKeyword(product: Product, keyword: string): boolean {
+function matchesKeyword(goods: Goods, keyword: string): boolean {
   return (
-    product.name.toLowerCase().includes(keyword) ||
-    product.articleNumber.toLowerCase().includes(keyword) ||
-    product.skus.some((sku) => sku.code.toLowerCase().includes(keyword))
+    goods.articleNumber.toLowerCase().includes(keyword) ||
+    goods.name.toLowerCase().includes(keyword) ||
+    goods.skus.some((sku) => sku.code.toLowerCase().includes(keyword))
   )
 }
 
 function App() {
-  const [products, setProducts] = useState<Product[]>([])
+  const [goods, setGoods] = useState<Goods[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [keyword, setKeyword] = useState('')
@@ -26,11 +26,11 @@ function App() {
 
   const reload = useCallback(async () => {
     try {
-      setProducts(await window.productApi.list())
+      setGoods(await window.goodsApi.list())
       setError(null)
     } catch (cause) {
-      console.error('Failed to load products:', cause)
-      setError('加载商品失败')
+      console.error('Failed to load goods:', cause)
+      setError('加载货品失败')
     } finally {
       setLoading(false)
     }
@@ -40,30 +40,31 @@ function App() {
     void reload()
   }, [reload])
 
-  const visibleProducts = useMemo(() => {
+  const visibleGoods = useMemo(() => {
     const normalized = keyword.trim().toLowerCase()
-    return normalized ? products.filter((product) => matchesKeyword(product, normalized)) : products
-  }, [products, keyword])
+    return normalized ? goods.filter((goods) => matchesKeyword(goods, normalized)) : goods
+  }, [goods, keyword])
 
   const overview = useMemo(
     () => ({
-      skus: products.reduce((total, product) => total + product.skus.length, 0),
-      images: products.filter((product) => product.imageUrl).length
+      stock: goods.reduce((total, goods) => total + goods.stock, 0),
+      skus: goods.reduce((total, goods) => total + goods.skus.length, 0),
+      images: goods.filter((goods) => goods.imageUrl).length
     }),
-    [products]
+    [goods]
   )
-  const overviewUnavailable = loading || (error !== null && products.length === 0)
+  const overviewUnavailable = loading || (error !== null && goods.length === 0)
 
-  async function handleDelete(product: Product) {
-    if (!window.confirm(`确定删除商品「${product.name}」及其全部 SKU 吗？`)) {
+  async function handleDelete(goods: Goods) {
+    if (!window.confirm(`确定删除货品「${goods.articleNumber}（${goods.name}）」及其全部 SKU 吗？`)) {
       return
     }
     try {
-      await window.productApi.remove(product.id)
+      await window.goodsApi.remove(goods.id)
       await reload()
     } catch (cause) {
-      console.error('Failed to delete product:', cause)
-      setError('删除商品失败')
+      console.error('Failed to delete goods:', cause)
+      setError('删除货品失败')
     }
   }
 
@@ -72,46 +73,46 @@ function App() {
       return (
         <div className="empty-state" role="status">
           <span className="loading-spinner" />
-          <p>正在加载商品…</p>
+          <p>正在加载货品…</p>
         </div>
       )
     }
-    if (error && products.length === 0) {
+    if (error && goods.length === 0) {
       return (
         <div className="empty-state">
           <span className="empty-icon">
             <Icon name="alert" />
           </span>
-          <h2>暂时无法加载商品</h2>
-          <p>请重试以获取你的商品信息。</p>
+          <h2>暂时无法加载货品</h2>
+          <p>请重试以获取你的货品信息。</p>
           <button type="button" className="button" onClick={() => void reload()}>
             重新加载
           </button>
         </div>
       )
     }
-    if (products.length === 0) {
+    if (goods.length === 0) {
       return (
         <div className="empty-state">
           <span className="empty-icon">
             <Icon name="box" />
           </span>
-          <h2>从第一件商品开始</h2>
-          <p>添加商品信息、上传主图，在这里轻松管理每一个 SKU。</p>
-          <button type="button" className="button primary" onClick={() => setEditing({ product: null })}>
-            <Icon name="plus" /> 新增商品
+          <h2>从第一件货品开始</h2>
+          <p>添加货品信息、上传主图，在这里轻松管理每一个 SKU。</p>
+          <button type="button" className="button primary" onClick={() => setEditing({ goods: null })}>
+            <Icon name="plus" /> 新增货品
           </button>
         </div>
       )
     }
-    if (visibleProducts.length === 0) {
+    if (visibleGoods.length === 0) {
       return (
         <div className="empty-state">
           <span className="empty-icon">
             <Icon name="search" />
           </span>
-          <h2>没有找到匹配的商品</h2>
-          <p>没有匹配「{keyword.trim()}」的商品，试试其他名称、货号或 SKU 编码。</p>
+          <h2>没有找到匹配的货品</h2>
+          <p>没有匹配「{keyword.trim()}」的货品，试试其他货号、名称或 SKU 编码。</p>
           <button type="button" className="button" onClick={() => setKeyword('')}>
             清除搜索
           </button>
@@ -120,11 +121,11 @@ function App() {
     }
 
     const viewProps = {
-      products: visibleProducts,
-      onEdit: (product: Product) => setEditing({ product }),
-      onDelete: (product: Product) => void handleDelete(product)
+      goods: visibleGoods,
+      onEdit: (goods: Goods) => setEditing({ goods }),
+      onDelete: (goods: Goods) => void handleDelete(goods)
     }
-    return viewMode === 'table' ? <ProductTable {...viewProps} /> : <ProductGrid {...viewProps} />
+    return viewMode === 'table' ? <GoodsTable {...viewProps} /> : <GoodsGrid {...viewProps} />
   }
 
   return (
@@ -134,7 +135,7 @@ function App() {
           <div className="breadcrumb">
             <span>工作空间</span>
             <Icon name="chevron" />
-            <span>商品管理</span>
+            <span>货品管理</span>
           </div>
           <span className="local-badge"><i className="status-dot" /> 本地模式</span>
         </header>
@@ -142,37 +143,45 @@ function App() {
         <main className="content" id="main-content">
           <div className="page-heading">
             <div>
-              <div className="eyebrow">PRODUCT WORKSPACE</div>
-              <h1>商品管理</h1>
-              <p>整理商品与规格，让每一件好物井然有序。</p>
+              <div className="eyebrow">GOODS WORKSPACE</div>
+              <h1>货品管理</h1>
+              <p>整理货品与规格，让每一件好物井然有序。</p>
             </div>
-            <button type="button" className="button primary" onClick={() => setEditing({ product: null })}>
-              <Icon name="plus" /> 新增商品
+            <button type="button" className="button primary" onClick={() => setEditing({ goods: null })}>
+              <Icon name="plus" /> 新增货品
             </button>
           </div>
 
-          <section className="overview" aria-label="商品概览" aria-busy={loading}>
+          <section className="overview" aria-label="货品概览" aria-busy={loading}>
             <article className="overview-card">
               <div>
-                <p>商品总数</p>
-                <strong>{overviewUnavailable ? '—' : products.length.toLocaleString('zh-CN')}<span>件商品</span></strong>
-                <small>你的全部商品档案</small>
+                <p>货品总数</p>
+                <strong>{overviewUnavailable ? '—' : goods.length.toLocaleString('zh-CN')}<span>件货品</span></strong>
+                <small>你的全部货品档案</small>
               </div>
               <span className="stat-icon green"><Icon name="box" /></span>
             </article>
             <article className="overview-card">
               <div>
+                <p>库存总数</p>
+                <strong>{overviewUnavailable ? '—' : overview.stock.toLocaleString('zh-CN')}<span>件库存</span></strong>
+                <small>全部货品的 SKU 库存合计</small>
+              </div>
+              <span className="stat-icon purple"><Icon name="grid" /></span>
+            </article>
+            <article className="overview-card">
+              <div>
                 <p>SKU 总数</p>
                 <strong>{overviewUnavailable ? '—' : overview.skus.toLocaleString('zh-CN')}<span>个规格</span></strong>
-                <small>覆盖所有商品颜色与规格</small>
+                <small>覆盖所有货品颜色与规格</small>
               </div>
               <span className="stat-icon blue"><Icon name="layers" /></span>
             </article>
             <article className="overview-card">
               <div>
                 <p>已配置主图</p>
-                <strong>{overviewUnavailable ? '—' : overview.images.toLocaleString('zh-CN')}<span>件商品</span></strong>
-                <small>{products.length > 0 ? `还有 ${products.length - overview.images} 件商品待完善主图` : '用图片展示商品的细节'}</small>
+                <strong>{overviewUnavailable ? '—' : overview.images.toLocaleString('zh-CN')}<span>件货品</span></strong>
+                <small>{goods.length > 0 ? `还有 ${goods.length - overview.images} 件货品待完善主图` : '用图片展示货品的细节'}</small>
               </div>
               <span className="stat-icon amber"><Icon name="image" /></span>
             </article>
@@ -188,10 +197,10 @@ function App() {
           <section className="catalog" aria-labelledby="catalog-title">
             <div className="catalog-heading">
               <div>
-                <h2 id="catalog-title">商品目录</h2>
-                <span className="count-badge">{products.length}</span>
+                <h2 id="catalog-title">货品目录</h2>
+                <span className="count-badge">{goods.length}</span>
               </div>
-              <span className="catalog-hint">所有商品，尽在一处</span>
+              <span className="catalog-hint">所有货品，尽在一处</span>
             </div>
             <div className="catalog-toolbar">
               <label className="search-field">
@@ -199,8 +208,8 @@ function App() {
                 <input
                   type="search"
                   className="search-input"
-                  aria-label="搜索商品"
-                  placeholder="搜索名称、货号或 SKU 编码…"
+                  aria-label="搜索货品"
+                  placeholder="搜索货号、名称或 SKU 编码…"
                   value={keyword}
                   onChange={(event) => setKeyword(event.target.value)}
                 />
@@ -229,19 +238,19 @@ function App() {
             </div>
             <footer className="catalog-footer">
               <span role="status">
-                {loading ? '正在加载…' : error ? '商品数据加载异常' : `共 ${products.length} 件商品${keyword.trim() ? ` · 找到 ${visibleProducts.length} 件` : ''}`}
+                {loading ? '正在加载…' : error ? '货品数据加载异常' : `共 ${goods.length} 件货品${keyword.trim() ? ` · 找到 ${visibleGoods.length} 件` : ''}`}
               </span>
               <span><Icon name="check" /> 数据保存在本机</span>
             </footer>
           </section>
-          <p className="workspace-note">IMS Local <span>·</span> 简单管理，专注商品</p>
+          <p className="workspace-note">IMS Local <span>·</span> 简单管理，专注货品</p>
         </main>
       </div>
 
       {editing && (
-        <ProductForm
-          key={editing.product?.id ?? 'new'}
-          product={editing.product}
+        <GoodsForm
+          key={editing.goods?.id ?? 'new'}
+          goods={editing.goods}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null)

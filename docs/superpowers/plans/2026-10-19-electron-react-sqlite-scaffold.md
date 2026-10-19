@@ -15,7 +15,7 @@
 - 产品名为 `IMS Local`，应用标识为 `com.ims.local`，数据库文件为 `app.getPath('userData')/ims-local.db`。
 - SQLite 只使用 Electron 内置 Node.js 的 `node:sqlite`，不得添加 `better-sqlite3`、`sql.js` 或其他原生数据库依赖。
 - 窗口必须设置 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；预加载脚本只暴露运行时版本。
-- 只创建 `schema_migrations` 和 `app_metadata`，不得创建商品或其他业务表，不得添加数据库业务 IPC。
+- 只创建 `schema_migrations` 和 `app_metadata`，不得创建货品或其他业务表，不得添加数据库业务 IPC。
 - macOS 目标为 DMG 和 ZIP，Windows 目标为 NSIS，Linux 目标为 AppImage；不包含签名、公证、自动更新和自定义图标。
 - 在当前 arm64 macOS 上实际验证开发运行、生产运行和 DMG/ZIP 生成；Windows/Linux 只验证配置与脚本。
 - 项目没有测试体系，本次不新增测试框架；使用类型检查、真实启动、数据库只读检查和构建产物作为验收。
@@ -900,7 +900,7 @@ nsis:
 
 ## Planned Features
 
-- Record product information
+- Record goods information
 - Import and export Excel
 - Export PDF
 
@@ -947,7 +947,7 @@ macOS 默认路径为：
 ~/Library/Application Support/IMS Local/ims-local.db
 ```
 
-当前仅包含迁移记录和应用内部元数据，不包含商品等业务表。数据库初始化失败会阻止应用启动。
+当前仅包含迁移记录和应用内部元数据，不包含货品等业务表。数据库初始化失败会阻止应用启动。
 
 迁移注册版本必须为正整数、唯一且严格递增。若数据库已应用的版本高于当前应用内置的最高迁移版本，应用会在执行迁移或写入元数据前拒绝启动。
 
