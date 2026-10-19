@@ -1,8 +1,11 @@
 import { app, BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import { closeDatabase, initializeDatabase } from './database'
+import { handleProductImageProtocol, registerProductImageScheme } from './product-images'
+import { registerProductHandlers } from './products'
 
 app.setName('IMS Local')
+registerProductImageScheme()
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock()
 
@@ -47,6 +50,8 @@ async function startApplication(): Promise<void> {
   await app.whenReady()
   const databaseInfo = initializeDatabase()
   console.log(`SQLite initialized at ${databaseInfo.filePath} (schema v${databaseInfo.schemaVersion})`)
+  handleProductImageProtocol()
+  registerProductHandlers()
   createWindow()
 
   app.on('activate', () => {

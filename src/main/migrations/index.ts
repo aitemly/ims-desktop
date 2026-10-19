@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { up as createAppMetadata } from './001-create-app-metadata'
+import { up as createProducts } from './002-create-products'
 
 interface Migration {
   version: number
@@ -12,6 +13,11 @@ const migrations: Migration[] = [
     version: 1,
     name: 'create-app-metadata',
     up: createAppMetadata
+  },
+  {
+    version: 2,
+    name: 'create-products',
+    up: createProducts
   }
 ]
 

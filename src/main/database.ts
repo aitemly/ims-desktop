@@ -47,6 +47,13 @@ export function initializeDatabase(): DatabaseInfo {
   }
 }
 
+export function getDatabase(): DatabaseSync {
+  if (!openDatabase) {
+    throw new Error('SQLite database is not initialized')
+  }
+  return openDatabase
+}
+
 export function closeDatabase(): void {
   if (openDatabase) {
     openDatabase.close()
