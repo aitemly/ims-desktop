@@ -129,33 +129,6 @@ function App() {
 
   return (
     <div className="app-shell">
-      <aside className="sidebar" aria-label="工作空间导航">
-        <a className="brand" href="#main-content" aria-label="IMS Local 商品管理">
-          <span className="brand-mark">
-            <Icon name="box" />
-          </span>
-          <span>
-            IMS <span className="brand-light">Local</span>
-            <small>商品管理工作空间</small>
-          </span>
-        </a>
-        <div className="sidebar-section-label">工作空间</div>
-        <nav>
-          <a className="nav-item active" href="#main-content" aria-current="page" aria-label="商品管理" title="商品管理">
-            <Icon name="box" />
-            <span>商品管理</span>
-            <span className="nav-count">{products.length}</span>
-          </a>
-        </nav>
-        <div className="sidebar-bottom">
-          <span className="workspace-avatar">L</span>
-          <div>
-            <strong>本地工作空间</strong>
-            <span><i className="status-dot" /> 本地存储</span>
-          </div>
-        </div>
-      </aside>
-
       <div className="main-layout">
         <header className="topbar">
           <div className="breadcrumb">

@@ -18,8 +18,6 @@
   --swatch-ring: rgb(20 30 45 / 14%);
   --dialog-shadow: 0 24px 90px rgb(15 23 42 / 18%);
   --backdrop: rgb(20 28 40 / 38%);
-  --sidebar-bg: #182735;
-  --sidebar-text: #a4b2c1;
   font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: 14px;
   color: var(--text);
@@ -49,7 +47,6 @@
     --swatch-ring: rgb(255 255 255 / 22%);
     --dialog-shadow: 0 24px 90px rgb(0 0 0 / 40%);
     --backdrop: rgb(4 10 17 / 65%);
-    --sidebar-bg: #101c26;
     color-scheme: dark;
   }
 }
@@ -120,137 +117,6 @@ button, input, a {
   min-height: 100vh;
 }
 
-.sidebar {
-  position: fixed;
-  inset: 0 auto 0 0;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  width: 192px;
-  padding: 32px 16px 18px;
-  background: var(--sidebar-bg);
-  color: var(--sidebar-text);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 0 5px;
-  color: #fff;
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -.6px;
-  text-decoration: none;
-}
-
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 39px;
-  border: 1px solid #487e70;
-  border-radius: 11px;
-  background: #284c46;
-  color: #a3e2c4;
-}
-
-.brand-mark .icon {
-  width: 24px;
-  height: 24px;
-}
-
-.brand-light {
-  font-weight: 400;
-  color: #d6e0e7;
-}
-
-.brand small {
-  display: block;
-  margin-top: 5px;
-  color: #889caa;
-  font-size: 10px;
-  font-weight: 400;
-  letter-spacing: 1px;
-}
-
-.sidebar-section-label {
-  margin: 46px 12px 13px;
-  color: #7c90a1;
-  font-size: 10px;
-  letter-spacing: 1.4px;
-}
-
-.nav-item {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-height: 44px;
-  padding: 0 13px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  color: inherit;
-  font-size: 13px;
-  text-decoration: none;
-}
-
-.nav-item.active {
-  border-color: #37504f;
-  background: #2a4444;
-  color: #c6e8d9;
-}
-
-.nav-item .icon {
-  width: 18px;
-  height: 18px;
-}
-
-.nav-count {
-  margin-left: auto;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: rgb(147 205 180 / 12%);
-  color: #badccf;
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
-
-.sidebar-bottom {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: auto;
-  padding: 18px 4px 0;
-  border-top: 1px solid #30404d;
-}
-
-.workspace-avatar {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 1px solid #42515d;
-  border-radius: 9px;
-  background: #2a3a48;
-  color: #d9e3e9;
-  font-size: 13px;
-}
-
-.sidebar-bottom strong {
-  display: block;
-  color: #d1dbe3;
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.sidebar-bottom div > span {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 5px;
-  font-size: 10px;
-}
-
 .status-dot {
   display: inline-block;
   flex: none;
@@ -262,7 +128,6 @@ button, input, a {
 
 .main-layout {
   min-width: 0;
-  margin-left: 192px;
 }
 
 .topbar {
@@ -1376,16 +1241,6 @@ input::placeholder {
 }
 
 @media (min-width: 1400px) {
-  .sidebar {
-    width: 220px;
-    padding-right: 20px;
-    padding-left: 20px;
-  }
-
-  .main-layout {
-    margin-left: 220px;
-  }
-
   .content {
     padding: 38px 44px 24px;
   }
@@ -1428,42 +1283,6 @@ input::placeholder {
   .stat-icon {
     width: 30px;
     height: 30px;
-  }
-}
-
-@media (max-width: 900px) {
-  .sidebar {
-    width: 72px;
-    align-items: center;
-    padding: 25px 10px 16px;
-  }
-
-  .brand {
-    padding: 0;
-  }
-
-  .brand > span:last-child, .sidebar-section-label, .nav-item > span, .sidebar-bottom > div {
-    display: none;
-  }
-
-  .sidebar nav {
-    width: 100%;
-    margin-top: 38px;
-  }
-
-  .nav-item {
-    justify-content: center;
-    padding: 0;
-  }
-
-  .sidebar-bottom {
-    justify-content: center;
-    width: 100%;
-    padding-top: 17px;
-  }
-
-  .main-layout {
-    margin-left: 72px;
   }
 }
 
@@ -1650,21 +1469,6 @@ input::placeholder {
 }
 
 @media (max-width: 440px) {
-  .sidebar {
-    width: 56px;
-    padding-right: 6px;
-    padding-left: 6px;
-  }
-
-  .brand-mark {
-    width: 33px;
-    height: 36px;
-  }
-
-  .main-layout {
-    margin-left: 56px;
-  }
-
   .local-badge {
     padding: 5px 7px;
     font-size: 9px;
