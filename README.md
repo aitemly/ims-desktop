@@ -16,23 +16,23 @@
 ## 环境要求
 
 - Node.js 24 LTS
-- npm
+- pnpm
 - 推荐使用 fnm 管理 Node.js 版本
 
 ## 安装与开发
 
 ```bash
 fnm use
-npm install
-npm run dev
+pnpm install
+pnpm run dev
 ```
 
 常用命令：
 
 ```bash
-npm run typecheck
-npm run build
-npm run start
+pnpm run typecheck
+pnpm run build
+pnpm run start
 ```
 
 `build` 会先执行类型检查，再构建主进程、预加载脚本和渲染进程。`start` 使用生产构建启动应用。
@@ -56,9 +56,9 @@ macOS 默认路径为：
 ## 打包
 
 ```bash
-npm run dist:mac
-npm run dist:win
-npm run dist:linux
+pnpm run dist:mac
+pnpm run dist:win
+pnpm run dist:linux
 ```
 
 - macOS：DMG、ZIP

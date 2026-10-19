@@ -1,0 +1,3 @@
+saveExact: true
+allowBuilds:
+  electron-winstaller: true
