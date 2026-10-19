@@ -29,9 +29,9 @@ export function GoodsGrid({ goods, onEdit, onDelete }: GoodsGridProps) {
               </summary>
               <ul className="color-chips">
                 {goods.colors.map((color) => (
-                  <li key={color.id} className="card-color" title={`${color.colorName} ${color.colorHex}`}>
+                  <li key={color.id} className="card-color" title={color.imageUrl ? `${color.colorName} · 图片色样` : `${color.colorName} ${color.colorHex}`}>
                     <div className="card-color-heading">
-                      <ColorSwatch name={color.colorName} hex={color.colorHex} />
+                      <ColorSwatch name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} />
                       <span className="mono">{color.code}</span>
                       <span className="muted">{color.colorName}</span>
                     </div>

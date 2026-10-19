@@ -33,6 +33,7 @@ interface ColorRow {
   code: string
   color_name: string
   color_hex: string
+  image_file: string | null
   stock: number
   unit_price_cents: number
   volume: number
@@ -42,7 +43,7 @@ interface ColorRow {
 class GoodsValidationError extends Error {}
 
 const GOODS_COLUMNS = 'id, name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at'
-const COLOR_COLUMNS = 'id, goods_id, code, color_name, color_hex, stock, unit_price_cents, volume, weight'
+const COLOR_COLUMNS = 'id, goods_id, code, color_name, color_hex, image_file, stock, unit_price_cents, volume, weight'
 const COLOR_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/
 
 function toColor(row: ColorRow): Color {
@@ -51,6 +52,7 @@ function toColor(row: ColorRow): Color {
     code: row.code,
     colorName: row.color_name,
     colorHex: row.color_hex,
+    imageUrl: row.image_file ? goodsImageUrl(row.image_file) : null,
     stock: row.stock,
     unitPrice: row.unit_price_cents / 100,
     volume: row.volume,
@@ -116,31 +118,31 @@ function requireText(value: unknown, label: string, maxLength: number): string {
   return text
 }
 
-function requireId(value: unknown): number {
-  if (!Number.isInteger(value) || (value as number) <= 0) {
-    throw new GoodsValidationError('货品 ID 无效')
+function requireId(value: unknown, label = '货品'): number {
+  if (!Number.isSafeInteger(value) || (value as number) <= 0) {
+    throw new GoodsValidationError(`${label} ID 无效`)
   }
   return value as number
 }
 
-function normalizeImage(value: unknown): GoodsImageChange {
+function normalizeImage(value: unknown, label = '主图'): GoodsImageChange {
   const image = value as Partial<{ kind: string; extension: unknown; data: unknown }> | null
   if (image?.kind === 'keep' || image?.kind === 'remove') {
     return { kind: image.kind }
   }
   if (image?.kind !== 'replace') {
-    throw new GoodsValidationError('主图参数无效')
+    throw new GoodsValidationError(`${label}参数无效`)
   }
 
   const extension = typeof image.extension === 'string' ? image.extension.toLowerCase() : ''
   if (!(GOODS_IMAGE_EXTENSIONS as readonly string[]).includes(extension)) {
-    throw new GoodsValidationError(`主图仅支持 ${GOODS_IMAGE_EXTENSIONS.join('、')} 格式`)
+    throw new GoodsValidationError(`${label}仅支持 ${GOODS_IMAGE_EXTENSIONS.join('、')} 格式`)
   }
   if (!(image.data instanceof Uint8Array) || image.data.byteLength === 0) {
-    throw new GoodsValidationError('主图文件为空')
+    throw new GoodsValidationError(`${label}文件为空`)
   }
   if (image.data.byteLength > GOODS_IMAGE_MAX_BYTES) {
-    throw new GoodsValidationError(`主图不能超过 ${GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB`)
+    throw new GoodsValidationError(`${label}不能超过 ${GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB`)
   }
   return { kind: 'replace', extension, data: image.data }
 }
@@ -175,6 +177,7 @@ function normalizeColors(value: unknown, defaults: GoodsAttributes): ColorInput[
   }
 
   const codes = new Set<string>()
+  const ids = new Set<number>()
   const colors = value.map((item: Partial<Record<keyof ColorInput, unknown>>, index) => {
     const label = `第 ${index + 1} 种颜色的`
     const code = requireText(item?.code, `${label}编码`, 100)
@@ -188,10 +191,17 @@ function normalizeColors(value: unknown, defaults: GoodsAttributes): ColorInput[
       throw new GoodsValidationError(`颜色编码重复：${code}`)
     }
     codes.add(code)
+    const id = item.id === undefined ? undefined : requireId(item.id, '颜色')
+    if (id !== undefined && ids.has(id)) {
+      throw new GoodsValidationError(`${label}记录重复`)
+    }
+    if (id !== undefined) ids.add(id)
     return {
+      id,
       code,
       colorName,
       colorHex: colorHex.toUpperCase(),
+      image: normalizeImage(item.image === undefined ? { kind: 'keep' } : item.image, `${label}缩略图`),
       stock: requireNumber(item.stock === undefined ? 0 : item.stock, `${label}库存`, 0),
       ...normalizeAttributes(
         {
@@ -249,31 +259,75 @@ function assertNoConflicts(database: DatabaseSync, input: GoodsInput, goodsId: n
   }
 }
 
-function insertColors(database: DatabaseSync, goodsId: number, colors: ColorInput[]): void {
+interface SavedColor extends ColorInput {
+  imageFile: string | null
+}
+
+function insertColors(database: DatabaseSync, goodsId: number, colors: SavedColor[]): void {
   const insert = database.prepare(
-    `INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO goods_colors (id, goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight, image_file)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
   colors.forEach((color, index) => {
     insert.run(
-      goodsId, color.code, color.colorName, color.colorHex, index,
-      color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight
+      color.id ?? null, goodsId, color.code, color.colorName, color.colorHex, index,
+      color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight, color.imageFile
     )
   })
 }
 
-async function saveImageIfReplaced(image: GoodsImageChange): Promise<string | null> {
-  return image.kind === 'replace' ? saveGoodsImage(image.extension, image.data) : null
+async function deleteImages(files: Iterable<string | null>): Promise<void> {
+  await Promise.all([...new Set(files)].filter((file): file is string => file !== null).map(deleteGoodsImage))
+}
+
+async function stageImages(input: GoodsInput) {
+  const files: string[] = []
+  async function stage(image: GoodsImageChange | undefined): Promise<string | null> {
+    if (image?.kind !== 'replace') return null
+    const file = await saveGoodsImage(image.extension, image.data)
+    files.push(file)
+    return file
+  }
+  try {
+    const main = await stage(input.image)
+    const colors: Array<string | null> = []
+    for (const color of input.colors) colors.push(await stage(color.image))
+    return { main, colors, files }
+  } catch (error) {
+    await deleteImages(files)
+    throw error
+  }
+}
+
+function resolveColors(input: ColorInput[], images: Array<string | null>, existing: ColorRow[]): SavedColor[] {
+  const byId = new Map(existing.map((color) => [color.id, color]))
+  const resolvedIds = new Set<number>()
+  return input.map((color, index) => {
+    const previous = color.id === undefined ? undefined : byId.get(color.id)
+    if (color.id !== undefined && !previous) {
+      throw new GoodsValidationError('颜色不存在或不属于当前货品')
+    }
+    if (previous && resolvedIds.has(previous.id)) {
+      throw new GoodsValidationError('颜色记录重复')
+    }
+    if (previous) resolvedIds.add(previous.id)
+    return {
+      ...color,
+      id: previous?.id,
+      imageFile: color.image?.kind === 'replace' ? images[index] : color.image?.kind === 'remove' ? null : previous?.image_file ?? null
+    }
+  })
 }
 
 async function createGoods(input: GoodsInput): Promise<Goods> {
   const database = getDatabase()
-  const newImageFile = await saveImageIfReplaced(input.image)
+  const staged = await stageImages(input)
   let id: number
 
   try {
     id = inTransaction(database, () => {
       assertNoConflicts(database, input, null)
+      const colors = resolveColors(input.colors, staged.colors, [])
       const now = new Date().toISOString()
       const result = database
         .prepare(
@@ -281,17 +335,15 @@ async function createGoods(input: GoodsInput): Promise<Goods> {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
-          input.name, input.articleNumber, newImageFile,
+          input.name, input.articleNumber, staged.main,
           Math.round(input.unitPrice * 100), input.volume, input.weight, now, now
         )
       const goodsId = Number(result.lastInsertRowid)
-      insertColors(database, goodsId, input.colors)
+      insertColors(database, goodsId, colors)
       return goodsId
     })
   } catch (error) {
-    if (newImageFile) {
-      await deleteGoodsImage(newImageFile)
-    }
+    await deleteImages(staged.files)
     throw error
   }
 
@@ -300,12 +352,12 @@ async function createGoods(input: GoodsInput): Promise<Goods> {
 
 async function updateGoods(id: number, input: GoodsInput): Promise<Goods> {
   const database = getDatabase()
-  const newImageFile = await saveImageIfReplaced(input.image)
-  let previousImageFile: string | null
+  const staged = await stageImages(input)
+  let obsoleteImages: Array<string | null>
 
   try {
     // 旧图在事务内读取，避免与并发保存交错时误删或遗留文件
-    previousImageFile = inTransaction(database, () => {
+    obsoleteImages = inTransaction(database, () => {
       const existing = database.prepare('SELECT image_file FROM goods WHERE id = ?').get(id) as unknown as
         | Pick<GoodsRow, 'image_file'>
         | undefined
@@ -313,9 +365,12 @@ async function updateGoods(id: number, input: GoodsInput): Promise<Goods> {
         throw new GoodsValidationError('货品不存在或已被删除')
       }
       assertNoConflicts(database, input, id)
+      const previousColors = database.prepare(`SELECT ${COLOR_COLUMNS} FROM goods_colors WHERE goods_id = ?`)
+        .all(id) as unknown as ColorRow[]
+      const colors = resolveColors(input.colors, staged.colors, previousColors)
 
       const nextImageFile =
-        input.image.kind === 'replace' ? newImageFile : input.image.kind === 'remove' ? null : existing.image_file
+        input.image.kind === 'replace' ? staged.main : input.image.kind === 'remove' ? null : existing.image_file
       database
         .prepare(`UPDATE goods SET name = ?, article_number = ?, image_file = ?, unit_price_cents = ?,
                   volume = ?, weight = ?, updated_at = ? WHERE id = ?`)
@@ -324,36 +379,34 @@ async function updateGoods(id: number, input: GoodsInput): Promise<Goods> {
           Math.round(input.unitPrice * 100), input.volume, input.weight, new Date().toISOString(), id
         )
       database.prepare('DELETE FROM goods_colors WHERE goods_id = ?').run(id)
-      insertColors(database, id, input.colors)
+      insertColors(database, id, colors)
 
-      return existing.image_file !== nextImageFile ? existing.image_file : null
+      const retained = new Set([nextImageFile, ...colors.map((color) => color.imageFile)])
+      return [existing.image_file, ...previousColors.map((color) => color.image_file)]
+        .filter((file) => !retained.has(file))
     })
   } catch (error) {
-    if (newImageFile) {
-      await deleteGoodsImage(newImageFile)
-    }
+    await deleteImages(staged.files)
     throw error
   }
 
-  if (previousImageFile) {
-    await deleteGoodsImage(previousImageFile)
-  }
+  await deleteImages(obsoleteImages)
   return getGoods(database, id)
 }
 
 async function removeGoods(id: number): Promise<void> {
   const database = getDatabase()
-  const imageFile = inTransaction(database, () => {
+  const imageFiles = inTransaction(database, () => {
     const existing = database.prepare('SELECT image_file FROM goods WHERE id = ?').get(id) as unknown as
       | Pick<GoodsRow, 'image_file'>
       | undefined
+    const colors = database.prepare('SELECT image_file FROM goods_colors WHERE goods_id = ?')
+      .all(id) as unknown as Array<Pick<ColorRow, 'image_file'>>
     database.prepare('DELETE FROM goods WHERE id = ?').run(id)
-    return existing?.image_file ?? null
+    return [existing?.image_file ?? null, ...colors.map((color) => color.image_file)]
   })
 
-  if (imageFile) {
-    await deleteGoodsImage(imageFile)
-  }
+  await deleteImages(imageFiles)
 }
 
 async function toMutationResult(work: () => Promise<Goods>): Promise<GoodsMutationResult> {

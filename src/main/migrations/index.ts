@@ -4,6 +4,7 @@ import { up as createGoods } from './002-create-products'
 import { up as addGoodsAttributes } from './003-add-product-attributes'
 import { up as renameGoods } from './004-rename-goods'
 import { up as renameColors } from './005-rename-colors'
+import { up as addColorImages } from './006-add-color-images'
 
 interface Migration {
   version: number
@@ -36,6 +37,11 @@ const migrations: Migration[] = [
     version: 5,
     name: 'rename-colors',
     up: renameColors
+  },
+  {
+    version: 6,
+    name: 'add-color-images',
+    up: addColorImages
   }
 ]
 

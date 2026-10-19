@@ -10,6 +10,7 @@ export interface Color extends GoodsAttributes {
   readonly code: string
   readonly colorName: string
   readonly colorHex: string
+  readonly imageUrl: string | null
 }
 
 export interface Goods extends GoodsAttributes {
@@ -24,10 +25,12 @@ export interface Goods extends GoodsAttributes {
 }
 
 export interface ColorInput extends GoodsAttributes {
+  id?: number
   stock: number
   code: string
   colorName: string
   colorHex: string
+  image?: GoodsImageChange
 }
 
 export type GoodsImageChange =

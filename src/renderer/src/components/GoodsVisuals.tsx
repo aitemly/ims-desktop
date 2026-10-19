@@ -26,8 +26,13 @@ export function GoodsThumb({ url, alt, className = '' }: GoodsThumbProps) {
 interface ColorSwatchProps {
   name: string
   hex: string
+  imageUrl?: string | null
 }
 
-export function ColorSwatch({ name, hex }: ColorSwatchProps) {
-  return <span className="color-swatch" style={{ backgroundColor: hex }} title={`${name} ${hex}`} />
+export function ColorSwatch({ name, hex, imageUrl }: ColorSwatchProps) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  if (imageUrl && imageUrl !== failedUrl) {
+    return <img className="color-swatch image" src={imageUrl} alt={`${name}图片色样`} title={`${name} · 图片色样`} loading="lazy" onError={() => setFailedUrl(imageUrl)} />
+  }
+  return <span className="color-swatch" role="img" aria-label={`${name} ${hex}`} style={{ backgroundColor: hex }} title={`${name} ${hex}`} />
 }

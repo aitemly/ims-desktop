@@ -8,6 +8,7 @@ import {
 } from '../../../shared/goods'
 import { GoodsThumb } from './GoodsVisuals'
 import { Icon } from './Icon'
+import { ColorImagePicker } from './ColorImagePicker'
 import { attributeDraft, createColorDraft, type AttributeDraft, type ColorDraft } from './goods-drafts'
 
 interface GoodsFormProps {
@@ -90,6 +91,19 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
     }
   }
 
+  function handleColorImageChange(key: number, file: File) {
+    if (!(GOODS_IMAGE_EXTENSIONS as readonly string[]).includes(fileExtension(file))) {
+      setError(`颜色缩略图仅支持 ${GOODS_IMAGE_EXTENSIONS.join('、')} 格式`)
+      return
+    }
+    if (file.size === 0 || file.size > GOODS_IMAGE_MAX_BYTES) {
+      setError(`颜色缩略图不能为空，且不能超过 ${GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB`)
+      return
+    }
+    setError(null)
+    updateColor(key, { newImage: file, imageRemoved: false })
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (colors.length === 0) {
@@ -116,15 +130,19 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
         volume: Number(attributes.volume),
         weight: Number(attributes.weight),
         image,
-        colors: colors.map(({ code, colorName, colorHex, stock, unitPrice, volume, weight }) => ({
+        colors: await Promise.all(colors.map(async ({ id, code, colorName, colorHex, stock, unitPrice, volume, weight, newImage, imageRemoved }) => ({
+          id,
           code,
           colorName,
           colorHex,
+          image: newImage
+            ? { kind: 'replace' as const, extension: fileExtension(newImage), data: new Uint8Array(await newImage.arrayBuffer()) }
+            : imageRemoved ? { kind: 'remove' as const } : { kind: 'keep' as const },
           stock: Number(stock),
           unitPrice: Number(unitPrice),
           volume: Number(volume),
           weight: Number(weight)
-        }))
+        })))
       }
       const result = goods
         ? await window.goodsApi.update(goods.id, input)
@@ -296,7 +314,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                       />
                     </label>
                     <div className="field">
-                      <span>色值</span>
+                      <span>{color.newImage || (color.imageUrl && !color.imageRemoved) ? '备用色值' : '色值'}</span>
                       <div className="color-input">
                         <input
                           type="color"
@@ -316,6 +334,14 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                       </div>
                     </div>
                   </div>
+                  <ColorImagePicker
+                    name={color.colorName || `颜色 ${index + 1}`}
+                    imageUrl={color.imageRemoved ? null : color.imageUrl}
+                    file={color.newImage}
+                    disabled={saving}
+                    onChange={(file) => handleColorImageChange(color.key, file)}
+                    onRemove={() => updateColor(color.key, { newImage: null, imageRemoved: true })}
+                  />
                   <div className="attribute-fields">
                     <label className="field">
                       <span>库存</span>

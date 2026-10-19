@@ -51,7 +51,12 @@ export function goodsImageUrl(fileName: string): string {
 
 export async function saveGoodsImage(extension: string, data: Uint8Array): Promise<string> {
   const fileName = `${randomUUID()}.${extension}`
-  await writeFile(join(imagesDirectory(), fileName), data)
+  try {
+    await writeFile(join(imagesDirectory(), fileName), data)
+  } catch (error) {
+    await deleteGoodsImage(fileName)
+    throw error
+  }
   return fileName
 }
 

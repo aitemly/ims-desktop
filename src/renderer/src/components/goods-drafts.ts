@@ -8,10 +8,14 @@ export interface AttributeDraft {
 
 export interface ColorDraft extends AttributeDraft {
   key: number
+  id?: number
   code: string
   colorName: string
   colorHex: string
   stock: string
+  imageUrl: string | null
+  newImage: File | null
+  imageRemoved: boolean
 }
 
 let nextDraftKey = 0
@@ -28,10 +32,14 @@ export function createColorDraft(defaults: AttributeDraft, color?: Color): Color
   nextDraftKey += 1
   return {
     key: nextDraftKey,
+    id: color?.id,
     code: color?.code ?? '',
     colorName: color?.colorName ?? '',
     colorHex: color?.colorHex ?? '#1F2A44',
     stock: String(color?.stock ?? 0),
+    imageUrl: color?.imageUrl ?? null,
+    newImage: null,
+    imageRemoved: false,
     ...(color ? attributeDraft(color) : defaults)
   }
 }

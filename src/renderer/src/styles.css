@@ -722,6 +722,15 @@ input::placeholder {
   box-shadow: inset 0 0 0 1px var(--swatch-ring), 0 0 0 2px var(--surface);
 }
 
+.color-swatch.image,
+.card-color-heading .color-swatch.image {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  object-fit: cover;
+}
+
 .color-label {
   display: inline-flex;
   align-items: center;
@@ -1307,6 +1316,54 @@ input::placeholder {
   border-radius: 6px;
   background: var(--surface);
   cursor: pointer;
+}
+
+.color-image-picker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface-raised);
+}
+
+.color-image-preview {
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+}
+
+.goods-thumb.color-preview {
+  width: 64px;
+  height: 64px;
+}
+
+.goods-thumb.color-preview.placeholder > span {
+  display: none;
+}
+
+.color-image-description {
+  min-width: 0;
+}
+
+.color-image-description > strong {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.color-image-description > p {
+  margin-top: 5px;
+}
+
+.color-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .dialog-footer {

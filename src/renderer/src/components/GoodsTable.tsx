@@ -87,7 +87,7 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
                     <span>{goods.colors.length} 种颜色</span>
                     <span className="swatch-row">
                       {goods.colors.slice(0, SUMMARY_SWATCH_LIMIT).map((color) => (
-                        <ColorSwatch key={color.id} name={color.colorName} hex={color.colorHex} />
+                        <ColorSwatch key={color.id} name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} />
                       ))}
                       {hiddenCount > 0 && <span className="muted">+{hiddenCount}</span>}
                     </span>
@@ -120,7 +120,7 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
                         <tr>
                           <th>颜色编码</th>
                           <th>颜色名称</th>
-                          <th>色值</th>
+                          <th>颜色值</th>
                           <th className="numeric">库存</th>
                           <th className="numeric">单价（元）</th>
                           <th className="numeric">体积（m³）</th>
@@ -133,11 +133,11 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
                             <td className="mono">{color.code}</td>
                             <td>
                               <span className="color-label">
-                                <ColorSwatch name={color.colorName} hex={color.colorHex} />
+                                <ColorSwatch name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} />
                                 {color.colorName}
                               </span>
                             </td>
-                            <td className="mono muted">{color.colorHex}</td>
+                            <td className="mono muted">{color.imageUrl ? '图片色样' : color.colorHex}</td>
                             <td className="numeric">{color.stock.toLocaleString('zh-CN')}</td>
                             <td className="numeric">{formatPrice(color.unitPrice)}</td>
                             <td className="numeric">{formatMeasurement(color.volume)}</td>

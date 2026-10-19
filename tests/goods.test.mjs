@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -85,6 +85,18 @@ function input(articleNumber, overrides = {}) {
   }
 }
 
+function uploadImage() {
+  return {
+    kind: 'replace',
+    extension: 'png',
+    data: new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'))
+  }
+}
+
+function imageFilePath(url) {
+  return join(directory, 'goods-images', new URL(url).pathname.slice(1))
+}
+
 test('version 2 data survives migration with zero defaults; migrations are repeatable', async () => {
   const database = new DatabaseSync(':memory:')
   try {
@@ -98,8 +110,8 @@ test('version 2 data survives migration with zero defaults; migrations are repea
       INSERT INTO products VALUES (1, '旧货品', 'OLD-001', 'old.png', '2026-10-19', '2026-10-19');
       INSERT INTO product_skus VALUES (1, 1, 'OLD-SKU', '红色', '#FF0000', 0);
     `)
-    assert.equal(runMigrations(database), 5)
-    assert.equal(runMigrations(database), 5)
+    assert.equal(runMigrations(database), 6)
+    assert.equal(runMigrations(database), 6)
     const goods = database.prepare('SELECT * FROM goods').get()
     const color = database.prepare('SELECT * FROM goods_colors').get()
     assert.equal(goods.name, '旧货品')
@@ -111,6 +123,7 @@ test('version 2 data survives migration with zero defaults; migrations are repea
       assert.equal(row.weight, 0)
     }
     assert.equal(color.stock, 0)
+    assert.equal(color.image_file, null)
     assert.throws(() => database.prepare('UPDATE goods_colors SET stock = -1').run())
     assert.throws(() => database.prepare('UPDATE goods_colors SET stock = 1.5').run())
   } finally {
@@ -141,11 +154,11 @@ test('version 3 upgrades preserve values, identifiers, constraints, foreign keys
     `)
     const previousGoods = database.prepare('SELECT * FROM products').get()
     const previousColor = database.prepare('SELECT * FROM product_skus').get()
-    assert.equal(runMigrations(database), 5)
-    assert.equal(runMigrations(database), 5)
+    assert.equal(runMigrations(database), 6)
+    assert.equal(runMigrations(database), 6)
     assert.deepEqual(database.prepare('SELECT * FROM goods').get(), previousGoods)
     const { product_id: legacyId, ...previousColorFields } = previousColor
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId })
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId, image_file: null })
     assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
     const foreignKey = database.prepare('PRAGMA foreign_key_list(goods_colors)').get()
     assert.equal(foreignKey.table, 'goods')
@@ -190,10 +203,13 @@ test('version 4 color migration preserves records, order, stock, code uniqueness
     `)
     const previousGoods = database.prepare('SELECT * FROM goods').get()
     const previousColors = database.prepare('SELECT * FROM goods_skus ORDER BY sort_order').all()
-    assert.equal(runMigrations(database), 5)
-    assert.equal(runMigrations(database), 5)
+    assert.equal(runMigrations(database), 6)
+    assert.equal(runMigrations(database), 6)
     assert.deepEqual(database.prepare('SELECT * FROM goods').get(), previousGoods)
-    assert.deepEqual(database.prepare('SELECT * FROM goods_colors ORDER BY sort_order').all(), previousColors)
+    assert.deepEqual(
+      database.prepare('SELECT * FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })),
+      previousColors.map((row) => ({ ...row, image_file: null }))
+    )
     assert.equal(database.prepare('SELECT SUM(stock) AS stock FROM goods_colors WHERE goods_id = 41').get().stock, 20)
     assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name IN ('goods_skus', 'idx_goods_skus_goods_id')").get().count, 0)
     assert.ok(database.prepare('PRAGMA index_list(goods_colors)').all().some((index) => index.name === 'idx_goods_colors_goods_id'))
@@ -203,6 +219,36 @@ test('version 4 color migration preserves records, order, stock, code uniqueness
     assert.ok(Number(nextColor.lastInsertRowid) > 73)
     database.prepare('DELETE FROM goods WHERE id = 41').run()
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM goods_colors').get().count, 0)
+  } finally {
+    database.close()
+  }
+})
+
+test('version 5 color image migration keeps existing colors and defaults the new field to null', async () => {
+  const database = new DatabaseSync(':memory:')
+  try {
+    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
+    const files = [
+      ['001-create-app-metadata', 'create-app-metadata'],
+      ['002-create-products', 'create-products'],
+      ['003-add-product-attributes', 'add-product-attributes'],
+      ['004-rename-goods', 'rename-goods'],
+      ['005-rename-colors', 'rename-colors']
+    ]
+    for (const [index, [file, name]] of files.entries()) {
+      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
+      up(database)
+      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, name, '2026-10-19')
+    }
+    database.exec(`
+      INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '旧货品', 'BEFORE-IMAGES', '', '');
+      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight)
+        VALUES (1, 'EXISTING-COLOR', '原有颜色', '#28876C', 2, 11, 299, 0.002, 0.25);
+    `)
+    const previous = database.prepare('SELECT * FROM goods_colors').get()
+    assert.equal(runMigrations(database), 6)
+    assert.equal(runMigrations(database), 6)
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previous, image_file: null })
   } finally {
     database.close()
   }
@@ -231,6 +277,153 @@ test('legacy images move to the goods directory and mixed directories remain rea
   await assert.rejects(access(join(legacyDirectory, fallbackFile)))
   await images.deleteGoodsImage(saved)
   await assert.rejects(access(join(goodsDirectory, saved)))
+})
+
+test('color thumbnails persist, survive edits and renames, and clean up on replacement or deletion', async () => {
+  const value = input('COLOR-IMAGES', {
+    image: uploadImage(),
+    colors: [
+      { code: 'COLOR-IMAGES-01', colorName: '花色', colorHex: '#28876C', stock: 2, image: uploadImage() },
+      { code: 'COLOR-IMAGES-02', colorName: '纹理', colorHex: '#000000', stock: 3, image: uploadImage() }
+    ]
+  })
+  const created = await call('create', value)
+  assert.equal(created.ok, true)
+  const goods = created.goods
+  assert.equal(goods.stock, 5)
+  for (const color of goods.colors) {
+    assert.match(color.imageUrl, /^ims-image:\/\/local\/[0-9a-f-]+\.png$/)
+    assert.deepEqual(new Uint8Array(await readFile(imageFilePath(color.imageUrl))), uploadImage().data)
+  }
+  const oldImage = imageFilePath(goods.colors[0].imageUrl)
+  const secondImage = imageFilePath(goods.colors[1].imageUrl)
+  const mainImage = imageFilePath(goods.imageUrl)
+  const kept = await call('update', goods.id, {
+    ...value, image: { kind: 'keep' },
+    colors: [{ ...goods.colors[1] }, { ...goods.colors[0], code: 'COLOR-IMAGES-RENAMED', colorName: '重命名花色' }]
+  })
+  assert.equal(kept.ok, true)
+  assert.equal(kept.goods.colors[1].id, goods.colors[0].id)
+  assert.equal(kept.goods.colors[1].imageUrl, goods.colors[0].imageUrl)
+  const changed = await call('update', goods.id, {
+    ...value, image: { kind: 'keep' },
+    colors: [{ ...kept.goods.colors[0] }, { ...kept.goods.colors[1], image: uploadImage() }]
+  })
+  assert.equal(changed.ok, true)
+  assert.notEqual(changed.goods.colors[1].imageUrl, goods.colors[0].imageUrl)
+  await assert.rejects(access(oldImage))
+  await access(secondImage)
+  await access(mainImage)
+  const replacementImage = imageFilePath(changed.goods.colors[1].imageUrl)
+  const removedImage = await call('update', goods.id, {
+    ...value, image: { kind: 'keep' },
+    colors: [{ ...changed.goods.colors[0], image: { kind: 'remove' } }, changed.goods.colors[1]]
+  })
+  assert.equal(removedImage.goods.colors[0].imageUrl, null)
+  await assert.rejects(access(secondImage))
+  const removedColor = await call('update', goods.id, {
+    ...value, image: { kind: 'keep' }, colors: [removedImage.goods.colors[0]]
+  })
+  assert.equal(removedColor.ok, true)
+  await assert.rejects(access(replacementImage))
+  const uploadedAgain = await call('update', goods.id, {
+    ...value, image: { kind: 'keep' }, colors: [{ ...removedColor.goods.colors[0], image: uploadImage() }]
+  })
+  const lastImage = imageFilePath(uploadedAgain.goods.colors[0].imageUrl)
+  await call('remove', goods.id)
+  await assert.rejects(access(mainImage))
+  await assert.rejects(access(lastImage))
+})
+
+test('removing a color and recreating its code does not inherit its old thumbnail', async () => {
+  const value = input('RECREATE-COLOR')
+  value.colors[0].image = uploadImage()
+  const created = await call('create', value)
+  const previousColor = created.goods.colors[0]
+  const recreated = await call('update', created.goods.id, {
+    ...value,
+    colors: [{ code: previousColor.code, colorName: '新颜色', colorHex: '#FFFFFF' }]
+  })
+  assert.equal(recreated.ok, true)
+  assert.notEqual(recreated.goods.colors[0].id, previousColor.id)
+  assert.equal(recreated.goods.colors[0].imageUrl, null)
+  await assert.rejects(access(imageFilePath(previousColor.imageUrl)))
+  await call('remove', created.goods.id)
+})
+
+test('image save rollback preserves old files and removes all newly staged files', async () => {
+  const value = input('IMAGE-ROLLBACK', { image: uploadImage() })
+  value.colors[0].image = uploadImage()
+  const created = await call('create', value)
+  const before = (await readdir(join(directory, 'goods-images'))).sort()
+  const database = databaseModule.getDatabase()
+  database.exec(`
+    CREATE TEMP TRIGGER reject_image_color BEFORE INSERT ON goods_colors
+    WHEN NEW.code = 'FAIL-IMAGE-SAVE'
+    BEGIN SELECT RAISE(ABORT, 'image-save-test-failure'); END;
+  `)
+  try {
+    await assert.rejects(call('update', created.goods.id, {
+      ...value, colors: [{ ...created.goods.colors[0], code: 'FAIL-IMAGE-SAVE', image: uploadImage() }]
+    }), /image-save-test-failure/)
+  } finally {
+    database.exec('DROP TRIGGER reject_image_color')
+  }
+  assert.deepEqual((await readdir(join(directory, 'goods-images'))).sort(), before)
+  assert.deepEqual((await call('list')).find((goods) => goods.id === created.goods.id), created.goods)
+  const conflict = await call('create', value)
+  assert.equal(conflict.ok, false)
+  assert.deepEqual((await readdir(join(directory, 'goods-images'))).sort(), before)
+  const outsider = await call('create', input('IMAGE-OTHER-OWNER'))
+  const foreignColor = await call('update', outsider.goods.id, input('IMAGE-OTHER-OWNER', {
+    colors: [{ ...created.goods.colors[0], code: 'FOREIGN-COLOR-IMAGE', image: uploadImage() }]
+  }))
+  assert.equal(foreignColor.ok, false)
+  assert.match(foreignColor.message, /颜色不存在或不属于当前货品/)
+  assert.deepEqual((await readdir(join(directory, 'goods-images'))).sort(), before)
+  await call('remove', created.goods.id)
+  await call('remove', outsider.goods.id)
+})
+
+test('color image validation rejects invalid uploads before writing data or files', async () => {
+  const value = input('BAD-COLOR-IMAGE')
+  const before = (await readdir(join(directory, 'goods-images'))).sort()
+  const invalid = [
+    null,
+    { kind: 'replace', extension: 'svg', data: uploadImage().data },
+    { kind: 'replace', extension: 'png', data: new Uint8Array() },
+    { kind: 'replace', extension: 'png', data: new Uint8Array(10 * 1024 * 1024 + 1) },
+    { kind: 'replace', extension: 'png', data: 'not-bytes' }
+  ]
+  for (const image of invalid) {
+    const result = await call('create', { ...value, image: uploadImage(), colors: [{ ...value.colors[0], image }] })
+    assert.equal(result.ok, false)
+    assert.match(result.message, /缩略图/)
+  }
+  assert.deepEqual((await readdir(join(directory, 'goods-images'))).sort(), before)
+  assert.ok(!(await call('list')).some((goods) => goods.articleNumber === 'BAD-COLOR-IMAGE'))
+})
+
+test('color thumbnails appear in the form and both views; plain colors keep their hex swatches', async () => {
+  const value = input('IMAGE-RENDER')
+  value.colors[0].image = uploadImage()
+  const created = await call('create', value)
+  const noop = () => {}
+  const form = renderToStaticMarkup(createElement(GoodsForm, { goods: created.goods, onClose: noop, onSaved: noop }))
+  assert.match(form, /颜色缩略图/)
+  assert.match(form, /已作为颜色值/)
+  assert.match(form, /更换缩略图/)
+  assert.match(form, /备用色值/)
+  for (const View of [GoodsGrid, GoodsTable]) {
+    const html = renderToStaticMarkup(createElement(View, { goods: [created.goods], onEdit: noop, onDelete: noop }))
+    assert.match(html, /class="color-swatch image"/)
+    assert.ok(html.includes(created.goods.colors[0].imageUrl))
+  }
+  const plain = await call('update', created.goods.id, { ...value, colors: [{ ...created.goods.colors[0], image: { kind: 'remove' } }] })
+  const html = renderToStaticMarkup(createElement(GoodsGrid, { goods: [plain.goods], onEdit: noop, onDelete: noop }))
+  assert.doesNotMatch(html, /class="color-swatch image"/)
+  assert.match(html, /background-color:#28876C/)
+  await call('remove', created.goods.id)
 })
 
 test('preload and IPC expose the goods API and mutation results', async () => {
