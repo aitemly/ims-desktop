@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 let server
 let databaseModule
 let runMigrations
-let createSkuDraft
+let createColorDraft
 let GoodsForm
 let GoodsTable
 let GoodsGrid
@@ -59,7 +59,7 @@ before(async () => {
   const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
   goodsModule.registerGoodsHandlers()
   await server.ssrLoadModule('/src/preload/index.ts')
-  ;({ createSkuDraft } = await server.ssrLoadModule('/src/renderer/src/components/goods-drafts.ts'))
+  ;({ createColorDraft } = await server.ssrLoadModule('/src/renderer/src/components/goods-drafts.ts'))
   ;({ GoodsForm } = await server.ssrLoadModule('/src/renderer/src/components/GoodsForm.tsx'))
   ;({ GoodsTable } = await server.ssrLoadModule('/src/renderer/src/components/GoodsTable.tsx'))
   ;({ GoodsGrid } = await server.ssrLoadModule('/src/renderer/src/components/GoodsGrid.tsx'))
@@ -80,7 +80,7 @@ function input(articleNumber, overrides = {}) {
   return {
     name: '测试货品', articleNumber, image: { kind: 'keep' },
     unitPrice: 19.99, volume: 0.001234, weight: 0.125,
-    skus: [{ code: `${articleNumber}-01`, colorName: '绿色', colorHex: '#28876C' }],
+    colors: [{ code: `${articleNumber}-01`, colorName: '绿色', colorHex: '#28876C' }],
     ...overrides
   }
 }
@@ -98,21 +98,21 @@ test('version 2 data survives migration with zero defaults; migrations are repea
       INSERT INTO products VALUES (1, '旧货品', 'OLD-001', 'old.png', '2026-10-19', '2026-10-19');
       INSERT INTO product_skus VALUES (1, 1, 'OLD-SKU', '红色', '#FF0000', 0);
     `)
-    assert.equal(runMigrations(database), 4)
-    assert.equal(runMigrations(database), 4)
+    assert.equal(runMigrations(database), 5)
+    assert.equal(runMigrations(database), 5)
     const goods = database.prepare('SELECT * FROM goods').get()
-    const sku = database.prepare('SELECT * FROM goods_skus').get()
+    const color = database.prepare('SELECT * FROM goods_colors').get()
     assert.equal(goods.name, '旧货品')
     assert.equal(goods.image_file, 'old.png')
-    assert.equal(sku.code, 'OLD-SKU')
-    for (const row of [goods, sku]) {
+    assert.equal(color.code, 'OLD-SKU')
+    for (const row of [goods, color]) {
       assert.equal(row.unit_price_cents, 0)
       assert.equal(row.volume, 0)
       assert.equal(row.weight, 0)
     }
-    assert.equal(sku.stock, 0)
-    assert.throws(() => database.prepare('UPDATE goods_skus SET stock = -1').run())
-    assert.throws(() => database.prepare('UPDATE goods_skus SET stock = 1.5').run())
+    assert.equal(color.stock, 0)
+    assert.throws(() => database.prepare('UPDATE goods_colors SET stock = -1').run())
+    assert.throws(() => database.prepare('UPDATE goods_colors SET stock = 1.5').run())
   } finally {
     database.close()
   }
@@ -140,24 +140,69 @@ test('version 3 upgrades preserve values, identifiers, constraints, foreign keys
         VALUES (72, 41, 'LEGACY-SKU', '绿色', '#28876C', 0, 17, 1399, 0.003, 0.45);
     `)
     const previousGoods = database.prepare('SELECT * FROM products').get()
-    const previousSku = database.prepare('SELECT * FROM product_skus').get()
-    assert.equal(runMigrations(database), 4)
-    assert.equal(runMigrations(database), 4)
+    const previousColor = database.prepare('SELECT * FROM product_skus').get()
+    assert.equal(runMigrations(database), 5)
+    assert.equal(runMigrations(database), 5)
     assert.deepEqual(database.prepare('SELECT * FROM goods').get(), previousGoods)
-    const { product_id: legacyId, ...previousSkuFields } = previousSku
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_skus').get() }, { ...previousSkuFields, goods_id: legacyId })
+    const { product_id: legacyId, ...previousColorFields } = previousColor
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId })
     assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
-    const foreignKey = database.prepare('PRAGMA foreign_key_list(goods_skus)').get()
+    const foreignKey = database.prepare('PRAGMA foreign_key_list(goods_colors)').get()
     assert.equal(foreignKey.table, 'goods')
     assert.equal(foreignKey.from, 'goods_id')
     assert.equal(foreignKey.on_delete, 'CASCADE')
-    assert.ok(database.prepare('PRAGMA index_list(goods_skus)').all().some((index) => index.name === 'idx_goods_skus_goods_id'))
+    assert.ok(database.prepare('PRAGMA index_list(goods_colors)').all().some((index) => index.name === 'idx_goods_colors_goods_id'))
     assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name IN ('products', 'product_skus', 'idx_product_skus_product_id')").get().count, 0)
     assert.throws(() => database.prepare("INSERT INTO goods (name, article_number, created_at, updated_at) VALUES ('重复', 'LEGACY-001', '', '')").run())
     const inserted = database.prepare("INSERT INTO goods (name, article_number, created_at, updated_at) VALUES ('新货品', 'AFTER-MIGRATION', '', '')").run()
     assert.ok(Number(inserted.lastInsertRowid) > 41)
     database.prepare('DELETE FROM goods WHERE id = ?').run(41)
-    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM goods_skus').get().count, 0)
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM goods_colors').get().count, 0)
+  } finally {
+    database.close()
+  }
+})
+
+test('version 4 color migration preserves records, order, stock, code uniqueness and cascading deletion', async () => {
+  const database = new DatabaseSync(':memory:')
+  try {
+    database.exec(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
+    `)
+    const legacyMigrations = [
+      ['001-create-app-metadata', 'create-app-metadata'],
+      ['002-create-products', 'create-products'],
+      ['003-add-product-attributes', 'add-product-attributes'],
+      ['004-rename-goods', 'rename-goods']
+    ]
+    for (const [index, [file, name]] of legacyMigrations.entries()) {
+      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
+      up(database)
+      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, name, '2026-10-19')
+    }
+    database.exec(`
+      INSERT INTO goods (id, name, article_number, image_file, created_at, updated_at, unit_price_cents, volume, weight)
+        VALUES (41, '历史货品', 'BEFORE-COLORS', 'retained.png', '2026-10-18', '2026-10-19', 1299, 0.002, 0.35);
+      INSERT INTO goods_skus (id, goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight) VALUES
+        (72, 41, 'LEGACY-SKU-A', '绿色', '#28876C', 3, 17, 1399, 0.003, 0.45),
+        (73, 41, 'LEGACY-SKU-B', '黑色', '#000000', 1, 3, 1499, 0.004, 0.55);
+    `)
+    const previousGoods = database.prepare('SELECT * FROM goods').get()
+    const previousColors = database.prepare('SELECT * FROM goods_skus ORDER BY sort_order').all()
+    assert.equal(runMigrations(database), 5)
+    assert.equal(runMigrations(database), 5)
+    assert.deepEqual(database.prepare('SELECT * FROM goods').get(), previousGoods)
+    assert.deepEqual(database.prepare('SELECT * FROM goods_colors ORDER BY sort_order').all(), previousColors)
+    assert.equal(database.prepare('SELECT SUM(stock) AS stock FROM goods_colors WHERE goods_id = 41').get().stock, 20)
+    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name IN ('goods_skus', 'idx_goods_skus_goods_id')").get().count, 0)
+    assert.ok(database.prepare('PRAGMA index_list(goods_colors)').all().some((index) => index.name === 'idx_goods_colors_goods_id'))
+    assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
+    assert.throws(() => database.prepare("INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order) VALUES (41, 'LEGACY-SKU-A', '重复', '#FFFFFF', 4)").run())
+    const nextColor = database.prepare("INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order) VALUES (41, 'NEW-COLOR', '白色', '#FFFFFF', 4)").run()
+    assert.ok(Number(nextColor.lastInsertRowid) > 73)
+    database.prepare('DELETE FROM goods WHERE id = 41').run()
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM goods_colors').get().count, 0)
   } finally {
     database.close()
   }
@@ -196,46 +241,48 @@ test('preload and IPC expose the goods API and mutation results', async () => {
   assert.equal(created.ok, true)
   assert.deepEqual(Object.keys(created), ['ok', 'goods'])
   assert.equal(created.goods.articleNumber, 'BRIDGE')
+  assert.equal(created.goods.colors[0].code, 'BRIDGE-01')
+  assert.equal(Object.hasOwn(created.goods, 'skus'), false)
   assert.ok((await api.list()).some((goods) => goods.id === created.goods.id))
   await api.remove(created.goods.id)
   assert.ok(!(await api.list()).some((goods) => goods.id === created.goods.id))
 })
 
-test('new SKU drafts copy current defaults, start with zero stock, and keep independent values', () => {
+test('new color drafts copy current defaults, start with zero stock, and keep independent values', () => {
   const defaults = { unitPrice: '19.99', volume: '0.001234', weight: '0.125' }
-  const first = createSkuDraft(defaults)
+  const first = createColorDraft(defaults)
   assert.equal(first.stock, '0')
   assert.equal(first.unitPrice, '19.99')
   defaults.unitPrice = '29.99'
-  const second = createSkuDraft(defaults)
+  const second = createColorDraft(defaults)
   assert.equal(first.unitPrice, '19.99')
   assert.equal(second.unitPrice, '29.99')
   assert.equal(second.volume, '0.001234')
   assert.equal(second.weight, '0.125')
   assert.notEqual(first.key, second.key)
-  const existing = createSkuDraft(defaults, { code: 'EXISTING', colorName: '白色', colorHex: '#FFFFFF', stock: 8, unitPrice: 0, volume: 0, weight: 0 })
+  const existing = createColorDraft(defaults, { code: 'EXISTING', colorName: '白色', colorHex: '#FFFFFF', stock: 8, unitPrice: 0, volume: 0, weight: 0 })
   assert.equal(existing.stock, '8')
   assert.equal(existing.unitPrice, '0')
 })
 
-test('create and list persist defaults, SKU overrides, exact cents and summed stock', async () => {
+test('create and list persist defaults, color overrides, exact cents and summed stock', async () => {
   const value = input('CREATE')
-  value.skus.push({ code: 'CREATE-02', colorName: '黑色', colorHex: '#000000', stock: 7, unitPrice: 0.29, volume: 0, weight: 1.5 })
-  value.skus.push({ code: 'CREATE-03', colorName: '白色', colorHex: '#FFFFFF', stock: 4, unitPrice: 0, volume: 0, weight: 0 })
+  value.colors.push({ code: 'CREATE-02', colorName: '黑色', colorHex: '#000000', stock: 7, unitPrice: 0.29, volume: 0, weight: 1.5 })
+  value.colors.push({ code: 'CREATE-03', colorName: '白色', colorHex: '#FFFFFF', stock: 4, unitPrice: 0, volume: 0, weight: 0 })
   const result = await call('create', value)
   assert.equal(result.ok, true)
   const goods = result.goods
   assert.equal(goods.stock, 11)
   assert.equal(goods.unitPrice, 19.99)
-  assert.equal(goods.skus[0].stock, 0)
-  assert.equal(goods.skus[0].unitPrice, 19.99)
-  assert.equal(goods.skus[0].volume, 0.001234)
-  assert.equal(goods.skus[0].weight, 0.125)
-  assert.equal(goods.skus[1].unitPrice, 0.29)
-  assert.equal(goods.skus[1].volume, 0)
-  assert.equal(goods.skus[2].unitPrice, 0)
-  assert.equal(goods.skus[2].weight, 0)
-  const row = databaseModule.getDatabase().prepare('SELECT unit_price_cents FROM goods_skus WHERE code = ?').get('CREATE-02')
+  assert.equal(goods.colors[0].stock, 0)
+  assert.equal(goods.colors[0].unitPrice, 19.99)
+  assert.equal(goods.colors[0].volume, 0.001234)
+  assert.equal(goods.colors[0].weight, 0.125)
+  assert.equal(goods.colors[1].unitPrice, 0.29)
+  assert.equal(goods.colors[1].volume, 0)
+  assert.equal(goods.colors[2].unitPrice, 0)
+  assert.equal(goods.colors[2].weight, 0)
+  const row = databaseModule.getDatabase().prepare('SELECT unit_price_cents FROM goods_colors WHERE code = ?').get('CREATE-02')
   assert.equal(row.unit_price_cents, 29)
   assert.deepEqual((await call('list')).find((item) => item.id === goods.id), goods)
 })
@@ -247,7 +294,7 @@ test('article numbers are required and unique, while goods names may repeat', as
   assert.equal(second.ok, true)
   assert.equal(first.goods.name, second.goods.name)
   const duplicate = await call('create', input(' UNIQUE-01 ', {
-    skus: [{ code: 'UNIQUE-03-SKU', colorName: '黑色', colorHex: '#000000' }]
+    colors: [{ code: 'UNIQUE-03-COLOR', colorName: '黑色', colorHex: '#000000' }]
   }))
   assert.equal(duplicate.ok, false)
   assert.match(duplicate.message, /货号已存在/)
@@ -263,24 +310,43 @@ test('article numbers are required and unique, while goods names may repeat', as
   assert.equal((await call('list')).find((goods) => goods.id === second.goods.id).articleNumber, 'UNIQUE-02')
 })
 
-test('editing and removing SKUs recomputes stock without overwriting existing SKU attributes', async () => {
+test('color codes remain unique within a goods record and across goods', async () => {
+  const original = await call('create', input('COLOR-CODE-OWNER'))
+  assert.equal(original.ok, true)
+  const ownedColor = original.goods.colors[0]
+  const duplicateInGoods = await call('create', input('DUPLICATE-COLORS', {
+    colors: [{ ...ownedColor, code: 'REPEATED' }, { ...ownedColor, code: 'REPEATED' }]
+  }))
+  assert.equal(duplicateInGoods.ok, false)
+  assert.match(duplicateInGoods.message, /颜色编码重复/)
+  const duplicateAcrossGoods = await call('create', input('DUPLICATE-OWNER', { colors: [ownedColor] }))
+  assert.equal(duplicateAcrossGoods.ok, false)
+  assert.match(duplicateAcrossGoods.message, /颜色编码已被其他货品使用/)
+  const ownEdit = await call('update', original.goods.id, input('COLOR-CODE-OWNER', {
+    colors: [{ ...ownedColor, colorName: '更新名称' }]
+  }))
+  assert.equal(ownEdit.ok, true)
+  assert.equal(ownEdit.goods.colors[0].colorName, '更新名称')
+})
+
+test('editing and removing colors recomputes stock without overwriting existing color attributes', async () => {
   const value = input('EDIT')
-  value.skus[0].stock = 5
+  value.colors[0].stock = 5
   const created = await call('create', value)
-  const existingSku = created.goods.skus[0]
+  const existingColor = created.goods.colors[0]
   const updated = await call('update', created.goods.id, {
     ...value, unitPrice: 35, volume: 2, weight: 3, stock: 999,
-    skus: [existingSku, { code: 'EDIT-02', colorName: '白色', colorHex: '#FFFFFF', stock: 3 }]
+    colors: [existingColor, { code: 'EDIT-02', colorName: '白色', colorHex: '#FFFFFF', stock: 3 }]
   })
   assert.equal(updated.ok, true)
   assert.equal(updated.goods.stock, 8)
-  assert.equal(updated.goods.skus[0].unitPrice, 19.99)
-  assert.equal(updated.goods.skus[0].weight, 0.125)
-  assert.equal(updated.goods.skus[1].unitPrice, 35)
-  assert.equal(updated.goods.skus[1].volume, 2)
-  const reduced = await call('update', created.goods.id, { ...value, skus: [updated.goods.skus[1]] })
+  assert.equal(updated.goods.colors[0].unitPrice, 19.99)
+  assert.equal(updated.goods.colors[0].weight, 0.125)
+  assert.equal(updated.goods.colors[1].unitPrice, 35)
+  assert.equal(updated.goods.colors[1].volume, 2)
+  const reduced = await call('update', created.goods.id, { ...value, colors: [updated.goods.colors[1]] })
   assert.equal(reduced.goods.stock, 3)
-  const cleared = await call('update', created.goods.id, { ...value, skus: [{ ...reduced.goods.skus[0], stock: 0 }] })
+  const cleared = await call('update', created.goods.id, { ...value, colors: [{ ...reduced.goods.colors[0], stock: 0 }] })
   assert.equal(cleared.goods.stock, 0)
 })
 
@@ -290,11 +356,11 @@ test('invalid numeric input is rejected without changing stored data', async () 
   const invalidCases = [
     { unitPrice: -1 }, { unitPrice: 1.234 }, { unitPrice: Infinity }, { unitPrice: '12' },
     { unitPrice: Number.MAX_SAFE_INTEGER }, { volume: -1 }, { volume: NaN }, { weight: 0.0000001 },
-    { skus: [] }, { skus: [null] },
-    ...[-1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1].map((stock) => ({ skus: [{ ...original.skus[0], stock }] })),
-    { skus: [{ ...original.skus[0], unitPrice: -1 }] },
-    { skus: [{ ...original.skus[0], volume: null }] },
-    { skus: [{ ...original.skus[0], stock: Number.MAX_SAFE_INTEGER }, { ...original.skus[0], code: 'OVERFLOW', stock: 1 }] }
+    { colors: [] }, { colors: [null] },
+    ...[-1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1].map((stock) => ({ colors: [{ ...original.colors[0], stock }] })),
+    { colors: [{ ...original.colors[0], unitPrice: -1 }] },
+    { colors: [{ ...original.colors[0], volume: null }] },
+    { colors: [{ ...original.colors[0], stock: Number.MAX_SAFE_INTEGER }, { ...original.colors[0], code: 'OVERFLOW', stock: 1 }] }
   ]
   for (const patch of invalidCases) {
     const result = await call('update', original.id, { ...input('VALIDATION'), ...patch })
@@ -304,7 +370,7 @@ test('invalid numeric input is rejected without changing stored data', async () 
 })
 
 test('forms and both goods views display saved attributes and readonly goods stock', async () => {
-  const result = await call('create', input('RENDER', { skus: [{ code: 'RENDER-01', colorName: '绿色', colorHex: '#28876C', stock: 12, unitPrice: 0.29, volume: 0.002, weight: 0.125 }] }))
+  const result = await call('create', input('RENDER', { colors: [{ code: 'RENDER-01', colorName: '绿色', colorHex: '#28876C', stock: 12, unitPrice: 0.29, volume: 0.002, weight: 0.125 }] }))
   const goods = result.goods
   const noop = () => {}
   const form = renderToStaticMarkup(createElement(GoodsForm, { goods, onClose: noop, onSaved: noop }))
@@ -314,6 +380,8 @@ test('forms and both goods views display saved attributes and readonly goods sto
   assert.match(stockInput, /value="12"/)
   assert.match(form, /value="0.29"/)
   assert.match(form, /value="0.002"/)
+  assert.match(form, /颜色编码/)
+  assert.doesNotMatch(form, /SKU|Sku|sku/)
   assert.ok(form.indexOf('货号（唯一）') < form.indexOf('货品名称'), 'article number should be the first goods field')
   for (const View of [GoodsTable, GoodsGrid]) {
     const html = renderToStaticMarkup(createElement(View, { goods: [goods], onEdit: noop, onDelete: noop }))
@@ -322,12 +390,13 @@ test('forms and both goods views display saved attributes and readonly goods sto
     assert.match(html, /重量（kg）/)
     assert.match(html, /19.99/)
     assert.match(html, />12</)
+    assert.doesNotMatch(html, /SKU|Sku|sku/)
     if (View === GoodsGrid) {
       assert.match(html, /<h3[^>]*>RENDER<\/h3>/)
       assert.ok(html.indexOf('>RENDER</h3>') < html.indexOf('class="card-meta"'))
       const disclosure = html.match(/<details\b[^>]*>/)?.[0]
-      assert.ok(disclosure, 'card SKUs should use a native disclosure')
-      assert.doesNotMatch(disclosure, /\bopen(?:\s|=|>)/, 'card SKUs should be collapsed by default')
+      assert.ok(disclosure, 'card colors should use a native disclosure')
+      assert.doesNotMatch(disclosure, /\bopen(?:\s|=|>)/, 'card colors should be collapsed by default')
       assert.match(html, /<summary[^>]*>/)
       assert.match(html, /RENDER-01/)
     } else {

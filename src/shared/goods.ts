@@ -4,7 +4,7 @@ export interface GoodsAttributes {
   readonly weight: number
 }
 
-export interface Sku extends GoodsAttributes {
+export interface Color extends GoodsAttributes {
   readonly id: number
   readonly stock: number
   readonly code: string
@@ -18,12 +18,12 @@ export interface Goods extends GoodsAttributes {
   readonly name: string
   readonly articleNumber: string
   readonly imageUrl: string | null
-  readonly skus: readonly Sku[]
+  readonly colors: readonly Color[]
   readonly createdAt: string
   readonly updatedAt: string
 }
 
-export interface SkuInput extends GoodsAttributes {
+export interface ColorInput extends GoodsAttributes {
   stock: number
   code: string
   colorName: string
@@ -39,7 +39,7 @@ export interface GoodsInput extends GoodsAttributes {
   name: string
   articleNumber: string
   image: GoodsImageChange
-  skus: SkuInput[]
+  colors: ColorInput[]
 }
 
 export type GoodsMutationResult =

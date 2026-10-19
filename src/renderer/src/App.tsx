@@ -12,7 +12,7 @@ function matchesKeyword(goods: Goods, keyword: string): boolean {
   return (
     goods.articleNumber.toLowerCase().includes(keyword) ||
     goods.name.toLowerCase().includes(keyword) ||
-    goods.skus.some((sku) => sku.code.toLowerCase().includes(keyword))
+    goods.colors.some((color) => color.code.toLowerCase().includes(keyword))
   )
 }
 
@@ -48,7 +48,7 @@ function App() {
   const overview = useMemo(
     () => ({
       stock: goods.reduce((total, goods) => total + goods.stock, 0),
-      skus: goods.reduce((total, goods) => total + goods.skus.length, 0),
+      colors: goods.reduce((total, goods) => total + goods.colors.length, 0),
       images: goods.filter((goods) => goods.imageUrl).length
     }),
     [goods]
@@ -56,7 +56,7 @@ function App() {
   const overviewUnavailable = loading || (error !== null && goods.length === 0)
 
   async function handleDelete(goods: Goods) {
-    if (!window.confirm(`确定删除货品「${goods.articleNumber}（${goods.name}）」及其全部 SKU 吗？`)) {
+    if (!window.confirm(`确定删除货品「${goods.articleNumber}（${goods.name}）」及其全部颜色吗？`)) {
       return
     }
     try {
@@ -98,7 +98,7 @@ function App() {
             <Icon name="box" />
           </span>
           <h2>从第一件货品开始</h2>
-          <p>添加货品信息、上传主图，在这里轻松管理每一个 SKU。</p>
+          <p>添加货品信息、上传主图，在这里轻松管理每一种颜色。</p>
           <button type="button" className="button primary" onClick={() => setEditing({ goods: null })}>
             <Icon name="plus" /> 新增货品
           </button>
@@ -112,7 +112,7 @@ function App() {
             <Icon name="search" />
           </span>
           <h2>没有找到匹配的货品</h2>
-          <p>没有匹配「{keyword.trim()}」的货品，试试其他货号、名称或 SKU 编码。</p>
+          <p>没有匹配「{keyword.trim()}」的货品，试试其他货号、名称或颜色编码。</p>
           <button type="button" className="button" onClick={() => setKeyword('')}>
             清除搜索
           </button>
@@ -165,15 +165,15 @@ function App() {
               <div>
                 <p>库存总数</p>
                 <strong>{overviewUnavailable ? '—' : overview.stock.toLocaleString('zh-CN')}<span>件库存</span></strong>
-                <small>全部货品的 SKU 库存合计</small>
+                <small>全部货品的颜色库存合计</small>
               </div>
               <span className="stat-icon purple"><Icon name="grid" /></span>
             </article>
             <article className="overview-card">
               <div>
-                <p>SKU 总数</p>
-                <strong>{overviewUnavailable ? '—' : overview.skus.toLocaleString('zh-CN')}<span>个规格</span></strong>
-                <small>覆盖所有货品颜色与规格</small>
+                <p>颜色总数</p>
+                <strong>{overviewUnavailable ? '—' : overview.colors.toLocaleString('zh-CN')}<span>种颜色</span></strong>
+                <small>全部货品的颜色记录</small>
               </div>
               <span className="stat-icon blue"><Icon name="layers" /></span>
             </article>
@@ -209,7 +209,7 @@ function App() {
                   type="search"
                   className="search-input"
                   aria-label="搜索货品"
-                  placeholder="搜索货号、名称或 SKU 编码…"
+                  placeholder="搜索货号、名称或颜色编码…"
                   value={keyword}
                   onChange={(event) => setKeyword(event.target.value)}
                 />

@@ -8,7 +8,7 @@ import {
 } from '../../../shared/goods'
 import { GoodsThumb } from './GoodsVisuals'
 import { Icon } from './Icon'
-import { attributeDraft, createSkuDraft, type AttributeDraft, type SkuDraft } from './goods-drafts'
+import { attributeDraft, createColorDraft, type AttributeDraft, type ColorDraft } from './goods-drafts'
 
 interface GoodsFormProps {
   goods: Goods | null
@@ -35,8 +35,8 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   const [name, setName] = useState(goods?.name ?? '')
   const [articleNumber, setArticleNumber] = useState(goods?.articleNumber ?? '')
   const [attributes, setAttributes] = useState<AttributeDraft>(() => attributeDraft(goods ?? undefined))
-  const [skus, setSkus] = useState<SkuDraft[]>(() =>
-    goods ? goods.skus.map((sku) => createSkuDraft(attributeDraft(goods), sku)) : []
+  const [colors, setColors] = useState<ColorDraft[]>(() =>
+    goods ? goods.colors.map((color) => createColorDraft(attributeDraft(goods), color)) : []
   )
   const [newImage, setNewImage] = useState<File | null>(null)
   const [imageRemoved, setImageRemoved] = useState(false)
@@ -59,10 +59,10 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   }, [newImage])
 
   const displayedImage = newImage ? previewUrl : imageRemoved ? null : (goods?.imageUrl ?? null)
-  const stock = skus.reduce((total, sku) => total + Number(sku.stock), 0)
+  const stock = colors.reduce((total, color) => total + Number(color.stock), 0)
 
-  function updateSku(key: number, patch: Partial<Omit<SkuDraft, 'key'>>) {
-    setSkus((current) => current.map((sku) => (sku.key === key ? { ...sku, ...patch } : sku)))
+  function updateColor(key: number, patch: Partial<Omit<ColorDraft, 'key'>>) {
+    setColors((current) => current.map((color) => (color.key === key ? { ...color, ...patch } : color)))
   }
 
   function handleImageChange(file: File | undefined) {
@@ -92,8 +92,8 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (skus.length === 0) {
-      setError('请至少添加一个 SKU')
+    if (colors.length === 0) {
+      setError('请至少添加一种颜色')
       return
     }
     if (!Number.isSafeInteger(stock)) {
@@ -116,7 +116,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
         volume: Number(attributes.volume),
         weight: Number(attributes.weight),
         image,
-        skus: skus.map(({ code, colorName, colorHex, stock, unitPrice, volume, weight }) => ({
+        colors: colors.map(({ code, colorName, colorHex, stock, unitPrice, volume, weight }) => ({
           code,
           colorName,
           colorHex,
@@ -161,7 +161,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
           <span className="stat-icon green"><Icon name="box" /></span>
           <div>
             <h2 id="goods-dialog-title">{goods ? '编辑货品' : '新增货品'}</h2>
-            <p id="goods-dialog-description">完善货品信息，为每个颜色建立专属规格。</p>
+            <p id="goods-dialog-description">完善货品信息，为每种颜色建立专属规格。</p>
           </div>
           <button type="button" className="icon-button" aria-label="关闭弹窗" onClick={onClose} disabled={saving}>
             <Icon name="close" />
@@ -248,38 +248,38 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
               ))}
             </div>
 
-            <div className="sku-editor">
-              <div className="sku-editor-header">
-                <span>SKU 规格 <span className="muted">({skus.length})</span></span>
-                <button type="button" className="link-button" onClick={() => setSkus((current) => [...current, createSkuDraft(attributes)])}>
-                  <Icon name="plus" /> 添加 SKU
+            <div className="color-editor">
+              <div className="color-editor-header">
+                <span>颜色 <span className="muted">({colors.length})</span></span>
+                <button type="button" className="link-button" onClick={() => setColors((current) => [...current, createColorDraft(attributes)])}>
+                  <Icon name="plus" /> 添加颜色
                 </button>
               </div>
-              <p className="form-help">新增 SKU 自动填入当前货品单价、体积和重量，库存默认为 0；已有 SKU 的属性可独立修改。</p>
-              {skus.length === 0 && <p className="sku-editor-empty">先填写货品默认属性，再添加第一个 SKU。</p>}
-              {skus.map((sku, index) => (
-                <div key={sku.key} className="sku-editor-item">
-                  <div className="sku-item-heading">
-                    <span>SKU {index + 1}</span>
+              <p className="form-help">新增颜色自动填入当前货品单价、体积和重量，库存默认为 0；已有颜色的属性可独立修改。</p>
+              {colors.length === 0 && <p className="color-editor-empty">先填写货品默认属性，再添加第一种颜色。</p>}
+              {colors.map((color, index) => (
+                <div key={color.key} className="color-editor-item">
+                  <div className="color-item-heading">
+                    <span>颜色{index + 1}</span>
                     <button
                       type="button"
                       className="icon-button"
-                      aria-label={`删除 SKU ${index + 1}`}
-                      disabled={skus.length === 1}
-                      onClick={() => setSkus((current) => current.filter((item) => item.key !== sku.key))}
+                      aria-label={`删除颜色${index + 1}`}
+                      disabled={colors.length === 1}
+                      onClick={() => setColors((current) => current.filter((item) => item.key !== color.key))}
                     >
                       <Icon name="close" />
                     </button>
                   </div>
-                  <div className="sku-editor-row">
+                  <div className="color-editor-row">
                     <label className="field">
-                      <span>SKU 编码</span>
+                      <span>颜色编码</span>
                       <input
                         className="mono"
-                        aria-label="SKU 编码"
-                        placeholder="SKU 编码"
-                        value={sku.code}
-                        onChange={(event) => updateSku(sku.key, { code: event.target.value })}
+                        aria-label="颜色编码"
+                        placeholder="颜色编码"
+                        value={color.code}
+                        onChange={(event) => updateColor(color.key, { code: event.target.value })}
                         maxLength={100}
                         required
                       />
@@ -289,8 +289,8 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                       <input
                         aria-label="颜色名称"
                         placeholder="颜色名称"
-                        value={sku.colorName}
-                        onChange={(event) => updateSku(sku.key, { colorName: event.target.value })}
+                        value={color.colorName}
+                        onChange={(event) => updateColor(color.key, { colorName: event.target.value })}
                         maxLength={50}
                         required
                       />
@@ -301,14 +301,14 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                         <input
                           type="color"
                           aria-label="选择颜色"
-                          value={COLOR_HEX_PATTERN.test(sku.colorHex) ? sku.colorHex : '#000000'}
-                          onChange={(event) => updateSku(sku.key, { colorHex: event.target.value.toUpperCase() })}
+                          value={COLOR_HEX_PATTERN.test(color.colorHex) ? color.colorHex : '#000000'}
+                          onChange={(event) => updateColor(color.key, { colorHex: event.target.value.toUpperCase() })}
                         />
                         <input
                           className="mono"
                           aria-label="色值"
-                          value={sku.colorHex}
-                          onChange={(event) => updateSku(sku.key, { colorHex: event.target.value })}
+                          value={color.colorHex}
+                          onChange={(event) => updateColor(color.key, { colorHex: event.target.value })}
                           pattern="#[0-9a-fA-F]{6}"
                           title="格式为 #RRGGBB"
                           required
@@ -324,8 +324,8 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                         min="0"
                         max={Number.MAX_SAFE_INTEGER}
                         step="1"
-                        value={sku.stock}
-                        onChange={(event) => updateSku(sku.key, { stock: event.target.value })}
+                        value={color.stock}
+                        onChange={(event) => updateColor(color.key, { stock: event.target.value })}
                         required
                       />
                     </label>
@@ -337,8 +337,8 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                           min="0"
                           max={max}
                           step={step}
-                          value={sku[key]}
-                          onChange={(event) => updateSku(sku.key, { [key]: event.target.value })}
+                          value={color[key]}
+                          onChange={(event) => updateColor(color.key, { [key]: event.target.value })}
                           required
                         />
                       </label>

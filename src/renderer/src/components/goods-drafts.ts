@@ -1,4 +1,4 @@
-import type { GoodsAttributes, Sku } from '../../../shared/goods'
+import type { GoodsAttributes, Color } from '../../../shared/goods'
 
 export interface AttributeDraft {
   unitPrice: string
@@ -6,7 +6,7 @@ export interface AttributeDraft {
   weight: string
 }
 
-export interface SkuDraft extends AttributeDraft {
+export interface ColorDraft extends AttributeDraft {
   key: number
   code: string
   colorName: string
@@ -24,14 +24,14 @@ export function attributeDraft(attributes?: GoodsAttributes): AttributeDraft {
   }
 }
 
-export function createSkuDraft(defaults: AttributeDraft, sku?: Sku): SkuDraft {
+export function createColorDraft(defaults: AttributeDraft, color?: Color): ColorDraft {
   nextDraftKey += 1
   return {
     key: nextDraftKey,
-    code: sku?.code ?? '',
-    colorName: sku?.colorName ?? '',
-    colorHex: sku?.colorHex ?? '#1F2A44',
-    stock: String(sku?.stock ?? 0),
-    ...(sku ? attributeDraft(sku) : defaults)
+    code: color?.code ?? '',
+    colorName: color?.colorName ?? '',
+    colorHex: color?.colorHex ?? '#1F2A44',
+    stock: String(color?.stock ?? 0),
+    ...(color ? attributeDraft(color) : defaults)
   }
 }

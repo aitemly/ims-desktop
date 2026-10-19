@@ -16,26 +16,26 @@ export function GoodsGrid({ goods, onEdit, onDelete }: GoodsGridProps) {
         <li key={goods.id} className="goods-card">
           <div className="card-visual">
             <GoodsThumb url={goods.imageUrl} alt={`${goods.articleNumber} ${goods.name}`} className="cover" />
-            <span className="card-sku-count">{goods.skus.length} 个 SKU</span>
+            <span className="card-color-count">{goods.colors.length} 种颜色</span>
           </div>
           <div className="card-body">
             <h3 className="mono" title={goods.articleNumber}>{goods.articleNumber}</h3>
             <p className="card-meta" title={goods.name}>{goods.name}</p>
             <GoodsAttributes value={goods} />
-            <details className="card-sku-details">
-              <summary className="card-sku-toggle">
-                <span>SKU 规格 <span className="muted">({goods.skus.length})</span></span>
+            <details className="card-color-details">
+              <summary className="card-color-toggle">
+                <span>颜色 <span className="muted">({goods.colors.length})</span></span>
                 <Icon name="chevron" />
               </summary>
-              <ul className="sku-chips">
-                {goods.skus.map((sku) => (
-                  <li key={sku.id} className="card-sku" title={`${sku.colorName} ${sku.colorHex}`}>
-                    <div className="card-sku-heading">
-                      <ColorSwatch name={sku.colorName} hex={sku.colorHex} />
-                      <span className="mono">{sku.code}</span>
-                      <span className="muted">{sku.colorName}</span>
+              <ul className="color-chips">
+                {goods.colors.map((color) => (
+                  <li key={color.id} className="card-color" title={`${color.colorName} ${color.colorHex}`}>
+                    <div className="card-color-heading">
+                      <ColorSwatch name={color.colorName} hex={color.colorHex} />
+                      <span className="mono">{color.code}</span>
+                      <span className="muted">{color.colorName}</span>
                     </div>
-                    <GoodsAttributes value={sku} />
+                    <GoodsAttributes value={color} />
                   </li>
                 ))}
               </ul>

@@ -9,8 +9,8 @@ import {
   type GoodsImageChange,
   type GoodsInput,
   type GoodsMutationResult,
-  type Sku,
-  type SkuInput
+  type Color,
+  type ColorInput
 } from '../shared/goods'
 import { getDatabase } from './database'
 import { deleteGoodsImage, goodsImageUrl, saveGoodsImage } from './goods-images'
@@ -27,7 +27,7 @@ interface GoodsRow {
   updated_at: string
 }
 
-interface SkuRow {
+interface ColorRow {
   id: number
   goods_id: number
   code: string
@@ -42,10 +42,10 @@ interface SkuRow {
 class GoodsValidationError extends Error {}
 
 const GOODS_COLUMNS = 'id, name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at'
-const SKU_COLUMNS = 'id, goods_id, code, color_name, color_hex, stock, unit_price_cents, volume, weight'
+const COLOR_COLUMNS = 'id, goods_id, code, color_name, color_hex, stock, unit_price_cents, volume, weight'
 const COLOR_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/
 
-function toSku(row: SkuRow): Sku {
+function toColor(row: ColorRow): Color {
   return {
     id: row.id,
     code: row.code,
@@ -58,7 +58,7 @@ function toSku(row: SkuRow): Sku {
   }
 }
 
-function toGoods(row: GoodsRow, skus: Sku[]): Goods {
+function toGoods(row: GoodsRow, colors: Color[]): Goods {
   return {
     id: row.id,
     name: row.name,
@@ -67,8 +67,8 @@ function toGoods(row: GoodsRow, skus: Sku[]): Goods {
     unitPrice: row.unit_price_cents / 100,
     volume: row.volume,
     weight: row.weight,
-    stock: skus.reduce((total, sku) => total + sku.stock, 0),
-    skus,
+    stock: colors.reduce((total, color) => total + color.stock, 0),
+    colors,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }
@@ -78,18 +78,18 @@ function listGoods(database: DatabaseSync): Goods[] {
   const goodsRows = database
     .prepare(`SELECT ${GOODS_COLUMNS} FROM goods ORDER BY updated_at DESC, id DESC`)
     .all() as unknown as GoodsRow[]
-  const skuRows = database
-    .prepare(`SELECT ${SKU_COLUMNS} FROM goods_skus ORDER BY goods_id, sort_order`)
-    .all() as unknown as SkuRow[]
+  const colorRows = database
+    .prepare(`SELECT ${COLOR_COLUMNS} FROM goods_colors ORDER BY goods_id, sort_order`)
+    .all() as unknown as ColorRow[]
 
-  const skusByGoods = new Map<number, Sku[]>()
-  for (const row of skuRows) {
-    const skus = skusByGoods.get(row.goods_id) ?? []
-    skus.push(toSku(row))
-    skusByGoods.set(row.goods_id, skus)
+  const colorsByGoods = new Map<number, Color[]>()
+  for (const row of colorRows) {
+    const colors = colorsByGoods.get(row.goods_id) ?? []
+    colors.push(toColor(row))
+    colorsByGoods.set(row.goods_id, colors)
   }
 
-  return goodsRows.map((row) => toGoods(row, skusByGoods.get(row.id) ?? []))
+  return goodsRows.map((row) => toGoods(row, colorsByGoods.get(row.id) ?? []))
 }
 
 function getGoods(database: DatabaseSync, id: number): Goods {
@@ -99,10 +99,10 @@ function getGoods(database: DatabaseSync, id: number): Goods {
   if (!row) {
     throw new GoodsValidationError('货品不存在或已被删除')
   }
-  const skuRows = database
-    .prepare(`SELECT ${SKU_COLUMNS} FROM goods_skus WHERE goods_id = ? ORDER BY sort_order`)
-    .all(id) as unknown as SkuRow[]
-  return toGoods(row, skuRows.map(toSku))
+  const colorRows = database
+    .prepare(`SELECT ${COLOR_COLUMNS} FROM goods_colors WHERE goods_id = ? ORDER BY sort_order`)
+    .all(id) as unknown as ColorRow[]
+  return toGoods(row, colorRows.map(toColor))
 }
 
 function requireText(value: unknown, label: string, maxLength: number): string {
@@ -169,23 +169,23 @@ function normalizeAttributes(
   }
 }
 
-function normalizeSkus(value: unknown, defaults: GoodsAttributes): SkuInput[] {
+function normalizeColors(value: unknown, defaults: GoodsAttributes): ColorInput[] {
   if (!Array.isArray(value) || value.length === 0) {
-    throw new GoodsValidationError('至少需要一个 SKU')
+    throw new GoodsValidationError('至少需要一种颜色')
   }
 
   const codes = new Set<string>()
-  const skus = value.map((item: Partial<Record<keyof SkuInput, unknown>>, index) => {
-    const label = `第 ${index + 1} 个 SKU 的`
+  const colors = value.map((item: Partial<Record<keyof ColorInput, unknown>>, index) => {
+    const label = `第 ${index + 1} 种颜色的`
     const code = requireText(item?.code, `${label}编码`, 100)
-    const colorName = requireText(item?.colorName, `${label}颜色名称`, 50)
+    const colorName = requireText(item?.colorName, `${label}名称`, 50)
     const colorHex = typeof item?.colorHex === 'string' ? item.colorHex.trim() : ''
 
     if (!COLOR_HEX_PATTERN.test(colorHex)) {
       throw new GoodsValidationError(`${label}色值格式应为 #RRGGBB`)
     }
     if (codes.has(code)) {
-      throw new GoodsValidationError(`SKU 编码重复：${code}`)
+      throw new GoodsValidationError(`颜色编码重复：${code}`)
     }
     codes.add(code)
     return {
@@ -203,10 +203,10 @@ function normalizeSkus(value: unknown, defaults: GoodsAttributes): SkuInput[] {
       )
     }
   })
-  if (!Number.isSafeInteger(skus.reduce((total, sku) => total + sku.stock, 0))) {
+  if (!Number.isSafeInteger(colors.reduce((total, color) => total + color.stock, 0))) {
     throw new GoodsValidationError('货品总库存超出允许范围')
   }
-  return skus
+  return colors
 }
 
 function normalizeInput(value: unknown): GoodsInput {
@@ -217,7 +217,7 @@ function normalizeInput(value: unknown): GoodsInput {
     articleNumber: requireText(input?.articleNumber, '货号', 100),
     image: normalizeImage(input?.image),
     ...attributes,
-    skus: normalizeSkus(input?.skus, attributes)
+    colors: normalizeColors(input?.colors, attributes)
   }
 }
 
@@ -241,23 +241,23 @@ function assertNoConflicts(database: DatabaseSync, input: GoodsInput, goodsId: n
     throw new GoodsValidationError(`货号已存在：${input.articleNumber}`)
   }
 
-  const findSkuOwner = database.prepare('SELECT id FROM goods_skus WHERE code = ? AND goods_id IS NOT ?')
-  for (const sku of input.skus) {
-    if (findSkuOwner.get(sku.code, goodsId)) {
-      throw new GoodsValidationError(`SKU 编码已被其他货品使用：${sku.code}`)
+  const findColorOwner = database.prepare('SELECT id FROM goods_colors WHERE code = ? AND goods_id IS NOT ?')
+  for (const color of input.colors) {
+    if (findColorOwner.get(color.code, goodsId)) {
+      throw new GoodsValidationError(`颜色编码已被其他货品使用：${color.code}`)
     }
   }
 }
 
-function insertSkus(database: DatabaseSync, goodsId: number, skus: SkuInput[]): void {
+function insertColors(database: DatabaseSync, goodsId: number, colors: ColorInput[]): void {
   const insert = database.prepare(
-    `INSERT INTO goods_skus (goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight)
+    `INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
-  skus.forEach((sku, index) => {
+  colors.forEach((color, index) => {
     insert.run(
-      goodsId, sku.code, sku.colorName, sku.colorHex, index,
-      sku.stock, Math.round(sku.unitPrice * 100), sku.volume, sku.weight
+      goodsId, color.code, color.colorName, color.colorHex, index,
+      color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight
     )
   })
 }
@@ -285,7 +285,7 @@ async function createGoods(input: GoodsInput): Promise<Goods> {
           Math.round(input.unitPrice * 100), input.volume, input.weight, now, now
         )
       const goodsId = Number(result.lastInsertRowid)
-      insertSkus(database, goodsId, input.skus)
+      insertColors(database, goodsId, input.colors)
       return goodsId
     })
   } catch (error) {
@@ -323,8 +323,8 @@ async function updateGoods(id: number, input: GoodsInput): Promise<Goods> {
           input.name, input.articleNumber, nextImageFile,
           Math.round(input.unitPrice * 100), input.volume, input.weight, new Date().toISOString(), id
         )
-      database.prepare('DELETE FROM goods_skus WHERE goods_id = ?').run(id)
-      insertSkus(database, id, input.skus)
+      database.prepare('DELETE FROM goods_colors WHERE goods_id = ?').run(id)
+      insertColors(database, id, input.colors)
 
       return existing.image_file !== nextImageFile ? existing.image_file : null
     })

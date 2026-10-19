@@ -41,7 +41,7 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
           <th className="col-image">主图</th>
           <th>货号</th>
           <th>货品名称</th>
-          <th>SKU 规格</th>
+          <th>颜色</th>
           <th className="numeric">库存</th>
           <th className="numeric">单价（元）</th>
           <th className="numeric">体积（m³）</th>
@@ -53,7 +53,7 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
       <tbody>
         {goods.map((goods) => {
           const expanded = expandedIds.has(goods.id)
-          const hiddenCount = goods.skus.length - SUMMARY_SWATCH_LIMIT
+          const hiddenCount = goods.colors.length - SUMMARY_SWATCH_LIMIT
 
           return (
             <Fragment key={goods.id}>
@@ -63,8 +63,8 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
                     type="button"
                     className="icon-button"
                     aria-expanded={expanded}
-                    aria-controls={`sku-detail-${goods.id}`}
-                    aria-label={`${expanded ? '收起' : '展开'} ${goods.articleNumber} 的 SKU`}
+                    aria-controls={`color-detail-${goods.id}`}
+                    aria-label={`${expanded ? '收起' : '展开'} ${goods.articleNumber} 的颜色`}
                     onClick={() => toggle(goods.id)}
                   >
                     <Icon name="chevron" />
@@ -78,16 +78,16 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
                 <td>
                   <button
                     type="button"
-                    className="sku-summary"
+                    className="color-summary"
                     aria-expanded={expanded}
-                    aria-controls={`sku-detail-${goods.id}`}
-                    aria-label={`${goods.articleNumber}，${goods.skus.length} 个 SKU`}
+                    aria-controls={`color-detail-${goods.id}`}
+                    aria-label={`${goods.articleNumber}，${goods.colors.length} 种颜色`}
                     onClick={() => toggle(goods.id)}
                   >
-                    <span>{goods.skus.length} 个规格</span>
+                    <span>{goods.colors.length} 种颜色</span>
                     <span className="swatch-row">
-                      {goods.skus.slice(0, SUMMARY_SWATCH_LIMIT).map((sku) => (
-                        <ColorSwatch key={sku.id} name={sku.colorName} hex={sku.colorHex} />
+                      {goods.colors.slice(0, SUMMARY_SWATCH_LIMIT).map((color) => (
+                        <ColorSwatch key={color.id} name={color.colorName} hex={color.colorHex} />
                       ))}
                       {hiddenCount > 0 && <span className="muted">+{hiddenCount}</span>}
                     </span>
@@ -113,13 +113,13 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
                 </td>
               </tr>
               {expanded && (
-                <tr className="sku-detail-row" id={`sku-detail-${goods.id}`}>
+                <tr className="color-detail-row" id={`color-detail-${goods.id}`}>
                   <td colSpan={11}>
-                    <table className="sku-table">
+                    <table className="color-table">
                       <thead>
                         <tr>
-                          <th>SKU 编码</th>
-                          <th>颜色</th>
+                          <th>颜色编码</th>
+                          <th>颜色名称</th>
                           <th>色值</th>
                           <th className="numeric">库存</th>
                           <th className="numeric">单价（元）</th>
@@ -128,20 +128,20 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
                         </tr>
                       </thead>
                       <tbody>
-                        {goods.skus.map((sku) => (
-                          <tr key={sku.id}>
-                            <td className="mono">{sku.code}</td>
+                        {goods.colors.map((color) => (
+                          <tr key={color.id}>
+                            <td className="mono">{color.code}</td>
                             <td>
                               <span className="color-label">
-                                <ColorSwatch name={sku.colorName} hex={sku.colorHex} />
-                                {sku.colorName}
+                                <ColorSwatch name={color.colorName} hex={color.colorHex} />
+                                {color.colorName}
                               </span>
                             </td>
-                            <td className="mono muted">{sku.colorHex}</td>
-                            <td className="numeric">{sku.stock.toLocaleString('zh-CN')}</td>
-                            <td className="numeric">{formatPrice(sku.unitPrice)}</td>
-                            <td className="numeric">{formatMeasurement(sku.volume)}</td>
-                            <td className="numeric">{formatMeasurement(sku.weight)}</td>
+                            <td className="mono muted">{color.colorHex}</td>
+                            <td className="numeric">{color.stock.toLocaleString('zh-CN')}</td>
+                            <td className="numeric">{formatPrice(color.unitPrice)}</td>
+                            <td className="numeric">{formatMeasurement(color.volume)}</td>
+                            <td className="numeric">{formatMeasurement(color.weight)}</td>
                           </tr>
                         ))}
                       </tbody>
