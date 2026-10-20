@@ -56,6 +56,14 @@ async function click(text) {
   }, text)
 }
 
+async function restoreAutomaticColor() {
+  await evaluate(() => {
+    const button = document.querySelector('.color-auto-reset')
+    if (!button || button.disabled) throw new Error('Automatic color reset unavailable')
+    button.click()
+  })
+}
+
 async function search(keyword) {
   await evaluate((keyword) => {
     const input = document.querySelector('.search-input')
@@ -840,7 +848,7 @@ async function main() {
     await uploadColorImage('#0055FF')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#123456')
     await setInput('[aria-label="色值"]', '#000000')
-    await click('恢复自动')
+    await restoreAutomaticColor()
     await uploadColorImage('#C81020', { transparent: true })
     await waitFor(() => !document.querySelector('.goods-dialog button[type="submit"]').disabled, 'transparent extraction finished')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
@@ -876,8 +884,8 @@ async function main() {
     assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '红色')
     await setInput('[aria-label="色值"]', '#0000FF')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '蓝色')
+    await restoreAutomaticColor()
     await setInput('[aria-label="颜色名称"]', '客户指定蓝')
-    await click('恢复自动')
     await uploadColorImage('#C81020')
     await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#C81020', 'manual name does not block automatic hex')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '客户指定蓝')
@@ -895,6 +903,62 @@ async function main() {
     await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'saved hex stays automatic independently of manual name')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '客户指定蓝')
     await screenshot('color-name-manual-preserved')
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    await handlers.get('goods:remove')(null, saved.id)
+    await search('000TEST')
+    await idle()
+  })
+
+  await check('header reset icon confirms restoring both automatic sources, including a manual name alone', async () => {
+    await newColorForm('RESET-AUTO-UI')
+    const initialRowHeight = await evaluate(() => document.querySelector('.color-editor-row').getBoundingClientRect().height)
+    await setInput('[aria-label="色值"]', '#FF0000')
+    await setInput('[aria-label="颜色名称"]', '客户指定红')
+    const layout = await evaluate(() => {
+      const reset = document.querySelector('.color-auto-reset')
+      const close = document.querySelector('[aria-label="删除颜色1"]')
+      const resetBounds = reset.getBoundingClientRect()
+      const closeBounds = close.getBoundingClientRect()
+      return {
+        sameActions: reset.parentElement === close.parentElement && !!reset.closest('.color-item-heading'),
+        iconOnly: reset.textContent.trim() === '' && !!reset.querySelector('svg'),
+        nextToClose: resetBounds.right <= closeBounds.left && Math.abs(resetBounds.top - closeBounds.top) < 1,
+        rowHeight: document.querySelector('.color-editor-row').getBoundingClientRect().height,
+        fieldButtons: document.querySelectorAll('.color-editor-row button').length
+      }
+    })
+    assert.equal(layout.sameActions && layout.iconOnly && layout.nextToClose, true)
+    assert.equal(layout.fieldButtons, 0)
+    assert.equal(layout.rowHeight, initialRowHeight)
+    await screenshot('color-reset-icon')
+    await evaluate(() => { window.confirm = (message) => { window.__resetConfirmation = message; return false } })
+    await restoreAutomaticColor()
+    assert.match(await evaluate(() => window.__resetConfirmation), /恢复自动匹配.*颜色名称.*色值/)
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动输入')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '客户指定红')
+    await evaluate(() => { window.confirm = () => true })
+    await restoreAutomaticColor()
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#FF0000')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '红色')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '自动生成')
+    assert.match(await evaluate(() => document.querySelector('[aria-label="颜色名称来源"]').textContent), /自动命名/)
+    assert.equal(await evaluate(() => !!document.querySelector('.color-auto-reset')), false)
+    await setInput('[aria-label="颜色名称"]', '只修改名称')
+    await restoreAutomaticColor()
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '红色')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'restored automatic sources saved')
+    await idle()
+    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'RESET-AUTO-UI')
+    assert.equal(saved.colors[0].colorHexSource, 'auto')
+    assert.equal(saved.colors[0].colorNameSource, 'auto')
+    await search('RESET-AUTO-UI')
+    await idle()
+    await click('编辑')
+    await waitFor(() => !!document.querySelector('.color-editor-item'), 'restored automatic color reopened')
+    await uploadColorImage('#0055FF')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'restored hex follows thumbnail')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '道奇蓝色')
     await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
     await handlers.get('goods:remove')(null, saved.id)
     await search('000TEST')
@@ -920,7 +984,7 @@ async function main() {
     assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动输入')
     await uploadColorImage('#0055FF')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
-    await click('恢复自动')
+    await restoreAutomaticColor()
     await evaluate(() => {
       const picker = document.querySelector('[aria-label="选择颜色"]')
       picker.addEventListener('click', (event) => event.preventDefault(), { once: true })
@@ -938,7 +1002,7 @@ async function main() {
     await click('编辑')
     await waitFor(() => !!document.querySelector('.color-editor-item'), 'picker source reopened')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动选色')
-    await click('恢复自动')
+    await restoreAutomaticColor()
     await uploadColorImage('#0055FF')
     await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'restored automatic mode follows new image')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '自动生成')
@@ -969,7 +1033,7 @@ async function main() {
       await release(0)
       assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#112233')
       await setInput('[aria-label="色值"]', '#000000')
-      await click('恢复自动')
+      await restoreAutomaticColor()
       await uploadColorImage('#C81020')
       await uploadColorImage('#0055FF')
       await release(2)
@@ -977,7 +1041,7 @@ async function main() {
       await release(1)
       assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#0055FF')
       await setInput('[aria-label="色值"]', '#000000')
-      await click('恢复自动')
+      await restoreAutomaticColor()
       await uploadColorImage('#C81020')
       await evaluate(() => document.querySelector('.color-image-actions .danger').click())
       assert.equal(await evaluate(() => document.querySelector('.goods-dialog button[type="submit"]').disabled), false)

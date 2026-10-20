@@ -1484,6 +1484,12 @@ input::placeholder {
   font-size: 11px;
 }
 
+.color-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .color-editor {
   display: grid;
   gap: 10px;
@@ -1526,7 +1532,6 @@ input::placeholder {
 .color-value-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .color-source { font-size: 10px; font-weight: 400; color: var(--text-muted); }
 .color-source.auto { color: var(--accent); }
-.color-auto-reset { align-self: flex-start; font-size: 10px; }
 
 .color-input input[type='color'] {
   flex: none;

@@ -6,6 +6,7 @@ type IconName =
   | 'plus'
   | 'minus'
   | 'close'
+  | 'reset'
   | 'chevron'
   | 'image'
   | 'layers'
@@ -26,6 +27,7 @@ const paths: Record<IconName, string> = {
   plus: 'M12 5v14M5 12h14',
   minus: 'M5 12h14',
   close: 'm6 6 12 12M6 18 18 6',
+  reset: 'M3 10a9 9 0 1 1 2.64 8.36M3 3v7h7',
   chevron: 'm9 5 7 7-7 7',
   image: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 14 5-5 4 4 4-6 5 7M8 7h.01',
   layers: 'm12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5',

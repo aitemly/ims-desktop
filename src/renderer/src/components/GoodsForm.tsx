@@ -209,6 +209,13 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
     }))
   }
 
+  function restoreAutomaticColor(key: number) {
+    if (!window.confirm('恢复自动匹配？颜色名称将按当前色值重新生成，之后上传、更换或粘贴缩略图时，色值和名称将自动更新。')) return
+    setColors((current) => current.map((color) => color.key === key
+      ? withColorHex({ ...color, colorHexSource: 'auto', colorNameSource: 'auto' }, COLOR_HEX_PATTERN.test(color.colorHex) ? color.colorHex : DEFAULT_COLOR_HEX)
+      : color))
+  }
+
   function handleImageChange(file: File | undefined) {
     if (!file) {
       return
@@ -452,18 +459,32 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                 <div key={color.key} className="color-editor-item" data-color-key={color.key}>
                   <div className="color-item-heading">
                     <span>颜色{index + 1}</span>
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label={`删除颜色${index + 1}`}
-                      disabled={colors.length === 1}
-                      onClick={() => {
-                        cancelColorImageJob(color.key)
-                        setColors((current) => current.filter((item) => item.key !== color.key))
-                      }}
-                    >
-                      <Icon name="close" />
-                    </button>
+                    <div className="color-item-actions">
+                      {(color.colorHexSource !== 'auto' || color.colorNameSource !== 'auto') && (
+                        <button
+                          type="button"
+                          className="icon-button color-auto-reset"
+                          aria-label={`恢复颜色${index + 1}的自动匹配`}
+                          title="恢复自动匹配"
+                          disabled={saving}
+                          onClick={() => restoreAutomaticColor(color.key)}
+                        >
+                          <Icon name="reset" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="icon-button"
+                        aria-label={`删除颜色${index + 1}`}
+                        disabled={colors.length === 1}
+                        onClick={() => {
+                          cancelColorImageJob(color.key)
+                          setColors((current) => current.filter((item) => item.key !== color.key))
+                        }}
+                      >
+                        <Icon name="close" />
+                      </button>
+                    </div>
                   </div>
                   <div className="color-editor-row">
                     <label className="field">
@@ -512,7 +533,6 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                           required
                         />
                       </div>
-                      {color.colorHexSource !== 'auto' && <button type="button" className="link-button color-auto-reset" title="恢复后，上传或更换缩略图时重新取色" onClick={() => updateColor(color.key, { colorHexSource: 'auto' })}>恢复自动</button>}
                     </div>
                   </div>
                   <ColorImagePicker
