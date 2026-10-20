@@ -12,7 +12,8 @@ import {
   type GoodsOverview,
   type GoodsPage,
   type Color,
-  type ColorInput
+  type ColorInput,
+  type ColorStockInput
 } from '../shared/goods'
 import { getDatabase } from './database'
 import { deleteGoodsImage, goodsImageUrl, saveGoodsImage } from './goods-images'
@@ -278,6 +279,26 @@ function normalizeInput(value: unknown): GoodsInput {
   }
 }
 
+function normalizeStocks(value: unknown): ColorStockInput[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new GoodsValidationError('库存记录不能为空')
+  }
+  const ids = new Set<number>()
+  const stocks = value.map((item: Partial<Record<keyof ColorStockInput, unknown>> | null, index) => {
+    const label = `第 ${index + 1} 种颜色的`
+    const id = requireId(item?.id, '颜色')
+    if (ids.has(id)) {
+      throw new GoodsValidationError(`${label}记录重复`)
+    }
+    ids.add(id)
+    return { id, stock: requireNumber(item?.stock, `${label}库存`, 0) }
+  })
+  if (!Number.isSafeInteger(stocks.reduce((total, item) => total + item.stock, 0))) {
+    throw new GoodsValidationError('货品总库存超出允许范围')
+  }
+  return stocks
+}
+
 function inTransaction<T>(database: DatabaseSync, work: () => T): T {
   database.exec('BEGIN IMMEDIATE')
   try {
@@ -441,6 +462,29 @@ async function updateGoods(id: number, input: GoodsInput): Promise<Goods> {
   return getGoods(database, id)
 }
 
+async function updateColorStocks(id: number, stocks: ColorStockInput[]): Promise<Goods> {
+  const database = getDatabase()
+  inTransaction(database, () => {
+    const existing = database.prepare('SELECT id FROM goods WHERE id = ?').get(id)
+    if (!existing) {
+      throw new GoodsValidationError('货品不存在或已被删除')
+    }
+    const owned = new Set(
+      (database.prepare('SELECT id FROM goods_colors WHERE goods_id = ?').all(id) as unknown as Array<Pick<ColorRow, 'id'>>)
+        .map((color) => color.id)
+    )
+    if (stocks.length !== owned.size || stocks.some((item) => !owned.has(item.id))) {
+      throw new GoodsValidationError('颜色不存在或不属于当前货品')
+    }
+    const update = database.prepare('UPDATE goods_colors SET stock = ? WHERE id = ?')
+    for (const item of stocks) {
+      update.run(item.stock, item.id)
+    }
+    database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), id)
+  })
+  return getGoods(database, id)
+}
+
 async function removeGoods(id: number): Promise<void> {
   const database = getDatabase()
   const imageFiles = inTransaction(database, () => {
@@ -475,6 +519,9 @@ export function registerGoodsHandlers(): void {
   )
   ipcMain.handle(GOODS_CHANNELS.update, (_event, id: unknown, input: unknown) =>
     toMutationResult(() => updateGoods(requireId(id), normalizeInput(input)))
+  )
+  ipcMain.handle(GOODS_CHANNELS.updateStock, (_event, id: unknown, stocks: unknown) =>
+    toMutationResult(() => updateColorStocks(requireId(id), normalizeStocks(stocks)))
   )
   ipcMain.handle(GOODS_CHANNELS.remove, (_event, id: unknown) => removeGoods(requireId(id)))
 }

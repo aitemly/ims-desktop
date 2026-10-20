@@ -7,6 +7,7 @@ import { formatMeasurement, formatPrice } from './GoodsAttributes'
 interface GoodsTableProps {
   goods: Goods[]
   onEdit: (goods: Goods) => void
+  onManageStock: (goods: Goods) => void
   onDelete: (goods: Goods) => void
 }
 
@@ -20,7 +21,7 @@ function formatTime(value: string): string {
   return new Date(value).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
 }
 
-export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
+export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTableProps) {
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(new Set())
 
   function toggle(id: number) {
@@ -104,6 +105,9 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
                   </time>
                 </td>
                 <td className="col-actions">
+                  <button type="button" className="link-button" onClick={() => onManageStock(goods)}>
+                    <Icon name="grid" />库存
+                  </button>
                   <button type="button" className="link-button" onClick={() => onEdit(goods)}>
                     <Icon name="edit" />编辑
                   </button>

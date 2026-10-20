@@ -6,10 +6,11 @@ import { GoodsAttributes } from './GoodsAttributes'
 interface GoodsGridProps {
   goods: Goods[]
   onEdit: (goods: Goods) => void
+  onManageStock: (goods: Goods) => void
   onDelete: (goods: Goods) => void
 }
 
-export function GoodsGrid({ goods, onEdit, onDelete }: GoodsGridProps) {
+export function GoodsGrid({ goods, onEdit, onManageStock, onDelete }: GoodsGridProps) {
   return (
     <ul className="goods-grid">
       {goods.map((goods) => (
@@ -42,6 +43,9 @@ export function GoodsGrid({ goods, onEdit, onDelete }: GoodsGridProps) {
             </details>
           </div>
           <div className="card-actions">
+            <button type="button" className="link-button" onClick={() => onManageStock(goods)}>
+              <Icon name="grid" />库存
+            </button>
             <button type="button" className="link-button" onClick={() => onEdit(goods)}>
               <Icon name="edit" />编辑
             </button>

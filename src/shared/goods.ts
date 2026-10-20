@@ -45,6 +45,11 @@ export interface GoodsInput extends GoodsAttributes {
   colors: ColorInput[]
 }
 
+export interface ColorStockInput {
+  id: number
+  stock: number
+}
+
 export type GoodsMutationResult =
   | { ok: true; goods: Goods }
   | { ok: false; message: string }
@@ -75,6 +80,7 @@ export interface GoodsBridge {
   listPage(query: GoodsPageQuery): Promise<GoodsPage>
   create(input: GoodsInput): Promise<GoodsMutationResult>
   update(id: number, input: GoodsInput): Promise<GoodsMutationResult>
+  updateStock(id: number, stocks: ColorStockInput[]): Promise<GoodsMutationResult>
   remove(id: number): Promise<void>
 }
 
@@ -83,6 +89,7 @@ export const GOODS_CHANNELS = {
   listPage: 'goods:list-page',
   create: 'goods:create',
   update: 'goods:update',
+  updateStock: 'goods:update-stock',
   remove: 'goods:remove'
 } as const
 

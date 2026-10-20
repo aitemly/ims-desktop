@@ -3,6 +3,7 @@ import { APP_DISPLAY_NAME } from '../../shared/app-info'
 import type { Goods, GoodsPage } from '../../shared/goods'
 import { GoodsForm } from './components/GoodsForm'
 import { GoodsGrid } from './components/GoodsGrid'
+import { GoodsStockDialog } from './components/GoodsStockDialog'
 import { GoodsTable } from './components/GoodsTable'
 import { Icon } from './components/Icon'
 
@@ -25,6 +26,7 @@ function App() {
   const [failure, setFailure] = useState<{ query: CatalogQuery; message: string } | null>(null)
   const [mutationError, setMutationError] = useState<string | null>(null)
   const [editing, setEditing] = useState<Editing>(null)
+  const [stockEditing, setStockEditing] = useState<Goods | null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const loadMoreRef = useRef<HTMLDivElement>(null)
   const { keyword, viewMode, pageSize } = query
@@ -167,6 +169,7 @@ function App() {
     const viewProps = {
       goods,
       onEdit: (goods: Goods) => setEditing({ goods }),
+      onManageStock: (goods: Goods) => setStockEditing(goods),
       onDelete: (goods: Goods) => void handleDelete(goods)
     }
     return viewMode === 'table' ? (
@@ -335,6 +338,18 @@ function App() {
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null)
+            setMutationError(null)
+            setQuery((current) => ({ ...current, page: 1, revision: current.revision + 1 }))
+          }}
+        />
+      )}
+      {stockEditing && (
+        <GoodsStockDialog
+          key={stockEditing.id}
+          goods={stockEditing}
+          onClose={() => setStockEditing(null)}
+          onSaved={() => {
+            setStockEditing(null)
             setMutationError(null)
             setQuery((current) => ({ ...current, page: 1, revision: current.revision + 1 }))
           }}

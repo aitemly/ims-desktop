@@ -859,7 +859,7 @@ input::placeholder {
 }
 
 .goods-table .col-actions {
-  width: 128px;
+  width: 190px;
   padding-right: 16px;
   white-space: nowrap;
 }
@@ -1465,6 +1465,91 @@ input::placeholder {
   color: var(--danger);
   font-size: 12px;
   line-height: 1.6;
+}
+
+/* 库存弹窗 */
+
+.stock-dialog {
+  width: min(520px, calc(100vw - 48px));
+}
+
+.stock-dialog-header {
+  gap: 14px;
+}
+
+.stock-goods-info {
+  min-width: 0;
+}
+
+.stock-goods-info p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stock-total {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.stock-total strong {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-total + .icon-button {
+  margin-left: 0;
+}
+
+.stock-body {
+  display: grid;
+  gap: 8px;
+  padding: 18px 26px;
+  overflow-y: auto;
+}
+
+.stock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.stock-color-name {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.stock-color-name .mono {
+  overflow-wrap: anywhere;
+}
+
+.stock-field {
+  flex: none;
+  width: 110px;
+  gap: 5px;
+}
+
+@media (max-width: 640px) {
+  .stock-dialog {
+    width: calc(100vw - 24px);
+  }
+
+  .stock-body {
+    padding: 14px 18px;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
