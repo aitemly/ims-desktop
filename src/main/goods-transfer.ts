@@ -11,7 +11,7 @@ import {
 import { getDatabase } from './database'
 import { importGoodsBatch, listGoods } from './goods'
 import { importTemplateWorkbook, parseImport } from './goods-import'
-import { documentHtml, documentWorkbook, isImageField, type ExportDocument } from './goods-transfer-document'
+import { documentHtml, documentWorkbook, exportFileBaseName, isImageField, type ExportDocument } from './goods-transfer-document'
 
 type Snapshot = { owner: number; expires: number } & (
   | { kind: 'export'; document: ExportDocument; html: string }
@@ -156,7 +156,7 @@ export function registerGoodsTransferHandlers(): void {
   ipcMain.handle(TRANSFER_CHANNELS.saveExport, (event, token: string) => result(async () => {
     const snapshot = recall(token, event.sender.id, 'export')
     if (snapshot.kind !== 'export') throw new Error('预览类型无效')
-    const saved = await saveFile(event, `${snapshot.document.title}-${new Date().toISOString().slice(0, 10)}`, snapshot.document.format,
+    const saved = await saveFile(event, exportFileBaseName(snapshot.document.title), snapshot.document.format,
       () => snapshot.document.format === 'xlsx' ? documentWorkbook(snapshot.document) : printDocumentPdf(snapshot.html))
     if (!saved.canceled) snapshots.delete(token)
     return saved

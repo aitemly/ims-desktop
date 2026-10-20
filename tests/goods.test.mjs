@@ -822,6 +822,14 @@ test('Excel exports selected fields with numeric cells, literal formula text and
   const sheet = workbook.getWorksheet('货品数据')
   assert.equal(sheet.columnCount, fields.length)
   assert.equal(sheet.rowCount, 2)
+  sheet.getRow(1).eachCell((cell) => {
+    assert.equal(cell.font.size, 12)
+    assert.equal(cell.alignment.horizontal, 'center')
+    assert.equal(cell.alignment.vertical, 'middle')
+  })
+  assert.equal(sheet.views[0].showGridLines, false)
+  assert.equal(sheet.views[0].ySplit, 1)
+  assert.equal(sheet.pageSetup.printTitlesRow, '1:1')
   assert.equal(sheet.getCell('A2').value, 'EXPORT-001')
   assert.equal(sheet.getCell('B2').value, goods.name)
   assert.equal(sheet.getCell('D2').value, 19.99)
@@ -832,6 +840,71 @@ test('Excel exports selected fields with numeric cells, literal formula text and
   assert.doesNotMatch(html, /货品总库存/)
   assert.match(html, /data:image\/png;base64/)
   await call('remove', goods.id)
+})
+
+test('Excel exports numeric formats and local dates that match Excel previews and PDF displays', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { documentWorkbook, documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const { EXPORT_FIELDS, exportValue } = await server.ssrLoadModule('/src/shared/goods-transfer.ts')
+  const created = await call('create', input('000123', {
+    colors: [{ code: '000007', colorName: '绿色', colorHex: '#28876C', stock: 7 }]
+  }))
+  const goods = {
+    ...created.goods,
+    createdAt: new Date(2026, 0, 2, 0, 4, 5).toISOString(),
+    updatedAt: new Date(2026, 10, 12, 13, 14, 15).toISOString()
+  }
+  const fields = EXPORT_FIELDS.filter((field) => !('image' in field)).map((field) => field.key)
+  const row = fields.map((field) => exportValue(goods, goods.colors[0], field))
+  const zeroRow = row.map((value) => typeof value === 'number' ? 0 : value)
+  const document = { fields, rows: [row, zeroRow], format: 'xlsx', title: '颜色明细' }
+  try {
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(await documentWorkbook(document))
+    const sheet = workbook.getWorksheet('货品数据')
+    const previews = [documentHtml(document), documentHtml({ ...document, format: 'pdf' })]
+    assert.equal(sheet.pageSetup.orientation, 'landscape')
+    assert.equal(sheet.getCell('A2').alignment.horizontal, 'left')
+    assert.ok(sheet.getColumn(fields.indexOf('createdAt') + 1).width >= 26)
+    for (const [column, field] of fields.entries()) {
+      const cell = sheet.getCell(2, column + 1)
+      const zeroCell = sheet.getCell(3, column + 1)
+      const value = row[column]
+      if (typeof value === 'number') {
+        const integer = field === 'stock' || field === 'colorCount'
+        assert.equal(cell.type, ExcelJS.ValueType.Number, field)
+        assert.equal(cell.value, value, `${field} retains its original precision`)
+        assert.equal(cell.numFmt, integer ? '0' : '0.00', field)
+        assert.equal(cell.alignment.horizontal, 'right', field)
+        assert.equal(zeroCell.type, ExcelJS.ValueType.Number, field)
+        assert.equal(zeroCell.value, 0, field)
+        assert.equal(zeroCell.numFmt, cell.numFmt, field)
+        for (const html of previews) {
+          assert.ok(html.includes(`>${value.toFixed(integer ? 0 : 2)}<`), field)
+          assert.ok(html.includes(`>${integer ? '0' : '0.00'}<`), `${field} displays zero`)
+        }
+      } else if (field === 'createdAt' || field === 'updatedAt') {
+        assert.equal(cell.type, ExcelJS.ValueType.Date, field)
+        assert.equal(cell.numFmt, 'yyyy/mm/dd hh:mm:ss', field)
+        assert.equal(cell.alignment.horizontal, 'center', field)
+        const expected = field === 'createdAt' ? new Date(Date.UTC(2026, 0, 2, 0, 4, 5)) : new Date(Date.UTC(2026, 10, 12, 13, 14, 15))
+        assert.equal(cell.value.toISOString(), expected.toISOString(), field)
+        for (const html of previews) {
+          assert.ok(html.includes(field === 'createdAt' ? '2026/01/02 00:04:05' : '2026/11/12 13:14:15'), field)
+        }
+      } else {
+        assert.equal(cell.type, ExcelJS.ValueType.String, field)
+        assert.equal(cell.value, value, field)
+      }
+    }
+  } finally { await call('remove', goods.id) }
+})
+
+test('export filenames use local time through the current minute with filesystem-safe separators', async () => {
+  const { exportFileBaseName } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  assert.equal(exportFileBaseName('货品资料', new Date(2026, 0, 2, 0, 4, 59)), '货品资料-2026-01-02_00-04')
+  assert.equal(exportFileBaseName('颜色明细', new Date(2026, 11, 31, 23, 59, 59)), '颜色明细-2026-12-31_23-59')
+  assert.equal(exportFileBaseName('货品资料', new Date(2026, 11, 31, 23, 60, 0)), '货品资料-2027-01-01_00-00')
 })
 
 test('paged queries have stable ordering, complete colors, global totals and recover after deleting the last page', async () => {
