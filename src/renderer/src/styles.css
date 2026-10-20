@@ -819,6 +819,10 @@ input::placeholder {
   user-select: none;
 }
 
+.goods-table.selectable:focus {
+  outline: none;
+}
+
 .goods-table > tbody > tr.selected > td,
 .goods-table > tbody > tr.selected:hover > td {
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));

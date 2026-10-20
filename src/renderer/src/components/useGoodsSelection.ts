@@ -4,6 +4,7 @@ import type { Goods } from '../../../shared/goods'
 
 const TEXT_INPUT = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
 const INTERACTIVE = `button, a, ${TEXT_INPUT}`
+const GOODS_ROW = '[data-goods-id], [data-goods-owner-id]'
 
 export function useGoodsSelection(goods: Goods[], disabled: boolean) {
   const tableRef = useRef<HTMLTableElement>(null)
@@ -84,12 +85,12 @@ export function useGoodsSelection(goods: Goods[], disabled: boolean) {
   function pointerDown(event: ReactPointerEvent<HTMLTableElement>) {
     if (disabled || event.button !== 0 || (event.ctrlKey && !event.metaKey && navigator.platform.includes('Mac'))) return
     if (!(event.target instanceof Element) || event.target.closest(INTERACTIVE)) return
-    const row = event.target.closest<HTMLTableRowElement>('[data-goods-id]')
+    const row = event.target.closest<HTMLTableRowElement>(GOODS_ROW)
     if (!row) return
     event.preventDefault()
     setMenu(null)
-    tableRef.current?.closest<HTMLElement>('.catalog-content')?.focus({ preventScroll: true })
-    const index = goods.findIndex((item) => item.id === Number(row.dataset.goodsId))
+    tableRef.current?.focus({ preventScroll: true })
+    const index = goods.findIndex((item) => item.id === Number(row.dataset.goodsId ?? row.dataset.goodsOwnerId))
     const start = event.shiftKey ? anchorRef.current : index
     const additive = event.metaKey || event.ctrlKey
     const base = new Set(additive ? selected : [])
@@ -131,7 +132,7 @@ export function useGoodsSelection(goods: Goods[], disabled: boolean) {
       onLostPointerCapture() { dragRef.current = null },
       onContextMenu(event: React.MouseEvent<HTMLTableElement>) {
         if (disabled || !(event.target instanceof Element)) return
-        const row = event.target.closest<HTMLTableRowElement>('[data-goods-id], [data-goods-owner-id]')
+        const row = event.target.closest<HTMLTableRowElement>(GOODS_ROW)
         const id = row ? Number(row.dataset.goodsId ?? row.dataset.goodsOwnerId) : null
         if (id === null && selected.size === 0) return
         event.preventDefault()

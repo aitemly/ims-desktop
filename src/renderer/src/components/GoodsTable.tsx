@@ -49,7 +49,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
 
   return (
     <>
-      <table ref={tableRef} className="goods-table selectable" aria-label="货品列表" {...tableEvents}>
+      <table ref={tableRef} tabIndex={-1} className="goods-table selectable" aria-label="货品列表" {...tableEvents}>
         <thead>
           <tr>
             <th className="col-toggle" aria-label="展开" />

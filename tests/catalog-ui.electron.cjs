@@ -318,6 +318,38 @@ async function main() {
     await waitFor(() => !document.querySelector('[role="menu"]'), 'menu closes on scroll')
   })
 
+  await check('expanded color details select their goods and drag across rows without a container focus ring', async () => {
+    await rowPoint(0)
+    await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
+    await waitFor(() => !!document.querySelector('.color-detail-row'), 'expanded color details')
+    const second = await rowPoint(1)
+    const detail = await evaluate(() => {
+      const box = document.querySelector('.color-detail-row .color-table tbody td').getBoundingClientRect()
+      return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }
+    })
+    await mouse('mouseDown', detail)
+    await mouse('mouseUp', detail)
+    assert.equal(await selectedCount(), 1)
+    assert.equal(await evaluate(() => document.querySelector('[aria-selected="true"] .cell-article').textContent), 'UI-0101')
+    assert.equal(await evaluate(() => document.activeElement === document.querySelector('.goods-table')), true)
+    assert.equal(await evaluate(() => getComputedStyle(document.querySelector('.goods-table')).outlineStyle), 'none')
+    await screenshot('list-selection-expanded')
+    await mouse('mouseDown', detail)
+    await mouse('mouseMove', second)
+    await mouse('mouseUp', second)
+    assert.equal(await selectedCount(), 2)
+    await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
+    const collapsed = await rowPoint(1)
+    await mouse('mouseDown', collapsed)
+    await mouse('mouseUp', collapsed)
+    assert.equal(await selectedCount(), 1)
+    assert.equal(await evaluate(() => getComputedStyle(document.querySelector('.goods-table')).outlineStyle), 'none')
+    await shortcut('Escape', [])
+    await evaluate(() => document.querySelector('.segmented button:last-child').focus())
+    await shortcut('Tab', [])
+    assert.equal(await evaluate(() => document.activeElement === document.querySelector('.catalog-content')), true)
+  })
+
   await check('dragging beyond the viewport scrolls to select offscreen rows and stops on release', async () => {
     const first = await rowPoint(0)
     const outside = await evaluate(() => {
