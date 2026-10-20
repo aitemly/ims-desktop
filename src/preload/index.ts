@@ -15,7 +15,9 @@ const goodsApi: GoodsBridge = {
   listPage: (query) => ipcRenderer.invoke(GOODS_CHANNELS.listPage, query),
   create: (input) => ipcRenderer.invoke(GOODS_CHANNELS.create, input),
   update: (id, input) => ipcRenderer.invoke(GOODS_CHANNELS.update, id, input),
-  remove: (id) => ipcRenderer.invoke(GOODS_CHANNELS.remove, id)
+  updateStock: (id, stocks) => ipcRenderer.invoke(GOODS_CHANNELS.updateStock, id, stocks),
+  remove: (id) => ipcRenderer.invoke(GOODS_CHANNELS.remove, id),
+  undo: () => ipcRenderer.invoke(GOODS_CHANNELS.undo)
 }
 
 contextBridge.exposeInMainWorld('runtime', runtime)

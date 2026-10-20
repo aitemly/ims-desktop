@@ -7,6 +7,7 @@ import { formatMeasurement, formatPrice } from './GoodsAttributes'
 interface GoodsTableProps {
   goods: Goods[]
   onEdit: (goods: Goods) => void
+  onManageStock: (goods: Goods) => void
   onDelete: (goods: Goods) => void
 }
 
@@ -20,7 +21,7 @@ function formatTime(value: string): string {
   return new Date(value).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
 }
 
-export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
+export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTableProps) {
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(new Set())
 
   function toggle(id: number) {
@@ -71,7 +72,7 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
                   </button>
                 </td>
                 <td className="col-image">
-                  <GoodsThumb url={goods.imageUrl} alt={`${goods.articleNumber} ${goods.name}`} className="small" />
+                  <GoodsThumb url={goods.imageUrl} alt={`${goods.articleNumber} ${goods.name}`} className="small" zoomable />
                 </td>
                 <td className="cell-article mono">{goods.articleNumber}</td>
                 <td className="cell-name">{goods.name}</td>
@@ -87,7 +88,7 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
                     <span>{goods.colors.length} 种颜色</span>
                     <span className="swatch-row">
                       {goods.colors.slice(0, SUMMARY_SWATCH_LIMIT).map((color) => (
-                        <ColorSwatch key={color.id} name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} />
+                        <ColorSwatch key={color.id} name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} zoomable />
                       ))}
                       {hiddenCount > 0 && <span className="muted">+{hiddenCount}</span>}
                     </span>
@@ -104,6 +105,9 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
                   </time>
                 </td>
                 <td className="col-actions">
+                  <button type="button" className="link-button" onClick={() => onManageStock(goods)}>
+                    <Icon name="grid" />库存
+                  </button>
                   <button type="button" className="link-button" onClick={() => onEdit(goods)}>
                     <Icon name="edit" />编辑
                   </button>
@@ -133,7 +137,7 @@ export function GoodsTable({ goods, onEdit, onDelete }: GoodsTableProps) {
                             <td className="mono">{color.code}</td>
                             <td>
                               <span className="color-label">
-                                <ColorSwatch name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} />
+                                <ColorSwatch name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} zoomable />
                                 {color.colorName}
                               </span>
                             </td>

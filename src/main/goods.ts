@@ -12,10 +12,12 @@ import {
   type GoodsOverview,
   type GoodsPage,
   type Color,
-  type ColorInput
+  type ColorInput,
+  type ColorStockInput,
+  type GoodsUndoResult
 } from '../shared/goods'
 import { getDatabase } from './database'
-import { deleteGoodsImage, goodsImageUrl, saveGoodsImage } from './goods-images'
+import { deleteGoodsImage, goodsImageUrl, restoreGoodsImage, saveGoodsImage, trashGoodsImage } from './goods-images'
 
 interface GoodsRow {
   id: number
@@ -278,6 +280,26 @@ function normalizeInput(value: unknown): GoodsInput {
   }
 }
 
+function normalizeStocks(value: unknown): ColorStockInput[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new GoodsValidationError('库存记录不能为空')
+  }
+  const ids = new Set<number>()
+  const stocks = value.map((item: Partial<Record<keyof ColorStockInput, unknown>> | null, index) => {
+    const label = `第 ${index + 1} 种颜色的`
+    const id = requireId(item?.id, '颜色')
+    if (ids.has(id)) {
+      throw new GoodsValidationError(`${label}记录重复`)
+    }
+    ids.add(id)
+    return { id, stock: requireNumber(item?.stock, `${label}库存`, 0) }
+  })
+  if (!Number.isSafeInteger(stocks.reduce((total, item) => total + item.stock, 0))) {
+    throw new GoodsValidationError('货品总库存超出允许范围')
+  }
+  return stocks
+}
+
 function inTransaction<T>(database: DatabaseSync, work: () => T): T {
   database.exec('BEGIN IMMEDIATE')
   try {
@@ -441,19 +463,139 @@ async function updateGoods(id: number, input: GoodsInput): Promise<Goods> {
   return getGoods(database, id)
 }
 
+type UndoOperation =
+  | { kind: 'delete'; goods: GoodsRow; colors: ColorRow[] }
+  | { kind: 'stock'; goodsId: number; previous: ColorStockInput[] }
+
+const undoStack: UndoOperation[] = []
+
+async function updateColorStocks(id: number, stocks: ColorStockInput[]): Promise<Goods> {
+  const database = getDatabase()
+  const previous = inTransaction(database, () => {
+    const existing = database.prepare('SELECT id FROM goods WHERE id = ?').get(id)
+    if (!existing) {
+      throw new GoodsValidationError('货品不存在或已被删除')
+    }
+    const owned = database.prepare('SELECT id, stock FROM goods_colors WHERE goods_id = ?')
+      .all(id) as unknown as Array<Pick<ColorRow, 'id' | 'stock'>>
+    const ownedIds = new Map(owned.map((color) => [color.id, color.stock]))
+    if (stocks.length !== ownedIds.size || stocks.some((item) => !ownedIds.has(item.id))) {
+      throw new GoodsValidationError('颜色不存在或不属于当前货品')
+    }
+    const update = database.prepare('UPDATE goods_colors SET stock = ? WHERE id = ?')
+    for (const item of stocks) {
+      update.run(item.stock, item.id)
+    }
+    database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), id)
+    return stocks.map((item) => ({ id: item.id, stock: ownedIds.get(item.id) as number }))
+  })
+  undoStack.push({ kind: 'stock', goodsId: id, previous })
+  return getGoods(database, id)
+}
+
 async function removeGoods(id: number): Promise<void> {
   const database = getDatabase()
-  const imageFiles = inTransaction(database, () => {
-    const existing = database.prepare('SELECT image_file FROM goods WHERE id = ?').get(id) as unknown as
-      | Pick<GoodsRow, 'image_file'>
+  // 删除保持幂等：货品不存在时不推入撤销栈，直接视为已删除
+  const snapshot = inTransaction(database, () => {
+    const goodsRow = database.prepare(`SELECT ${GOODS_COLUMNS} FROM goods WHERE id = ?`).get(id) as unknown as
+      | GoodsRow
       | undefined
-    const colors = database.prepare('SELECT image_file FROM goods_colors WHERE goods_id = ?')
-      .all(id) as unknown as Array<Pick<ColorRow, 'image_file'>>
+    if (!goodsRow) {
+      return null
+    }
+    const colorRows = database
+      .prepare(`SELECT ${COLOR_COLUMNS} FROM goods_colors WHERE goods_id = ? ORDER BY sort_order`)
+      .all(id) as unknown as ColorRow[]
     database.prepare('DELETE FROM goods WHERE id = ?').run(id)
-    return [existing?.image_file ?? null, ...colors.map((color) => color.image_file)]
+    return { goodsRow, colorRows }
   })
+  if (!snapshot) {
+    return
+  }
 
-  await deleteImages(imageFiles)
+  const imageFiles = [snapshot.goodsRow.image_file, ...snapshot.colorRows.map((color) => color.image_file)]
+  await Promise.all(imageFiles.filter((file): file is string => file !== null).map(trashGoodsImage))
+  undoStack.push({ kind: 'delete', goods: snapshot.goodsRow, colors: snapshot.colorRows })
+}
+
+function undoDelete(operation: Extract<UndoOperation, { kind: 'delete' }>): GoodsUndoResult {
+  const database = getDatabase()
+  const { goods, colors } = operation
+  inTransaction(database, () => {
+    if (database.prepare('SELECT id FROM goods WHERE id = ?').get(goods.id)) {
+      throw new GoodsValidationError('货品已被恢复，无法重复撤销')
+    }
+    if (database.prepare('SELECT id FROM goods WHERE article_number = ?').get(goods.article_number)) {
+      throw new GoodsValidationError(`货号已被使用，无法撤销删除：${goods.article_number}`)
+    }
+    const findCodeOwner = database.prepare('SELECT id FROM goods_colors WHERE code = ?')
+    for (const color of colors) {
+      if (findCodeOwner.get(color.code)) {
+        throw new GoodsValidationError(`颜色编码已被使用，无法撤销删除：${color.code}`)
+      }
+    }
+    database.prepare(
+      `INSERT INTO goods (id, name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      goods.id, goods.name, goods.article_number, goods.image_file,
+      goods.unit_price_cents, goods.volume, goods.weight, goods.created_at, goods.updated_at
+    )
+    insertColors(database, goods.id, colors.map((color) => ({
+      id: color.id,
+      code: color.code,
+      colorName: color.color_name,
+      colorHex: color.color_hex,
+      stock: color.stock,
+      unitPrice: color.unit_price_cents / 100,
+      volume: color.volume,
+      weight: color.weight,
+      imageFile: color.image_file
+    })))
+  })
+  return { ok: true, summary: `已撤销删除货品「${goods.article_number}（${goods.name}）」` }
+}
+
+function undoStock(operation: Extract<UndoOperation, { kind: 'stock' }>): GoodsUndoResult {
+  const database = getDatabase()
+  inTransaction(database, () => {
+    if (!database.prepare('SELECT id FROM goods WHERE id = ?').get(operation.goodsId)) {
+      throw new GoodsValidationError('货品不存在或已被删除，无法撤销库存修改')
+    }
+    const owned = database.prepare('SELECT id FROM goods_colors WHERE goods_id = ?')
+      .all(operation.goodsId) as unknown as Array<Pick<ColorRow, 'id'>>
+    const ownedIds = new Set(owned.map((color) => color.id))
+    if (operation.previous.some((item) => !ownedIds.has(item.id))) {
+      throw new GoodsValidationError('颜色已被编辑，无法撤销库存修改')
+    }
+    const update = database.prepare('UPDATE goods_colors SET stock = ? WHERE id = ?')
+    for (const item of operation.previous) {
+      update.run(item.stock, item.id)
+    }
+    database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?')
+      .run(new Date().toISOString(), operation.goodsId)
+  })
+  return { ok: true, summary: '已撤销库存修改' }
+}
+
+async function undoLastOperation(): Promise<GoodsUndoResult> {
+  const operation = undoStack.pop()
+  if (!operation) {
+    return { ok: false, message: '没有可撤销的操作' }
+  }
+  try {
+    const result = operation.kind === 'delete' ? undoDelete(operation) : undoStock(operation)
+    if (operation.kind === 'delete') {
+      const imageFiles = [operation.goods.image_file, ...operation.colors.map((color) => color.image_file)]
+      await Promise.all(imageFiles.filter((file): file is string => file !== null).map(restoreGoodsImage))
+    }
+    return result
+  } catch (error) {
+    if (error instanceof GoodsValidationError) {
+      return { ok: false, message: error.message }
+    }
+    throw error
+  }
 }
 
 async function toMutationResult(work: () => Promise<Goods>): Promise<GoodsMutationResult> {
@@ -476,5 +618,9 @@ export function registerGoodsHandlers(): void {
   ipcMain.handle(GOODS_CHANNELS.update, (_event, id: unknown, input: unknown) =>
     toMutationResult(() => updateGoods(requireId(id), normalizeInput(input)))
   )
+  ipcMain.handle(GOODS_CHANNELS.updateStock, (_event, id: unknown, stocks: unknown) =>
+    toMutationResult(() => updateColorStocks(requireId(id), normalizeStocks(stocks)))
+  )
   ipcMain.handle(GOODS_CHANNELS.remove, (_event, id: unknown) => removeGoods(requireId(id)))
+  ipcMain.handle(GOODS_CHANNELS.undo, () => undoLastOperation())
 }

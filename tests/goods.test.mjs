@@ -16,6 +16,7 @@ let createColorDraft
 let GoodsForm
 let GoodsTable
 let GoodsGrid
+let GoodsStockDialog
 let directory
 const handlers = new Map()
 const imageHandlers = new Map()
@@ -63,6 +64,7 @@ before(async () => {
   ;({ GoodsForm } = await server.ssrLoadModule('/src/renderer/src/components/GoodsForm.tsx'))
   ;({ GoodsTable } = await server.ssrLoadModule('/src/renderer/src/components/GoodsTable.tsx'))
   ;({ GoodsGrid } = await server.ssrLoadModule('/src/renderer/src/components/GoodsGrid.tsx'))
+  ;({ GoodsStockDialog } = await server.ssrLoadModule('/src/renderer/src/components/GoodsStockDialog.tsx'))
 })
 
 after(async () => {
@@ -405,7 +407,7 @@ test('color image validation rejects invalid uploads before writing data or file
 })
 
 test('color thumbnails appear in the form and both views; plain colors keep their hex swatches', async () => {
-  const value = input('IMAGE-RENDER')
+  const value = input('IMAGE-RENDER', { image: uploadImage() })
   value.colors[0].image = uploadImage()
   const created = await call('create', value)
   const noop = () => {}
@@ -415,19 +417,20 @@ test('color thumbnails appear in the form and both views; plain colors keep thei
   assert.match(form, /更换缩略图/)
   assert.match(form, /备用色值/)
   for (const View of [GoodsGrid, GoodsTable]) {
-    const html = renderToStaticMarkup(createElement(View, { goods: [created.goods], onEdit: noop, onDelete: noop }))
-    assert.match(html, /class="color-swatch image"/)
+    const html = renderToStaticMarkup(createElement(View, { goods: [created.goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
+    assert.match(html, /class="color-swatch image zoomable"/)
+    assert.match(html, /goods-thumb [a-z]+ zoomable/)
     assert.ok(html.includes(created.goods.colors[0].imageUrl))
   }
   const plain = await call('update', created.goods.id, { ...value, colors: [{ ...created.goods.colors[0], image: { kind: 'remove' } }] })
-  const html = renderToStaticMarkup(createElement(GoodsGrid, { goods: [plain.goods], onEdit: noop, onDelete: noop }))
+  const html = renderToStaticMarkup(createElement(GoodsGrid, { goods: [plain.goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
   assert.doesNotMatch(html, /class="color-swatch image"/)
   assert.match(html, /background-color:#28876C/)
   await call('remove', created.goods.id)
 })
 
 test('preload and IPC expose the goods API and mutation results', async () => {
-  assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:list-page', 'goods:create', 'goods:update', 'goods:remove'])
+  assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:list-page', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:undo'])
   assert.deepEqual([...exposed.keys()], ['runtime', 'goodsApi'])
   const api = exposed.get('goodsApi')
   const created = await api.create(input('BRIDGE'))
@@ -655,10 +658,11 @@ test('forms and both goods views display saved attributes and readonly goods sto
   assert.match(form, /value="0.29"/)
   assert.match(form, /value="0.002"/)
   assert.match(form, /颜色编码/)
+  assert.match(form, /粘贴（⌘V）剪贴板/)
   assert.doesNotMatch(form, /SKU|Sku|sku/)
   assert.ok(form.indexOf('货号（唯一）') < form.indexOf('货品名称'), 'article number should be the first goods field')
   for (const View of [GoodsTable, GoodsGrid]) {
-    const html = renderToStaticMarkup(createElement(View, { goods: [goods], onEdit: noop, onDelete: noop }))
+    const html = renderToStaticMarkup(createElement(View, { goods: [goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
     assert.match(html, /单价（元）/)
     assert.match(html, /体积（m³）/)
     assert.match(html, /重量（kg）/)
@@ -678,4 +682,120 @@ test('forms and both goods views display saved attributes and readonly goods sto
       assert.match(html, /<td class="cell-article mono">RENDER<\/td>/)
     }
   }
+})
+
+test('stock management updates only color stock and validates input and ownership', async () => {
+  const created = await call('create', input('STOCK', {
+    colors: [
+      { code: 'STOCK-01', colorName: '绿色', colorHex: '#28876C', stock: 1 },
+      { code: 'STOCK-02', colorName: '黑色', colorHex: '#000000', stock: 2 }
+    ]
+  }))
+  assert.equal(created.ok, true)
+  const goods = created.goods
+  const [first, second] = goods.colors
+  const updated = await call('update-stock', goods.id, [{ id: second.id, stock: 40 }, { id: first.id, stock: 30 }])
+  assert.equal(updated.ok, true)
+  assert.equal(updated.goods.stock, 70)
+  assert.equal(updated.goods.colors[0].stock, 30)
+  assert.equal(updated.goods.colors[1].stock, 40)
+  assert.equal(updated.goods.colors[0].unitPrice, first.unitPrice)
+  assert.equal(updated.goods.name, goods.name)
+  assert.ok(Date.parse(updated.goods.updatedAt) >= Date.parse(goods.updatedAt))
+
+  const missingColor = await call('update-stock', goods.id, [{ id: first.id, stock: 1 }])
+  assert.equal(missingColor.ok, false)
+  const foreignGoods = await call('create', input('STOCK-OTHER'))
+  const foreignColor = await call('update-stock', goods.id, [
+    { id: first.id, stock: 1 }, { id: foreignGoods.goods.colors[0].id, stock: 1 }
+  ])
+  assert.equal(foreignColor.ok, false)
+  assert.match(foreignColor.message, /颜色不存在或不属于当前货品/)
+  const missingGoods = await call('update-stock', 999999, [{ id: first.id, stock: 1 }])
+  assert.equal(missingGoods.ok, false)
+  for (const stocks of [
+    null, [], [{ id: first.id, stock: -1 }], [{ id: first.id, stock: 1.5 }],
+    [{ id: first.id, stock: '3' }], [{ id: first.id, stock: 1 }, { id: first.id, stock: 2 }]
+  ]) {
+    const result = await call('update-stock', goods.id, stocks)
+    assert.equal(result.ok, false, `should reject ${JSON.stringify(stocks)}`)
+  }
+  const unchanged = (await call('list')).find((item) => item.id === goods.id)
+  assert.equal(unchanged.stock, 70)
+
+  const noop = () => {}
+  const html = renderToStaticMarkup(createElement(GoodsStockDialog, { goods: updated.goods, onClose: noop, onSaved: noop }))
+  assert.match(html, /库存管理/)
+  assert.match(html, /STOCK/)
+  assert.match(html, /绿色 库存/)
+  assert.match(html, /value="30"/)
+  assert.match(html, /总库存/)
+
+  await call('remove', goods.id)
+  await call('remove', foreignGoods.goods.id)
+})
+
+test('undo restores deleted goods with images and reverts stock updates', async () => {
+  const value = input('UNDO', {
+    image: uploadImage(),
+    colors: [
+      { code: 'UNDO-01', colorName: '绿色', colorHex: '#28876C', stock: 5, image: uploadImage() },
+      { code: 'UNDO-02', colorName: '黑色', colorHex: '#000000', stock: 7 }
+    ]
+  })
+  const created = await call('create', value)
+  const goods = created.goods
+  const mainImage = imageFilePath(goods.imageUrl)
+  const colorImage = imageFilePath(goods.colors[0].imageUrl)
+
+  const stocks = goods.colors.map((color) => ({ id: color.id, stock: color.stock + 10 }))
+  const updated = await call('update-stock', goods.id, stocks)
+  assert.equal(updated.ok, true)
+  assert.equal(updated.goods.stock, 32)
+  const undoneStock = await call('undo')
+  assert.equal(undoneStock.ok, true)
+  assert.match(undoneStock.summary, /库存/)
+  const reverted = (await call('list')).find((item) => item.id === goods.id)
+  assert.equal(reverted.stock, 12)
+
+  const beforeDelete = (await call('list')).find((item) => item.id === goods.id)
+  await call('remove', goods.id)
+  await assert.rejects(access(mainImage))
+  await assert.rejects(access(colorImage))
+  assert.ok(!(await call('list')).some((item) => item.id === goods.id))
+  const undoneDelete = await call('undo')
+  assert.equal(undoneDelete.ok, true)
+  assert.match(undoneDelete.summary, /UNDO/)
+  const restored = (await call('list')).find((item) => item.id === goods.id)
+  assert.deepEqual(restored, beforeDelete)
+  assert.deepEqual(restored.colors.map((color) => color.id), goods.colors.map((color) => color.id))
+  await access(mainImage)
+  await access(colorImage)
+
+  await call('remove', goods.id)
+  await call('create', input('UNDO'))
+  const conflicted = await call('undo')
+  assert.equal(conflicted.ok, false)
+  assert.match(conflicted.message, /货号已被使用/)
+  const duplicate = (await call('list')).find((item) => item.articleNumber === 'UNDO')
+  await call('remove', duplicate.id)
+  await call('undo')
+})
+
+test('undo rejects stock changes after colors were edited', async () => {
+  const created = await call('create', input('UNDO-STOCK', {
+    colors: [{ code: 'UNDO-STOCK-01', colorName: '绿色', colorHex: '#28876C', stock: 3 }]
+  }))
+  const goods = created.goods
+  await call('update-stock', goods.id, [{ id: goods.colors[0].id, stock: 9 }])
+  const edited = await call('update', goods.id, input('UNDO-STOCK', {
+    colors: [{ code: 'UNDO-STOCK-01', colorName: '绿色', colorHex: '#28876C', stock: 9 }]
+  }))
+  assert.equal(edited.ok, true)
+  assert.notEqual(edited.goods.colors[0].id, goods.colors[0].id)
+  const stale = await call('undo')
+  assert.equal(stale.ok, false)
+  assert.match(stale.message, /颜色已被编辑/)
+  assert.equal((await call('list')).find((item) => item.id === goods.id).stock, 9)
+  await call('remove', goods.id)
 })

@@ -3,8 +3,10 @@ import { APP_DISPLAY_NAME } from '../../shared/app-info'
 import type { Goods, GoodsPage } from '../../shared/goods'
 import { GoodsForm } from './components/GoodsForm'
 import { GoodsGrid } from './components/GoodsGrid'
+import { GoodsStockDialog } from './components/GoodsStockDialog'
 import { GoodsTable } from './components/GoodsTable'
 import { Icon } from './components/Icon'
+import { ImageViewerHost } from './components/ImageViewer'
 
 type ViewMode = 'table' | 'grid'
 type Editing = { goods: Goods | null } | null
@@ -25,6 +27,8 @@ function App() {
   const [failure, setFailure] = useState<{ query: CatalogQuery; message: string } | null>(null)
   const [mutationError, setMutationError] = useState<string | null>(null)
   const [editing, setEditing] = useState<Editing>(null)
+  const [stockEditing, setStockEditing] = useState<Goods | null>(null)
+  const [toast, setToast] = useState<{ id: number; message: string; undoable: boolean } | null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const loadMoreRef = useRef<HTMLDivElement>(null)
   const { keyword, viewMode, pageSize } = query
@@ -99,6 +103,44 @@ function App() {
 
   const overviewUnavailable = data === null
 
+  function showToast(message: string, undoable: boolean) {
+    setToast({ id: Date.now(), message, undoable })
+  }
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast((current) => (current?.id === toast.id ? null : current)), 6000)
+    return () => clearTimeout(timer)
+  }, [toast])
+
+  const handleUndo = useCallback(async () => {
+    try {
+      const result = await window.goodsApi.undo()
+      if (result.ok) {
+        showToast(result.summary, false)
+        reload()
+      } else {
+        showToast(result.message, false)
+      }
+    } catch (cause) {
+      console.error('Failed to undo:', cause)
+      showToast('撤销失败，请重试', false)
+    }
+  }, [reload])
+
+  useEffect(() => {
+    function handleKeydown(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || event.shiftKey) return
+      if (editing || stockEditing) return
+      const target = event.target
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
+      event.preventDefault()
+      void handleUndo()
+    }
+    document.addEventListener('keydown', handleKeydown)
+    return () => document.removeEventListener('keydown', handleKeydown)
+  }, [editing, stockEditing, handleUndo])
+
   async function handleDelete(goods: Goods) {
     if (!window.confirm(`确定删除货品「${goods.articleNumber}（${goods.name}）」及其全部颜色吗？`)) {
       return
@@ -106,6 +148,7 @@ function App() {
     try {
       await window.goodsApi.remove(goods.id)
       reload()
+      showToast(`已删除货品「${goods.articleNumber}（${goods.name}）」`, true)
     } catch (cause) {
       console.error('Failed to delete goods:', cause)
       setMutationError('删除货品失败')
@@ -167,6 +210,7 @@ function App() {
     const viewProps = {
       goods,
       onEdit: (goods: Goods) => setEditing({ goods }),
+      onManageStock: (goods: Goods) => setStockEditing(goods),
       onDelete: (goods: Goods) => void handleDelete(goods)
     }
     return viewMode === 'table' ? (
@@ -340,6 +384,30 @@ function App() {
           }}
         />
       )}
+      {stockEditing && (
+        <GoodsStockDialog
+          key={stockEditing.id}
+          goods={stockEditing}
+          onClose={() => setStockEditing(null)}
+          onSaved={() => {
+            setStockEditing(null)
+            setMutationError(null)
+            setQuery((current) => ({ ...current, page: 1, revision: current.revision + 1 }))
+            showToast('库存已更新', true)
+          }}
+        />
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          <span>{toast.message}</span>
+          {toast.undoable && (
+            <button type="button" className="link-button" onClick={() => void handleUndo()}>
+              撤销（⌘Z）
+            </button>
+          )}
+        </div>
+      )}
+      <ImageViewerHost />
     </div>
   )
 }

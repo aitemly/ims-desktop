@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { APP_DISPLAY_NAME } from '../shared/app-info'
 import { configureAboutPanel, configureAppDisplay } from './app-display'
 import { closeDatabase, initializeDatabase } from './database'
-import { handleGoodsImageProtocol, registerGoodsImageScheme } from './goods-images'
+import { handleGoodsImageProtocol, emptyGoodsImageTrash, registerGoodsImageScheme } from './goods-images'
 import { registerGoodsHandlers } from './goods'
 
 configureAppDisplay()
@@ -55,6 +55,7 @@ async function startApplication(): Promise<void> {
   const databaseInfo = initializeDatabase()
   console.log(`SQLite initialized at ${databaseInfo.filePath} (schema v${databaseInfo.schemaVersion})`)
   handleGoodsImageProtocol()
+  emptyGoodsImageTrash()
   registerGoodsHandlers()
   createWindow()
 
