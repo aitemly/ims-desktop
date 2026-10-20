@@ -9,6 +9,7 @@ import { Icon } from './components/Icon'
 import { ImageViewerHost } from './components/ImageViewer'
 import { GoodsExportDialog } from './components/GoodsExportDialog'
 import { GoodsImportDialog } from './components/GoodsImportDialog'
+import { useOverlayScrollbar } from './components/useOverlayScrollbar'
 
 type ViewMode = 'table' | 'grid'
 type Editing = { goods: Goods | null } | null
@@ -37,6 +38,7 @@ function App() {
   const [toast, setToast] = useState<{ id: number; message: string; undoable: boolean } | null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const loadMoreRef = useRef<HTMLDivElement>(null)
+  const scrollThumbRef = useOverlayScrollbar(contentRef)
   const { keyword, viewMode, pageSize } = query
   const goods = data?.items ?? []
   const total = data?.total ?? 0
@@ -355,15 +357,18 @@ function App() {
                 </button>
               </div>
             </div>
-            <div
-              ref={contentRef}
-              className={`catalog-content ${viewMode === 'grid' ? 'grid-content' : ''}`}
-              aria-busy={loading}
-              role="region"
-              aria-label={viewMode === 'table' ? '货品列表数据' : '货品卡片数据'}
-              tabIndex={0}
-            >
-              {renderContent()}
+            <div className="catalog-scroll">
+              <div
+                ref={contentRef}
+                className={`catalog-content ${viewMode === 'grid' ? 'grid-content' : ''}`}
+                aria-busy={loading}
+                role="region"
+                aria-label={viewMode === 'table' ? '货品列表数据' : '货品卡片数据'}
+                tabIndex={0}
+              >
+                {renderContent()}
+              </div>
+              <div ref={scrollThumbRef} className="catalog-scroll-thumb" aria-hidden="true" />
             </div>
             <footer className="catalog-footer">
               <span role="status">

@@ -49,10 +49,46 @@
     --backdrop: rgb(4 10 17 / 65%);
     color-scheme: dark;
   }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgb(255 255 255 / 20%);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgb(255 255 255 / 32%);
+  }
+
+  .catalog-scroll-thumb {
+    background: rgb(255 255 255 / 24%);
+  }
+
+  .catalog-scroll-thumb.dragging,
+  .catalog-scroll-thumb.visible:hover {
+    background: rgb(255 255 255 / 40%);
+  }
 }
 
 * {
   box-sizing: border-box;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(20 30 45 / 20%);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(20 30 45 / 34%);
 }
 
 body {
@@ -577,12 +613,47 @@ input::placeholder {
   opacity: .8;
 }
 
+.catalog-scroll {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .catalog-content {
   flex: 1;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  scrollbar-width: none;
+}
+
+.catalog-content::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.catalog-scroll-thumb {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  z-index: 5;
+  width: 6px;
+  border-radius: 3px;
+  background: rgb(20 30 45 / 24%);
+  opacity: 0;
+  transition: opacity .18s ease;
+  touch-action: none;
+}
+
+.catalog-scroll-thumb.visible {
+  opacity: 1;
+}
+
+.catalog-scroll-thumb.dragging,
+.catalog-scroll-thumb.visible:hover {
+  background: rgb(20 30 45 / 40%);
 }
 
 .catalog-content:focus-visible {
