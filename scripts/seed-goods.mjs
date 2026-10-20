@@ -129,8 +129,8 @@ function buildGoodsInput(index) {
   const articleNumber = `SEED-${String(1000 + index)}`
   const name = `${pick(STYLES)}${pick(CATEGORIES)}`
   const unitPrice = randomInt(1999, 99999) / 100
-  const volume = Number((0.0001 + random() * 0.01).toFixed(6))
-  const weight = Number((0.05 + random() * 2.5).toFixed(6))
+  const volume = randomInt(100, 10000)
+  const weight = randomInt(50, 2500)
 
   const colorCount = randomInt(3, 10)
   const colorPool = [...COLORS]

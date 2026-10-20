@@ -675,8 +675,8 @@ test('forms and both goods views display saved attributes and readonly goods sto
   for (const View of [GoodsTable, GoodsGrid]) {
     const html = renderToStaticMarkup(createElement(View, { goods: [goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
     assert.match(html, /单价（元）/)
-    assert.match(html, /体积（m³）/)
-    assert.match(html, /重量（kg）/)
+    assert.match(html, /体积（cm³）/)
+    assert.match(html, /重量（g）/)
     assert.match(html, /19.99/)
     assert.match(html, />12</)
     assert.doesNotMatch(html, /SKU|Sku|sku/)

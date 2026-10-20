@@ -45,8 +45,8 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTabl
           <th>颜色</th>
           <th className="numeric">库存</th>
           <th className="numeric">单价（元）</th>
-          <th className="numeric">体积（m³）</th>
-          <th className="numeric">重量（kg）</th>
+          <th className="numeric">体积（cm³）</th>
+          <th className="numeric">重量（g）</th>
           <th>更新时间</th>
           <th className="col-actions">操作</th>
         </tr>
@@ -127,8 +127,8 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTabl
                           <th>颜色值</th>
                           <th className="numeric">库存</th>
                           <th className="numeric">单价（元）</th>
-                          <th className="numeric">体积（m³）</th>
-                          <th className="numeric">重量（kg）</th>
+                          <th className="numeric">体积（cm³）</th>
+                          <th className="numeric">重量（g）</th>
                         </tr>
                       </thead>
                       <tbody>
