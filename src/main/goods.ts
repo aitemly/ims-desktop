@@ -80,7 +80,7 @@ function toGoods(row: GoodsRow, colors: Color[]): Goods {
   }
 }
 
-function listGoods(database: DatabaseSync): Goods[] {
+export function listGoods(database: DatabaseSync): Goods[] {
   const goodsRows = database
     .prepare(`SELECT ${GOODS_COLUMNS} FROM goods ORDER BY updated_at DESC, id DESC`)
     .all() as unknown as GoodsRow[]
@@ -286,6 +286,46 @@ function normalizeInput(value: unknown): GoodsInput {
     ...attributes,
     colors: normalizeColors(input?.colors, attributes)
   }
+}
+
+// Import is insert-only. Validate every record before a single transaction writes the batch.
+export function validateGoodsBatch(values: unknown[]): GoodsInput[] {
+  if (values.length === 0 || values.length > 10000) throw new GoodsValidationError('每批需包含 1–10000 件货品')
+  const articles = new Set<string>()
+  const codes = new Set<string>()
+  return values.map((value) => {
+    const input = normalizeInput(value)
+    if (input.image.kind !== 'keep' || input.colors.some((color) => color.id !== undefined || color.image?.kind !== 'keep')) {
+      throw new GoodsValidationError('Excel 导入仅支持新增文字和数值信息')
+    }
+    if (articles.has(input.articleNumber)) throw new GoodsValidationError(`货号重复：${input.articleNumber}`)
+    articles.add(input.articleNumber)
+    for (const color of input.colors) {
+      if (codes.has(color.code)) throw new GoodsValidationError(`颜色编码重复：${color.code}`)
+      codes.add(color.code)
+    }
+    assertNoConflicts(getDatabase(), input, null)
+    return input
+  })
+}
+
+export function importGoodsBatch(values: unknown[]): { goodsCount: number; colorCount: number } {
+  const database = getDatabase()
+  return inTransaction(database, () => {
+    // Recheck conflicts at confirmation: the catalog may have changed since preview.
+    const inputs = validateGoodsBatch(values)
+    const now = new Date().toISOString()
+    const insert = database.prepare(`INSERT INTO goods
+      (name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at)
+      VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`)
+    let colorCount = 0
+    for (const input of inputs) {
+      const result = insert.run(input.name, input.articleNumber, Math.round(input.unitPrice * 100), input.volume, input.weight, now, now)
+      insertColors(database, Number(result.lastInsertRowid), input.colors.map((color) => ({ ...color, imageFile: null })))
+      colorCount += input.colors.length
+    }
+    return { goodsCount: inputs.length, colorCount }
+  })
 }
 
 function normalizeStocks(value: unknown): ColorStockInput[] {

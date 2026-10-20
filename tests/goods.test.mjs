@@ -434,7 +434,7 @@ test('color thumbnails appear in the form and both views; plain colors keep thei
 
 test('preload and IPC expose the goods API and mutation results', async () => {
   assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:list-page', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:undo'])
-  assert.deepEqual([...exposed.keys()], ['runtime', 'goodsApi'])
+  assert.deepEqual([...exposed.keys()], ['runtime', 'goodsApi', 'goodsTransferApi'])
   const api = exposed.get('goodsApi')
   const created = await api.create(input('BRIDGE'))
   assert.equal(created.ok, true)
@@ -448,6 +448,96 @@ test('preload and IPC expose the goods API and mutation results', async () => {
   assert.equal(page.total, 1)
   await api.remove(created.goods.id)
   assert.ok(!(await api.list()).some((goods) => goods.id === created.goods.id))
+})
+
+test('batch import is atomic, insert-only and rechecks conflicts at confirmation', async () => {
+  const { importGoodsBatch, validateGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const first = input('BATCH-001')
+  const second = input('BATCH-002')
+  const checked = validateGoodsBatch([first, second])
+  const conflict = await call('create', second)
+  assert.throws(() => importGoodsBatch(checked), /货号已存在/)
+  assert.equal((await call('list')).some((item) => item.articleNumber === first.articleNumber), false)
+  await call('remove', conflict.goods.id)
+  assert.throws(() => importGoodsBatch([first, { ...second, colors: [{ ...first.colors[0] }] }]), /颜色编码重复/)
+  assert.equal((await call('list')).some((item) => item.articleNumber === first.articleNumber), false)
+  // Fail during the second INSERT, after the first goods has already been written.
+  databaseModule.getDatabase().exec(`CREATE TRIGGER fail_batch BEFORE INSERT ON goods WHEN NEW.article_number = 'BATCH-002' BEGIN SELECT RAISE(ABORT, 'simulated storage failure'); END`)
+  try {
+    assert.throws(() => importGoodsBatch([first, second]), /simulated storage failure/)
+    assert.equal((await call('list')).some((item) => item.articleNumber === first.articleNumber), false)
+  } finally { databaseModule.getDatabase().exec('DROP TRIGGER fail_batch') }
+  assert.deepEqual(importGoodsBatch([first, second]), { goodsCount: 2, colorCount: 2 })
+  const records = (await call('list')).filter((item) => item.articleNumber.startsWith('BATCH-'))
+  assert.equal(records.length, 2)
+  assert.equal(records[0].colors[0].unitPrice, 19.99)
+  for (const item of records) await call('remove', item.id)
+})
+
+test('Excel template preserves identifiers and import validates grouped colors, precision, duplicates and formulas', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.load(await importTemplateWorkbook())
+  const sheet = workbook.getWorksheet('货品数据')
+  assert.equal(sheet.getColumn(1).numFmt, '@')
+  const row = ['001234', '导入货品', 12.34, 0.123456, 3.5, '00001', '红色', '#FF0000', 8, null, null, null]
+  sheet.addRow(row)
+  sheet.addRow([...row.slice(0, 5), '00002', '蓝色', '#0000FF', 5, 9.99, 2, 3])
+  let parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.deepEqual(parsed.preview.issues, [])
+  assert.equal(parsed.inputs.length, 1)
+  assert.equal(parsed.inputs[0].articleNumber, '001234')
+  assert.equal(parsed.inputs[0].colors[0].code, '00001')
+  assert.equal(parsed.inputs[0].colors[0].unitPrice, 12.34)
+  assert.equal(parsed.inputs[0].colors[1].unitPrice, 9.99)
+  assert.deepEqual(importGoodsBatch(parsed.inputs), { goodsCount: 1, colorCount: 2 })
+  const saved = (await call('list')).find((item) => item.articleNumber === '001234')
+  assert.equal(saved.stock, 13)
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.match(parsed.preview.issues[0].message, /货号已存在/)
+  await call('remove', saved.id)
+  sheet.getCell('C3').value = 13
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.match(parsed.preview.issues[0].message, /必须一致/)
+  sheet.getCell('C3').value = 12.34
+  sheet.getCell('I3').value = 1.5
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.match(parsed.preview.issues[0].message, /库存/)
+  sheet.getCell('I3').value = 5
+  sheet.getCell('F3').value = '00001'
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.match(parsed.preview.issues[0].message, /颜色编码重复/)
+  sheet.getCell('F3').value = { formula: '1+1', result: 2 }
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.match(parsed.preview.issues[0].message, /不支持公式/)
+})
+
+test('Excel exports selected fields with numeric cells, literal formula text and portable images', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { documentWorkbook, documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const { exportValue } = await server.ssrLoadModule('/src/shared/goods-transfer.ts')
+  const created = await call('create', input('EXPORT-001', { name: '=HYPERLINK("https://example.com")' }))
+  const goods = created.goods
+  const fields = ['articleNumber', 'name', 'colorStock', 'colorUnitPrice', 'colorImageUrl']
+  const image = 'data:image/png;base64,' + Buffer.from(uploadImage().data).toString('base64')
+  const document = { fields, rows: [[...fields.slice(0, 4).map((field) => exportValue(goods, goods.colors[0], field)), image]], format: 'xlsx', title: '颜色明细' }
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.load(await documentWorkbook(document))
+  const sheet = workbook.getWorksheet('货品数据')
+  assert.equal(sheet.columnCount, fields.length)
+  assert.equal(sheet.rowCount, 2)
+  assert.equal(sheet.getCell('A2').value, 'EXPORT-001')
+  assert.equal(sheet.getCell('B2').value, goods.name)
+  assert.equal(sheet.getCell('D2').value, 19.99)
+  assert.equal(sheet.getImages().length, 1)
+  const html = documentHtml({ ...document, format: 'pdf', rows: [['<script>alert(1)</script>', '测试', 1, 19.99, image]] })
+  assert.match(html, /&lt;script&gt;/)
+  assert.doesNotMatch(html, /<script>/)
+  assert.doesNotMatch(html, /货品总库存/)
+  assert.match(html, /data:image\/png;base64/)
+  await call('remove', goods.id)
 })
 
 test('paged queries have stable ordering, complete colors, global totals and recover after deleting the last page', async () => {

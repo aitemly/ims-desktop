@@ -5,6 +5,7 @@ import { configureAboutPanel, configureAppDisplay } from './app-display'
 import { closeDatabase, initializeDatabase } from './database'
 import { handleGoodsImageProtocol, emptyGoodsImageTrash, registerGoodsImageScheme } from './goods-images'
 import { registerGoodsHandlers } from './goods'
+import { registerGoodsTransferHandlers } from './goods-transfer'
 
 configureAppDisplay()
 registerGoodsImageScheme()
@@ -57,6 +58,7 @@ async function startApplication(): Promise<void> {
   handleGoodsImageProtocol()
   emptyGoodsImageTrash()
   registerGoodsHandlers()
+  registerGoodsTransferHandlers()
   createWindow()
 
   app.on('activate', () => {

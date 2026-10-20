@@ -7,6 +7,8 @@ import { GoodsStockDialog } from './components/GoodsStockDialog'
 import { GoodsTable } from './components/GoodsTable'
 import { Icon } from './components/Icon'
 import { ImageViewerHost } from './components/ImageViewer'
+import { GoodsExportDialog } from './components/GoodsExportDialog'
+import { GoodsImportDialog } from './components/GoodsImportDialog'
 
 type ViewMode = 'table' | 'grid'
 type Editing = { goods: Goods | null } | null
@@ -28,6 +30,7 @@ function App() {
   const [mutationError, setMutationError] = useState<string | null>(null)
   const [editing, setEditing] = useState<Editing>(null)
   const [stockEditing, setStockEditing] = useState<Goods | null>(null)
+  const [transfer, setTransfer] = useState<'import' | 'export' | null>(null)
   const [toast, setToast] = useState<{ id: number; message: string; undoable: boolean } | null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const loadMoreRef = useRef<HTMLDivElement>(null)
@@ -131,7 +134,7 @@ function App() {
   useEffect(() => {
     function handleKeydown(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || event.shiftKey) return
-      if (editing || stockEditing) return
+      if (editing || stockEditing || transfer) return
       const target = event.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
       event.preventDefault()
@@ -139,7 +142,7 @@ function App() {
     }
     document.addEventListener('keydown', handleKeydown)
     return () => document.removeEventListener('keydown', handleKeydown)
-  }, [editing, stockEditing, handleUndo])
+  }, [editing, stockEditing, transfer, handleUndo])
 
   async function handleDelete(goods: Goods) {
     const label = `「${goods.articleNumber}${goods.name ? `（${goods.name}）` : ''}」`
@@ -247,9 +250,13 @@ function App() {
               <h1>货品管理</h1>
               <p>整理货品与规格，让每一件好物井然有序。</p>
             </div>
-            <button type="button" className="button primary" onClick={() => setEditing({ goods: null })}>
-              <Icon name="plus" /> 新增货品
-            </button>
+            <div className="page-actions">
+              <button type="button" className="button" onClick={() => setTransfer('import')}><Icon name="upload" />批量导入</button>
+              <button type="button" className="button" onClick={() => setTransfer('export')}><Icon name="download" />批量导出</button>
+              <button type="button" className="button primary" onClick={() => setEditing({ goods: null })}>
+                <Icon name="plus" /> 新增货品
+              </button>
+            </div>
           </div>
 
           <section className="overview" aria-label="货品概览" aria-busy={loading}>
@@ -385,6 +392,15 @@ function App() {
           }}
         />
       )}
+      {transfer === 'export' && <GoodsExportDialog viewMode={viewMode} keyword={keyword} onClose={() => setTransfer(null)} onExported={() => {
+        setTransfer(null)
+        showToast(`已导出 ${viewMode === 'table' ? 'Excel' : 'PDF'} 文件`, false)
+      }} />}
+      {transfer === 'import' && <GoodsImportDialog onClose={() => setTransfer(null)} onImported={(count) => {
+        setTransfer(null)
+        setQuery((current) => ({ ...current, page: 1, revision: current.revision + 1 }))
+        showToast(`已导入 ${count} 件货品`, false)
+      }} />}
       {stockEditing && (
         <GoodsStockDialog
           key={stockEditing.id}

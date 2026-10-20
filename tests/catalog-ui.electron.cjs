@@ -1,10 +1,12 @@
 // Run with `pnpm test:ui`. Uses an isolated database and the real preload/IPC bridge.
 const assert = require('node:assert/strict')
+const { randomFillSync } = require('node:crypto')
 const { mkdtempSync } = require('node:fs')
-const { mkdtemp, writeFile, rm } = require('node:fs/promises')
+const { access, mkdtemp, readFile, writeFile, rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
-const { app, BrowserWindow, ipcMain, net, protocol } = require('electron')
+const { fileURLToPath } = require('node:url')
+const { app, BrowserWindow, ipcMain, net, protocol, nativeImage } = require('electron')
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'ims-image', privileges: { standard: true, secure: true } }])
 app.disableHardwareAcceleration()
@@ -28,6 +30,9 @@ const requests = []
 const handlers = new Map()
 const results = []
 const rendererErrors = []
+let savePath = null
+let openPath = null
+let saveDialogCalls = 0
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 
 function evaluate(fn, ...args) {
@@ -76,6 +81,11 @@ async function screenshot(name) {
   await writeFile(join(artifacts, `${name}.png`), capture.toPNG())
 }
 
+async function waitForExportPreview() {
+  await waitFor(() => document.querySelector('iframe')?.dataset.ready === 'true', 'preview iframe loaded')
+  await delay(200)
+}
+
 async function check(name, run) {
   await run()
   results.push(name)
@@ -105,7 +115,11 @@ async function main() {
   await app.whenReady()
 
   globalThis.__imsCatalogUiTest = {
-    app, net, protocol,
+    app, net, protocol, BrowserWindow, nativeImage,
+    dialog: {
+      async showSaveDialog() { saveDialogCalls++; return { canceled: !savePath, filePath: savePath } },
+      async showOpenDialog() { return { canceled: !openPath, filePaths: openPath ? [openPath] : [] } }
+    },
     ipcMain: {
       handle(name, handler) {
         handlers.set(name, handler)
@@ -137,7 +151,7 @@ async function main() {
       resolveId(id) { return id === 'electron' ? '\0catalog-ui-electron' : null },
       load(id) {
         if (id !== '\0catalog-ui-electron') return null
-        return 'export const { app, ipcMain, net, protocol } = globalThis.__imsCatalogUiTest;'
+        return 'export const { app, ipcMain, net, protocol, BrowserWindow, nativeImage, dialog } = globalThis.__imsCatalogUiTest;'
       }
     }]
   })
@@ -145,6 +159,12 @@ async function main() {
   databaseModule.initializeDatabase()
   const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
   goodsModule.registerGoodsHandlers()
+  const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
+  transferModule.registerGoodsTransferHandlers()
+  const imageModule = await server.ssrLoadModule('/src/main/goods-images.ts')
+  imageModule.handleGoodsImageProtocol()
+  const sampleImage = nativeImage.createFromBitmap(Buffer.from([0, 0, 255, 255]), { width: 1, height: 1 }).toPNG()
+  assert.equal(nativeImage.createFromBuffer(sampleImage).isEmpty(), false)
 
   for (let index = 1; index <= 101; index++) {
     const code = String(index).padStart(4, '0')
@@ -153,7 +173,8 @@ async function main() {
       unitPrice: 19.99, volume: 0.001234, weight: 0.125,
       colors: ['红色', '绿色', '蓝色'].map((colorName, color) => ({
         code: `COLOR-${code}-${color}`, colorName,
-        colorHex: ['#FF0000', '#00FF00', '#0000FF'][color], stock: index + color
+        colorHex: ['#FF0000', '#00FF00', '#0000FF'][color], stock: index + color,
+        image: index === 42 ? { kind: 'replace', extension: 'png', data: new Uint8Array(sampleImage) } : { kind: 'keep' }
       }))
     })
     assert.equal(created.ok, true)
@@ -351,6 +372,187 @@ async function main() {
       await click('列表')
       await idle()
     }
+  })
+
+  window.setContentSize(1000, 700)
+  await delay(80)
+  const ExcelJS = require('exceljs')
+
+  await check('export selects across pages, restricts fields, previews before saving and preserves snapshots after cancel', async () => {
+    await search('')
+    await idle()
+    await click('批量导出')
+    await waitFor(() => document.querySelector('.transfer-goods-list input'), 'export goods loaded')
+    assert.match(await evaluate(() => document.querySelector('.transfer-section h3').textContent), /已选 100 \/ 100 件/)
+    await screenshot('export-selection')
+    await click('清空选择')
+    await evaluate(() => document.querySelector('.transfer-goods-list input').click())
+    await click('全选字段')
+    await click('清空字段')
+    for (const field of ['货号', '货品名称', '货品总库存']) {
+      await evaluate((field) => [...document.querySelectorAll('.transfer-fields label')].find((label) => label.textContent === field).click(), field)
+    }
+    const selectedArticle = await evaluate(() => document.querySelector('.transfer-goods-list strong').textContent)
+    const goods = (await handlers.get('goods:list')(null)).find((item) => item.articleNumber === selectedArticle)
+    const before = saveDialogCalls
+    await click('预览导出数据')
+    await waitFor(() => !!document.querySelector('iframe[title="导出数据预览"]'), 'Excel preview')
+    await waitForExportPreview()
+    assert.equal(saveDialogCalls, before)
+    await screenshot('export-excel-preview')
+    await handlers.get('goods:update-stock')(null, goods.id, goods.colors.map((color) => ({ id: color.id, stock: color.stock + 100 })))
+    savePath = null
+    await click('确认导出 Excel')
+    await waitFor(() => document.querySelector('.transfer-dialog .primary')?.disabled === false, 'save canceled')
+    assert.ok(await evaluate(() => !!document.querySelector('iframe')))
+    savePath = join(artifacts, 'selected-goods.xlsx')
+    await click('确认导出 Excel')
+    await waitFor(() => !document.querySelector('.transfer-dialog'), 'Excel saved')
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.readFile(savePath)
+    const sheet = workbook.worksheets[0]
+    assert.equal(sheet.rowCount, 2)
+    assert.equal(sheet.columnCount, 3)
+    assert.equal(sheet.getCell('A2').value, selectedArticle)
+    assert.equal(sheet.getCell('C2').value, goods.stock)
+  })
+
+  await check('card export creates a PDF from the color preview with embedded images and no local URLs', async () => {
+    const goods = (await handlers.get('goods:list')(null)).find((item) => item.articleNumber === 'UI-0042')
+    const webp = await evaluate(() => {
+      const canvas = document.createElement('canvas'); canvas.width = 8; canvas.height = 8
+      const context = canvas.getContext('2d'); context.fillStyle = '#0055FF'; context.fillRect(0, 0, 8, 8)
+      return canvas.toDataURL('image/webp').split(',')[1]
+    })
+    const updated = await handlers.get('goods:update')(null, goods.id, {
+      ...goods, image: { kind: 'keep' }, colors: goods.colors.map((color, index) => ({ ...color,
+        image: index === 1 ? { kind: 'replace', extension: 'gif', data: new Uint8Array(Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')) }
+          : index === 2 ? { kind: 'replace', extension: 'webp', data: new Uint8Array(Buffer.from(webp, 'base64')) } : { kind: 'keep' }
+      }))
+    })
+    assert.equal(updated.ok, true)
+    await search('UI-0042')
+    await idle()
+    await click('卡片')
+    await idle()
+    await click('批量导出')
+    await waitFor(() => document.querySelector('.transfer-goods-list input'), 'color export loaded')
+    await evaluate(() => document.querySelector('input[name="dimension"][value="color"]').click())
+    await click('预览导出数据')
+    await waitFor(() => !!document.querySelector('iframe'), 'PDF preview')
+    await waitForExportPreview()
+    const html = await evaluate(() => document.querySelector('iframe').srcdoc)
+    assert.match(html, /data:image\/png;base64/)
+    assert.equal((html.match(/data:image\/png;base64/g) ?? []).length, 3, 'PNG, GIF and WebP all become embedded images')
+    assert.doesNotMatch(html, /ims-image:\/\//)
+    assert.match(html, /共 3 条记录/)
+    await screenshot('export-pdf-preview')
+    savePath = join(artifacts, 'selected-colors.pdf')
+    await click('确认导出 PDF')
+    await waitFor(() => !document.querySelector('.transfer-dialog'), 'PDF saved')
+    const pdf = await readFile(savePath)
+    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+    assert.ok(pdf.length > 3000)
+    // Create a longer document as a regression check for pagination and final records.
+    const all = await handlers.get('goods:list')(null)
+    const prepared = await transferModule.prepareExportDocument({ goodsIds: all.slice(0, 12).map((item) => item.id), dimension: 'color', format: 'pdf',
+      fields: ['articleNumber', 'name', 'code', 'colorName', 'colorHex', 'colorImageUrl', 'colorStock', 'colorUnitPrice', 'colorVolume', 'colorWeight'] })
+    await writeFile(join(artifacts, 'multipage-colors.pdf'), await transferModule.printDocumentPdf(prepared.html))
+    assert.match(prepared.html, /共 36 条记录/)
+  })
+
+  await check('PDF export handles HTML larger than the navigation URL limit and removes temporary files', async () => {
+    const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+    const pixels = randomFillSync(Buffer.alloc(320 * 320 * 4))
+    for (let index = 3; index < pixels.length; index += 4) pixels[index] = 255
+    const image = 'data:image/png;base64,' + nativeImage.createFromBitmap(pixels, { width: 320, height: 320 }).toPNG().toString('base64')
+    const html = documentHtml({
+      title: '大批量货品导出回归', format: 'pdf', fields: ['articleNumber', 'name', 'imageUrl', 'unitPrice'],
+      rows: Array.from({ length: 8 }, (_, index) => [`LARGE-${String(index + 1).padStart(3, '0')}`, `带图货品 ${index + 1}`, image, 19.99])
+    })
+    assert.ok(Buffer.byteLength(html) > 2 * 1024 * 1024)
+    let printWindow
+    let loadedUrl
+    app.once('browser-window-created', (_event, created) => {
+      printWindow = created
+      created.webContents.once('did-finish-load', () => { loadedUrl = created.webContents.getURL() })
+    })
+    let pdf
+    try { pdf = await transferModule.printDocumentPdf(html) } catch (error) {
+      throw new Error(`Large PDF export failed: ${error.code} (${error.errno})`)
+    }
+    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+    assert.match(loadedUrl, /^file:/)
+    assert.equal(printWindow.isDestroyed(), true)
+    await assert.rejects(access(fileURLToPath(loadedUrl)), { code: 'ENOENT' })
+    await writeFile(join(artifacts, 'large-image-goods.pdf'), pdf)
+    console.log(`INFO large PDF: ${Buffer.byteLength(html)} bytes of HTML, ${pdf.length} bytes of PDF`)
+  })
+
+  await check('PDF export closes its window and removes temporary files when printing fails', async () => {
+    let printWindow
+    let loadedUrl
+    app.once('browser-window-created', (_event, created) => {
+      printWindow = created
+      created.webContents.once('did-finish-load', () => { loadedUrl = created.webContents.getURL() })
+      created.webContents.printToPDF = async () => { throw new Error('Injected PDF failure') }
+    })
+    await assert.rejects(transferModule.printDocumentPdf('<!doctype html><html><body>失败清理测试</body></html>'), /Injected PDF failure/)
+    assert.equal(printWindow.isDestroyed(), true)
+    assert.match(loadedUrl, /^file:/)
+    await assert.rejects(access(fileURLToPath(loadedUrl)), { code: 'ENOENT' })
+  })
+
+  await check('import downloads a template, previews without writes, rejects invalid files and imports a batch once', async () => {
+    await click('批量导入')
+    savePath = join(artifacts, 'import-template.xlsx')
+    await click('下载 Excel 模板')
+    await waitFor(() => document.querySelector('.transfer-summary')?.textContent.includes('模板已保存'), 'template saved')
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.readFile(savePath)
+    const sheet = workbook.getWorksheet('货品数据')
+    sheet.addRow(['000TEST', '批量导入测试', 8.88, 0.001234, 0.125, '000TEST-01', '红色', '#FF0000', 5])
+    sheet.addRow(['000TEST', '批量导入测试', 8.88, 0.001234, 0.125, '000TEST-02', '蓝色', '#0000FF', -1])
+    openPath = join(artifacts, 'import-test.xlsx')
+    await workbook.xlsx.writeFile(openPath)
+    await click('选择 Excel 文件')
+    await waitFor(() => !!document.querySelector('.import-issues'), 'import validation errors')
+    assert.equal(await evaluate(() => document.querySelector('.transfer-dialog .dialog-footer .primary').disabled), true)
+    assert.equal((await handlers.get('goods:list')(null)).some((item) => item.articleNumber === '000TEST'), false)
+    await screenshot('import-errors')
+    sheet.getCell('I3').value = 6
+    await workbook.xlsx.writeFile(openPath)
+    await click('重新选择文件')
+    await waitFor(() => document.querySelector('.transfer-summary')?.textContent.includes('校验通过'), 'import preview')
+    assert.equal((await handlers.get('goods:list')(null)).some((item) => item.articleNumber === '000TEST'), false)
+    assert.equal(await evaluate(() => document.querySelectorAll('.transfer-import-table tbody tr').length), 2)
+    await screenshot('import-preview')
+    await click('确认导入 1 件货品')
+    await waitFor(() => !document.querySelector('.transfer-dialog'), 'import confirmed')
+    await idle()
+    const imported = (await handlers.get('goods:list')(null)).filter((item) => item.articleNumber === '000TEST')
+    assert.equal(imported.length, 1)
+    assert.equal(imported[0].stock, 11)
+    assert.equal(imported[0].colors[0].unitPrice, 8.88)
+    await search('000TEST')
+    await idle()
+    assert.equal(await evaluate(() => document.querySelectorAll('.goods-card').length), 1)
+  })
+
+  await check('transfer dialogs keep actions visible in a narrow window', async () => {
+    window.setContentSize(390, 640)
+    await click('批量导出')
+    await waitFor(() => document.querySelector('.transfer-goods-list input'), 'narrow export')
+    const bounds = await evaluate(() => {
+      const box = document.querySelector('.transfer-dialog .dialog-footer').getBoundingClientRect()
+      return { bottom: box.bottom, right: box.right, width: innerWidth, height: innerHeight }
+    })
+    assert.ok(bounds.bottom <= bounds.height && bounds.right <= bounds.width)
+    await screenshot('export-narrow')
+    await evaluate(() => document.querySelector('[aria-label="关闭导出弹窗"]').click())
+    await click('批量导入')
+    await screenshot('import-narrow')
+    await evaluate(() => document.querySelector('[aria-label="关闭导入弹窗"]').click())
   })
 
   assert.deepEqual(rendererErrors, [])

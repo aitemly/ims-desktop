@@ -2071,3 +2071,62 @@ input::placeholder {
     scroll-behavior: auto !important;
   }
 }
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.transfer-dialog { width: min(1080px, calc(100vw - 48px)); }
+.transfer-layout { display: flex; flex-direction: column; height: min(780px, calc(100dvh - 50px)); }
+.transfer-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; padding: 24px 26px; overflow: auto; flex: 1; min-height: 0; }
+.transfer-section { min-width: 0; }
+.transfer-section h3, .import-instructions h3 { font-size: 14px; margin: 0 0 12px; }
+.transfer-section h3 > span { font-size: 11px; font-weight: 400; margin-left: 8px; }
+.transfer-hint, .import-instructions p { font-size: 12px; color: var(--text-muted); line-height: 1.7; margin: 8px 0 14px; }
+.transfer-search { width: 100%; border: 1px solid var(--border); background: var(--surface); color: var(--text); padding: 10px 12px; border-radius: 7px; }
+.transfer-selection-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; padding: 13px 0; }
+.transfer-selection-tools label, .transfer-fields label, .transfer-dimensions label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.transfer-layout input[type=checkbox], .transfer-layout input[type=radio] { accent-color: var(--primary, #287252); width: 16px; height: 16px; flex-shrink: 0; }
+.transfer-goods-list { max-height: 350px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 0 12px; }
+.transfer-goods-list > p { padding: 18px 0; font-size: 12px; color: var(--text-muted); }
+.transfer-goods-option { display: flex; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--border); cursor: pointer; font-size: 12px; }
+.transfer-goods-option > span:nth-child(2) { flex: 1; min-width: 0; }
+.transfer-goods-option strong, .transfer-goods-option small { display: block; overflow-wrap: anywhere; }
+.transfer-goods-option small { color: var(--text-muted); margin-top: 4px; }
+.transfer-goods-option > .muted { flex-shrink: 0; font-size: 11px; }
+.transfer-dimensions { display: flex; gap: 20px; font-size: 13px; border: 1px solid var(--border); padding: 14px; border-radius: 8px; }
+.transfer-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 8px; font-size: 12px; }
+.transfer-fields label { min-width: 0; }
+.transfer-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 16px 24px; gap: 12px; }
+.transfer-summary { color: var(--text-muted); font-size: 12px; line-height: 1.7; margin: 0; overflow-wrap: anywhere; }
+.transfer-preview iframe { width: 100%; flex: 1; min-height: 120px; border: 1px solid var(--border); border-radius: 8px; background: white; }
+.import-body { flex: 1; min-height: 0; overflow: auto; padding: 24px 26px; display: flex; flex-direction: column; gap: 16px; }
+.import-instructions { border: 1px solid var(--border); border-radius: 8px; padding: 18px; }
+.import-instructions .button { margin: 3px 8px 0 0; }
+.import-issues { color: var(--danger); background: var(--surface-raised); border: 1px solid var(--border); border-radius: 8px; padding: 12px 12px 12px 30px; margin: 0; font-size: 12px; line-height: 1.7; max-height: 150px; overflow: auto; flex-shrink: 0; }
+.import-table-wrap { overflow: auto; max-height: 340px; min-height: 100px; border: 1px solid var(--border); border-radius: 8px; }
+.transfer-import-table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
+.transfer-import-table th, .transfer-import-table td { padding: 10px 12px; min-width: 130px; max-width: 260px; overflow-wrap: anywhere; text-align: left; border-bottom: 1px solid var(--border); }
+.transfer-import-table th { position: sticky; top: 0; background: var(--surface-raised); white-space: nowrap; }
+
+@media (max-width: 700px) {
+  .page-actions { gap: 5px; }
+  .page-actions .button { padding-left: 9px; padding-right: 9px; font-size: 11px; }
+  .page-actions .icon { width: 15px; height: 15px; }
+  .transfer-dialog { width: calc(100vw - 24px); }
+  .transfer-layout { height: calc(100dvh - 26px); }
+  .transfer-body { grid-template-columns: minmax(0, 1fr); gap: 22px; padding: 18px; }
+  .transfer-goods-list { max-height: 210px; }
+  .transfer-preview, .import-body { padding: 14px 18px; }
+}
+
+@media (max-width: 640px) {
+  .page-heading { flex-direction: column; align-items: stretch; }
+  .page-heading h1 { white-space: nowrap; }
+  .page-heading p { max-width: none; }
+  .page-actions { width: 100%; justify-content: flex-start; }
+  .page-actions .button { flex: 1; white-space: nowrap; }
+}

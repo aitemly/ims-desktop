@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { GOODS_CHANNELS, type GoodsBridge } from '../shared/goods'
 import type { RuntimeBridge } from '../shared/runtime'
+import { TRANSFER_CHANNELS, type GoodsTransferBridge } from '../shared/goods-transfer'
 
 const runtime: RuntimeBridge = {
   versions: {
@@ -22,3 +23,12 @@ const goodsApi: GoodsBridge = {
 
 contextBridge.exposeInMainWorld('runtime', runtime)
 contextBridge.exposeInMainWorld('goodsApi', goodsApi)
+
+const goodsTransferApi: GoodsTransferBridge = {
+  prepareExport: (request) => ipcRenderer.invoke(TRANSFER_CHANNELS.prepareExport, request),
+  saveExport: (token) => ipcRenderer.invoke(TRANSFER_CHANNELS.saveExport, token),
+  importTemplate: () => ipcRenderer.invoke(TRANSFER_CHANNELS.importTemplate),
+  previewImport: () => ipcRenderer.invoke(TRANSFER_CHANNELS.previewImport),
+  confirmImport: (token) => ipcRenderer.invoke(TRANSFER_CHANNELS.confirmImport, token)
+}
+contextBridge.exposeInMainWorld('goodsTransferApi', goodsTransferApi)
