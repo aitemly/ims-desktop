@@ -20,7 +20,7 @@ interface CatalogQuery {
 const GRID_PAGE_SIZE = 24
 
 function App() {
-  const [query, setQuery] = useState<CatalogQuery>({ keyword: '', viewMode: 'table', page: 1, pageSize: 20, revision: 0 })
+  const [query, setQuery] = useState<CatalogQuery>({ keyword: '', viewMode: 'table', page: 1, pageSize: 10, revision: 0 })
   const [data, setData] = useState<(GoodsPage & { query: CatalogQuery }) | null>(null)
   const [failure, setFailure] = useState<{ query: CatalogQuery; message: string } | null>(null)
   const [mutationError, setMutationError] = useState<string | null>(null)
@@ -314,7 +314,7 @@ function App() {
                       value={pageSize}
                       onChange={(event) => setQuery((current) => ({ ...current, pageSize: Number(event.target.value), page: 1 }))}
                     >
-                      {[20, 50, 100].map((size) => <option key={size} value={size}>{size} 条</option>)}
+                      {[5, 10, 20, 50, 100].map((size) => <option key={size} value={size}>{size} 条</option>)}
                     </select>
                   </label>
                   <button type="button" className="button page-button" disabled={loading || !!loadError || page <= 1} onClick={() => setQuery((current) => ({ ...current, page: page - 1 }))}>上一页</button>

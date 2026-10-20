@@ -174,9 +174,9 @@ async function main() {
   await window.loadFile(resolve(__dirname, '../out/renderer/index.html'))
   await idle()
 
-  await check('list starts at 20 rows with full totals and first/last-page controls', async () => {
-    assert.equal(await evaluate(() => document.querySelectorAll('.goods-table > tbody > tr').length), 20)
-    assert.match(await evaluate(() => document.querySelector('.catalog-footer').textContent), /共 101 件货品.*第 1–20 件.*第 1 \/ 6 页/)
+  await check('list starts at 10 rows with full totals and first/last-page controls', async () => {
+    assert.equal(await evaluate(() => document.querySelectorAll('.goods-table > tbody > tr').length), 10)
+    assert.match(await evaluate(() => document.querySelector('.catalog-footer').textContent), /共 101 件货品.*第 1–10 件.*第 1 \/ 11 页/)
     assert.equal(await evaluate(() => document.querySelector('.page-button').disabled), true)
     const before = await geometry()
     assert.ok(before.content.height > 40)
@@ -200,16 +200,16 @@ async function main() {
   await check('next/previous pages replace rows and reset the data scroll position', async () => {
     await click('下一页')
     await idle()
-    assert.match(await evaluate(() => document.querySelector('.pagination').textContent), /第 2 \/ 6 页/)
-    assert.equal(await evaluate(() => document.querySelector('.cell-article').textContent), 'UI-0081')
+    assert.match(await evaluate(() => document.querySelector('.pagination').textContent), /第 2 \/ 11 页/)
+    assert.equal(await evaluate(() => document.querySelector('.cell-article').textContent), 'UI-0091')
     assert.equal((await geometry()).scrollTop, 0)
     await click('上一页')
     await idle()
     assert.equal(await evaluate(() => document.querySelector('.cell-article').textContent), 'UI-0101')
   })
 
-  await check('page sizes 50 and 100 work, including the partial last page', async () => {
-    for (const size of [50, 100]) {
+  await check('page sizes 5, 20, 50 and 100 work, including the partial last page', async () => {
+    for (const size of [5, 20, 50, 100]) {
       await evaluate((size) => {
         const select = document.querySelector('.page-size select')
         select.value = String(size)
