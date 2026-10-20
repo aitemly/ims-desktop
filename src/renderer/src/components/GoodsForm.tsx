@@ -70,6 +70,54 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   const colorsRef = useRef(colors)
   colorsRef.current = colors
 
+  // 表单撤销：焦点在输入框时交给浏览器原生撤销，否则回退到上一个表单快照
+  interface FormSnapshot {
+    name: string
+    articleNumber: string
+    attributes: AttributeDraft
+    colors: ColorDraft[]
+    newImage: File | null
+    imageRemoved: boolean
+  }
+  const snapshotRef = useRef<FormSnapshot>({ name, articleNumber, attributes, colors, newImage, imageRemoved })
+  const undoPastRef = useRef<FormSnapshot[]>([])
+  const restoringRef = useRef(false)
+
+  useEffect(() => {
+    const current: FormSnapshot = { name, articleNumber, attributes, colors, newImage, imageRemoved }
+    if (restoringRef.current) {
+      restoringRef.current = false
+    } else {
+      undoPastRef.current.push(snapshotRef.current)
+      if (undoPastRef.current.length > 100) {
+        undoPastRef.current.shift()
+      }
+    }
+    snapshotRef.current = current
+  }, [name, articleNumber, attributes, colors, newImage, imageRemoved])
+
+  useEffect(() => {
+    function handleKeydown(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || event.shiftKey) return
+      if (saving) return
+      const target = event.target
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
+      const previous = undoPastRef.current.pop()
+      if (!previous) return
+      event.preventDefault()
+      restoringRef.current = true
+      setName(previous.name)
+      setArticleNumber(previous.articleNumber)
+      setAttributes(previous.attributes)
+      setColors(previous.colors)
+      setNewImage(previous.newImage)
+      setImageRemoved(previous.imageRemoved)
+      setError(null)
+    }
+    document.addEventListener('keydown', handleKeydown)
+    return () => document.removeEventListener('keydown', handleKeydown)
+  }, [saving])
+
   useEffect(() => {
     function handlePaste(event: ClipboardEvent) {
       if (saving) return

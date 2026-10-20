@@ -1467,6 +1467,30 @@ input::placeholder {
   line-height: 1.6;
 }
 
+/* 撤销提示 */
+
+.toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(480px, calc(100vw - 48px));
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--dialog-shadow);
+  font-size: 12px;
+  transform: translateX(-50%);
+}
+
+.toast > span {
+  overflow-wrap: anywhere;
+}
+
 /* 库存弹窗 */
 
 .stock-dialog {

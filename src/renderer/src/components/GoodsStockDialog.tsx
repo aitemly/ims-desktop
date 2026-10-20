@@ -33,6 +33,40 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
     dialogRef.current?.showModal()
   }, [])
 
+  // 撤销：焦点在输入框时交给浏览器原生撤销，否则回退到上一个库存快照
+  const snapshotRef = useRef(stocks)
+  const undoPastRef = useRef<StockDraft[][]>([])
+  const restoringRef = useRef(false)
+
+  useEffect(() => {
+    if (restoringRef.current) {
+      restoringRef.current = false
+    } else {
+      undoPastRef.current.push(snapshotRef.current)
+      if (undoPastRef.current.length > 100) {
+        undoPastRef.current.shift()
+      }
+    }
+    snapshotRef.current = stocks
+  }, [stocks])
+
+  useEffect(() => {
+    function handleKeydown(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || event.shiftKey) return
+      if (saving) return
+      const target = event.target
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
+      const previous = undoPastRef.current.pop()
+      if (!previous) return
+      event.preventDefault()
+      restoringRef.current = true
+      setStocks(previous)
+      setError(null)
+    }
+    document.addEventListener('keydown', handleKeydown)
+    return () => document.removeEventListener('keydown', handleKeydown)
+  }, [saving])
+
   const parsed = stocks.map((draft) => parseStock(draft.value))
   const valid = parsed.every((stock) => stock !== null)
   const total = valid ? (parsed as number[]).reduce((sum, stock) => sum + stock, 0) : null

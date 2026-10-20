@@ -1,7 +1,7 @@
 import { app, net, protocol } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync } from 'node:fs'
-import { rm, writeFile } from 'node:fs/promises'
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
+import { rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { GOODS_IMAGE_EXTENSIONS } from '../shared/goods'
@@ -69,5 +69,46 @@ export async function deleteGoodsImage(fileName: string): Promise<void> {
     ])
   } catch (error) {
     console.error(`Failed to delete goods image ${fileName}:`, error)
+  }
+}
+
+// 删除货品时图片先移入回收目录，撤销删除时可以完整找回
+function trashDirectory(): string {
+  return join(app.getPath('userData'), 'goods-images-trash')
+}
+
+// 应用启动时清空回收目录，未撤销的删除至此才真正释放
+export function emptyGoodsImageTrash(): void {
+  rmSync(trashDirectory(), { recursive: true, force: true })
+}
+
+function isMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === 'ENOENT'
+}
+
+export async function trashGoodsImage(fileName: string): Promise<void> {
+  try {
+    mkdirSync(trashDirectory(), { recursive: true })
+    try {
+      await rename(join(imagesDirectory(), fileName), join(trashDirectory(), fileName))
+    } catch (error) {
+      if (!isMissing(error)) throw error
+      await rename(join(legacyImagesDirectory(), fileName), join(trashDirectory(), fileName))
+    }
+  } catch (error) {
+    if (!isMissing(error)) {
+      console.error(`Failed to trash goods image ${fileName}:`, error)
+    }
+  }
+}
+
+export async function restoreGoodsImage(fileName: string): Promise<void> {
+  try {
+    mkdirSync(imagesDirectory(), { recursive: true })
+    await rename(join(trashDirectory(), fileName), join(imagesDirectory(), fileName))
+  } catch (error) {
+    if (!isMissing(error)) {
+      console.error(`Failed to restore goods image ${fileName}:`, error)
+    }
   }
 }

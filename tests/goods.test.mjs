@@ -429,7 +429,7 @@ test('color thumbnails appear in the form and both views; plain colors keep thei
 })
 
 test('preload and IPC expose the goods API and mutation results', async () => {
-  assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:list-page', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove'])
+  assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:list-page', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:undo'])
   assert.deepEqual([...exposed.keys()], ['runtime', 'goodsApi'])
   const api = exposed.get('goodsApi')
   const created = await api.create(input('BRIDGE'))
@@ -732,4 +732,69 @@ test('stock management updates only color stock and validates input and ownershi
 
   await call('remove', goods.id)
   await call('remove', foreignGoods.goods.id)
+})
+
+test('undo restores deleted goods with images and reverts stock updates', async () => {
+  const value = input('UNDO', {
+    image: uploadImage(),
+    colors: [
+      { code: 'UNDO-01', colorName: '绿色', colorHex: '#28876C', stock: 5, image: uploadImage() },
+      { code: 'UNDO-02', colorName: '黑色', colorHex: '#000000', stock: 7 }
+    ]
+  })
+  const created = await call('create', value)
+  const goods = created.goods
+  const mainImage = imageFilePath(goods.imageUrl)
+  const colorImage = imageFilePath(goods.colors[0].imageUrl)
+
+  const stocks = goods.colors.map((color) => ({ id: color.id, stock: color.stock + 10 }))
+  const updated = await call('update-stock', goods.id, stocks)
+  assert.equal(updated.ok, true)
+  assert.equal(updated.goods.stock, 32)
+  const undoneStock = await call('undo')
+  assert.equal(undoneStock.ok, true)
+  assert.match(undoneStock.summary, /库存/)
+  const reverted = (await call('list')).find((item) => item.id === goods.id)
+  assert.equal(reverted.stock, 12)
+
+  const beforeDelete = (await call('list')).find((item) => item.id === goods.id)
+  await call('remove', goods.id)
+  await assert.rejects(access(mainImage))
+  await assert.rejects(access(colorImage))
+  assert.ok(!(await call('list')).some((item) => item.id === goods.id))
+  const undoneDelete = await call('undo')
+  assert.equal(undoneDelete.ok, true)
+  assert.match(undoneDelete.summary, /UNDO/)
+  const restored = (await call('list')).find((item) => item.id === goods.id)
+  assert.deepEqual(restored, beforeDelete)
+  assert.deepEqual(restored.colors.map((color) => color.id), goods.colors.map((color) => color.id))
+  await access(mainImage)
+  await access(colorImage)
+
+  await call('remove', goods.id)
+  await call('create', input('UNDO'))
+  const conflicted = await call('undo')
+  assert.equal(conflicted.ok, false)
+  assert.match(conflicted.message, /货号已被使用/)
+  const duplicate = (await call('list')).find((item) => item.articleNumber === 'UNDO')
+  await call('remove', duplicate.id)
+  await call('undo')
+})
+
+test('undo rejects stock changes after colors were edited', async () => {
+  const created = await call('create', input('UNDO-STOCK', {
+    colors: [{ code: 'UNDO-STOCK-01', colorName: '绿色', colorHex: '#28876C', stock: 3 }]
+  }))
+  const goods = created.goods
+  await call('update-stock', goods.id, [{ id: goods.colors[0].id, stock: 9 }])
+  const edited = await call('update', goods.id, input('UNDO-STOCK', {
+    colors: [{ code: 'UNDO-STOCK-01', colorName: '绿色', colorHex: '#28876C', stock: 9 }]
+  }))
+  assert.equal(edited.ok, true)
+  assert.notEqual(edited.goods.colors[0].id, goods.colors[0].id)
+  const stale = await call('undo')
+  assert.equal(stale.ok, false)
+  assert.match(stale.message, /颜色已被编辑/)
+  assert.equal((await call('list')).find((item) => item.id === goods.id).stock, 9)
+  await call('remove', goods.id)
 })

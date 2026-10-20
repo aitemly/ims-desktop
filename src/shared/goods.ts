@@ -54,6 +54,10 @@ export type GoodsMutationResult =
   | { ok: true; goods: Goods }
   | { ok: false; message: string }
 
+export type GoodsUndoResult =
+  | { ok: true; summary: string }
+  | { ok: false; message: string }
+
 export interface GoodsPageQuery {
   page: number
   pageSize: number
@@ -82,6 +86,7 @@ export interface GoodsBridge {
   update(id: number, input: GoodsInput): Promise<GoodsMutationResult>
   updateStock(id: number, stocks: ColorStockInput[]): Promise<GoodsMutationResult>
   remove(id: number): Promise<void>
+  undo(): Promise<GoodsUndoResult>
 }
 
 export const GOODS_CHANNELS = {
@@ -90,7 +95,8 @@ export const GOODS_CHANNELS = {
   create: 'goods:create',
   update: 'goods:update',
   updateStock: 'goods:update-stock',
-  remove: 'goods:remove'
+  remove: 'goods:remove',
+  undo: 'goods:undo'
 } as const
 
 export const GOODS_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif'] as const
