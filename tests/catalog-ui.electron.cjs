@@ -6,7 +6,7 @@ const { access, mkdtemp, readFile, writeFile, rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
 const { fileURLToPath } = require('node:url')
-const { app, BrowserWindow, ipcMain, net, protocol, nativeImage } = require('electron')
+const { app, BrowserWindow, ipcMain, net, protocol, nativeImage, session } = require('electron')
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'ims-image', privileges: { standard: true, secure: true } }])
 app.disableHardwareAcceleration()
@@ -203,7 +203,13 @@ async function main() {
   await app.whenReady()
 
   globalThis.__imsCatalogUiTest = {
-    app, net, protocol, BrowserWindow, nativeImage,
+    app, net, BrowserWindow, nativeImage,
+    protocol: {
+      handle(scheme, handler) {
+        protocol.handle(scheme, handler)
+        session.fromPartition('ims-catalog-ui').protocol.handle(scheme, handler)
+      }
+    },
     dialog: {
       async showSaveDialog() { saveDialogCalls++; return { canceled: !savePath, filePath: savePath } },
       async showOpenDialog() { return { canceled: !openPath, filePaths: openPath ? [openPath] : [] } }
@@ -257,7 +263,8 @@ async function main() {
   for (let index = 1; index <= 101; index++) {
     const code = String(index).padStart(4, '0')
     const created = await handlers.get('goods:create')(null, {
-      name: `测试货品 ${code}`, articleNumber: `UI-${code}`, image: { kind: 'keep' },
+      name: `测试货品 ${code}`, articleNumber: `UI-${code}`,
+      image: index === 42 ? { kind: 'replace', extension: 'png', data: new Uint8Array(sampleImage) } : { kind: 'keep' },
       unitPrice: 19.99, volume: 0.001234, weight: 0.125,
       colors: ['红色', '绿色', '蓝色'].map((colorName, color) => ({
         code: `COLOR-${code}-${color}`, colorName,
@@ -317,6 +324,46 @@ async function main() {
     await click('上一页')
     await idle()
     assert.equal(await evaluate(() => document.querySelector('.cell-article').textContent), 'UI-0101')
+  })
+
+  await check('real clicks open main, summary and expanded color images without changing row selection', async () => {
+    await search('UI-0042')
+    await idle()
+    const row = await rowPoint(0)
+    await mouse('mouseDown', row)
+    await mouse('mouseUp', row)
+    assert.equal(await selectedCount(), 1)
+
+    for (const selector of ['.col-image img.zoomable', '.swatch-row img.zoomable', '.color-table img.zoomable']) {
+      if (selector.startsWith('.color-table')) {
+        await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
+      }
+      await waitFor(() => {
+        const images = [...document.querySelectorAll('.goods-table img.zoomable')]
+        return images.length > 0 && images.every((image) => image.complete && image.naturalWidth > 0)
+      }, 'thumbnail images loaded')
+      const target = await evaluate((selector) => {
+        const image = document.querySelector(selector)
+        image.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        const box = image.getBoundingClientRect()
+        return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2), src: image.src }
+      }, selector)
+      const point = { x: target.x, y: target.y }
+      await mouse('mouseMove', point)
+      await mouse('mouseDown', point)
+      await mouse('mouseUp', point)
+      await waitFor(() => !!document.querySelector('.image-viewer-overlay'), `image viewer opens for ${selector}`)
+      assert.equal(await evaluate(() => document.querySelector('.image-viewer-stage img').src), target.src)
+      assert.equal(await selectedCount(), 1)
+      assert.equal(await evaluate(() => !!document.querySelector('.color-detail-row')), selector.startsWith('.color-table'))
+      await evaluate(() => document.querySelector('[aria-label="放大"]').click())
+      assert.equal(await evaluate(() => document.querySelector('.image-viewer-scale').textContent), '125%')
+      await screenshot(selector.startsWith('.color-table') ? 'list-color-image-viewer' : selector.startsWith('.col-image') ? 'list-main-image-viewer' : 'list-summary-image-viewer')
+      await shortcut('Escape', [])
+      assert.equal(await evaluate(() => !!document.querySelector('.image-viewer-overlay')), false)
+    }
+    await search('')
+    await idle()
   })
 
   await check('mouse dragging selects rows in both directions; row controls keep their behavior', async () => {

@@ -3,7 +3,8 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { Goods } from '../../../shared/goods'
 
 const TEXT_INPUT = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
-const INTERACTIVE = `button, a, ${TEXT_INPUT}`
+// Image clicks must reach the viewer instead of being retargeted by table pointer capture.
+const INTERACTIVE = `button, a, img.zoomable, ${TEXT_INPUT}`
 const GOODS_ROW = '[data-goods-id], [data-goods-owner-id]'
 
 export function useGoodsSelection(goods: Goods[], disabled: boolean) {
