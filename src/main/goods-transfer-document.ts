@@ -71,6 +71,24 @@ function cardTitle(document: ExportDocument, row: TransferCell[], index: number)
   return title || document.title
 }
 
+function pdfCard(document: ExportDocument, row: TransferCell[], index: number): string {
+  const fields = document.fields.map((field, column) => ({ field, value: row[column] }))
+  const images = (['imageUrl', 'colorImageUrl'] as const).flatMap((field) => {
+    const value = row[document.fields.indexOf(field)]
+    return typeof value === 'string' && value ? [{ field, value }] : []
+  })
+  const media = images.length ? `<section class="card-media${images.length === 2 ? ' paired' : ''}">${images.map(({ field, value }) =>
+    `<figure class="card-image ${field === 'imageUrl' ? 'main-image' : 'color-image'}"><div class="card-image-frame"><img src="${escapeHtml(value)}" alt="${escapeHtml(fieldDefinition(field).label)}"></div><figcaption>${escapeHtml(fieldDefinition(field).label)}</figcaption></figure>`
+  ).join('')}</section>` : ''
+  const missingImages = fields.filter(({ field, value }) => isImageField(field) && !value)
+  const missing = missingImages.length ? `<div class="card-missing-images">${missingImages.map(({ field }) =>
+    `<span>${escapeHtml(fieldDefinition(field).label)}：暂无图片</span>`
+  ).join('')}</div>` : ''
+  const details = fields.filter(({ field }) => !isImageField(field))
+  return `<article class="pdf-card"><header><h2>${escapeHtml(cardTitle(document, row, index))}</h2></header>${media}${missing}${details.length ?
+    `<dl class="card-details">${details.map(({ field, value }) => `<div${field === 'articleNumber' || field === 'code' || field === 'name' || isDateField(field) ? ' class="wide"' : ''}><dt>${escapeHtml(fieldDefinition(field).label)}</dt><dd>${escapeHtml(displayCell(value, field))}</dd></div>`).join('')}</dl>` : ''}</article>`
+}
+
 export function documentHtml(document: ExportDocument): string {
   const cell = (value: TransferCell, field: ExportField) => isImageField(field) && value
     ? `<img src="${escapeHtml(value)}" alt="${escapeHtml(fieldDefinition(field).label)}">`
@@ -78,9 +96,9 @@ export function documentHtml(document: ExportDocument): string {
   const content = document.format === 'xlsx'
     ? `<table><thead><tr>${document.fields.map((field) => `<th>${escapeHtml(fieldDefinition(field).label)}</th>`).join('')}</tr></thead>
       <tbody>${document.rows.map((row) => `<tr>${row.map((value, index) => `<td style="text-align:${cellAlignment(document.fields[index], value)}">${cell(value, document.fields[index])}</td>`).join('')}</tr>`).join('')}</tbody></table>`
-    : `<main>${document.rows.map((row, index) => `<article><h2>${escapeHtml(cardTitle(document, row, index))}</h2><dl>${row.map((value, column) =>
-      `<div><dt>${escapeHtml(fieldDefinition(document.fields[column]).label)}</dt><dd>${cell(value, document.fields[column])}</dd></div>`
-    ).join('')}</dl></article>`).join('')}</main>`
+    : `<main class="pdf-cards">${Array.from({ length: Math.ceil(document.rows.length / 2) }, (_, index) =>
+      `<div class="pdf-card-row">${document.rows.slice(index * 2, index * 2 + 2).map((row, column) => pdfCard(document, row, index * 2 + column)).join('')}</div>`
+    ).join('')}</main>`
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
     <title>${escapeHtml(document.title)}</title><style>
@@ -90,11 +108,24 @@ export function documentHtml(document: ExportDocument): string {
     th{background:#${workbookPalette.header};color:#${workbookPalette.text};border-bottom:2px solid #${workbookPalette.headerLine};text-align:center;vertical-align:middle;font-size:12pt}
     tbody tr:nth-child(even){background:#${workbookPalette.stripe}}table img{margin:auto}td{font-variant-numeric:tabular-nums}
     tr{break-inside:avoid}thead{display:table-header-group}img{display:block;max-width:100%;width:96px;height:80px;object-fit:contain}
-    main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}article{border:1px solid #cddfd5;border-radius:9px;padding:18px;break-inside:avoid;align-self:start}
-    h2{font-size:14px;margin:0 0 12px;color:#28684d;overflow-wrap:anywhere;white-space:pre-wrap}dl{margin:0}dl>div{display:grid;grid-template-columns:108px minmax(0,1fr);gap:10px;border-top:1px solid #edf1ef;padding:5px 0}
-    dt{color:#66766f}dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere} @page{size:A4;margin:12mm}
-    @media print{body{padding:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-    </style></head><body><h1>${escapeHtml(document.title)}</h1><p>共 ${document.rows.length} 条记录</p>${content}</body></html>`
+    .pdf-document{color:#334155}.pdf-document>p{color:#64748b}
+    .pdf-card-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;margin-bottom:16px;break-inside:avoid;page-break-inside:avoid}
+    .pdf-card{min-width:0;border:1px solid #dce2e9;border-radius:8px;padding:16px;background:#fff;break-inside:avoid;page-break-inside:avoid}
+    .pdf-card header{margin-bottom:12px}.pdf-card h2{font-size:13px;line-height:1.6;margin:0;color:#334155;overflow-wrap:anywhere;white-space:pre-wrap}
+    .card-media{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:0 0 12px}.card-media.paired{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+    .card-image{min-width:0;margin:0}.card-image-frame{height:176px;padding:8px;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;display:flex;align-items:center;justify-content:center;overflow:hidden}
+    .card-media.paired .card-image-frame{height:152px}.card-media:not(.paired) .color-image .card-image-frame{height:136px}
+    .card-image-frame img{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}
+    .card-image figcaption{margin-top:5px;font-size:10px;line-height:1.5;color:#64748b;text-align:center}
+    .card-missing-images{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:10px;color:#94a3b8;margin-bottom:10px}
+    .card-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px;margin:0}
+    .card-details>div{min-width:0;border-top:1px solid #edf0f4;padding:7px 0}.card-details dt{font-size:10px;line-height:1.5;color:#64748b}
+    .card-details dd{font-size:12px;line-height:1.6;font-weight:500;margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+    .card-details .wide{grid-column:1/-1;display:grid;grid-template-columns:100px minmax(0,1fr);column-gap:10px;align-items:baseline}.card-details .wide dd{margin:0}
+    @media screen and (max-width:600px){.pdf-card-row{grid-template-columns:minmax(0,1fr)}} @page{size:A4;margin:12mm}
+    @media print{body{padding:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .pdf-card-row{display:flex;align-items:flex-start}.pdf-card{flex:0 0 calc((100% - 16px)/2);width:calc((100% - 16px)/2)}}
+    </style></head><body${document.format === 'pdf' ? ' class="pdf-document"' : ''}><h1>${escapeHtml(document.title)}</h1><p>共 ${document.rows.length} 条记录</p>${content}</body></html>`
 }
 
 export async function documentWorkbook(document: ExportDocument): Promise<Buffer> {

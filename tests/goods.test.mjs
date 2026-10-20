@@ -946,6 +946,43 @@ test('PDF card titles escape markup and skip missing segments when rendered from
   assert.doesNotMatch(escaped, /<script>/)
 })
 
+test('PDF cards display selected pictures once above details, with a larger main picture and labelled color picture', async () => {
+  const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const image = 'data:image/png;base64,' + Buffer.from(uploadImage().data).toString('base64')
+  const document = { title: '颜色明细', format: 'pdf', fields: ['colorImageUrl', 'colorStock', 'imageUrl', 'name'],
+    rows: [[image, 3, image, '花纹布料']] }
+  const html = documentHtml(document)
+  const article = html.match(/<article[\s\S]*?<\/article>/)[0]
+  assert.equal((article.match(/<img /g) ?? []).length, 2)
+  assert.ok(article.indexOf('main-image') < article.indexOf('color-image'))
+  assert.match(article, /card-media paired/)
+  assert.match(article, /<figcaption>货品主图<\/figcaption>/)
+  assert.match(article, /<figcaption>颜色缩略图<\/figcaption>/)
+  const details = article.match(/<dl[\s\S]*?<\/dl>/)[0]
+  assert.doesNotMatch(details, /<img|货品主图|颜色缩略图/)
+  assert.match(details, /<dd>3.00<\/dd>/)
+  assert.match(details, /<div class="wide"><dt>货品名称<\/dt><dd>花纹布料<\/dd>/)
+})
+
+test('PDF cards adapt to one, missing or unselected images without large empty image blocks', async () => {
+  const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const image = 'data:image/png;base64,' + Buffer.from(uploadImage().data).toString('base64')
+  const document = { title: '货品资料', format: 'pdf', fields: ['articleNumber', 'imageUrl', 'colorImageUrl'] }
+  for (const images of [[image, ''], ['', image], ['', '']]) {
+    const html = documentHtml({ ...document, rows: [['PHOTO-001', ...images]] })
+    const article = html.match(/<article[\s\S]*?<\/article>/)[0]
+    assert.equal((article.match(/<img /g) ?? []).length, images.filter(Boolean).length)
+    assert.doesNotMatch(article, /card-media paired|<img src=""/)
+    assert.match(article, /暂无图片/)
+    if (images.every((value) => !value)) assert.doesNotMatch(article, /card-media|card-image-frame/)
+  }
+  const textOnly = documentHtml({ ...document, fields: ['articleNumber'], rows: [['PHOTO-001']] }).match(/<article[\s\S]*?<\/article>/)[0]
+  assert.doesNotMatch(textOnly, /card-media|card-missing-images|暂无图片|<img/)
+  const imagesOnly = documentHtml({ ...document, fields: ['imageUrl'], rows: [[image]] }).match(/<article[\s\S]*?<\/article>/)[0]
+  assert.match(imagesOnly, /main-image/)
+  assert.doesNotMatch(imagesOnly, /<dl/)
+})
+
 test('export filenames use local time through the current minute with filesystem-safe separators', async () => {
   const { exportFileBaseName } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
   assert.equal(exportFileBaseName('货品资料', new Date(2026, 0, 2, 0, 4, 59)), '货品资料-2026-01-02_00-04')
