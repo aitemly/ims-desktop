@@ -50,6 +50,9 @@ before(async () => {
           export const contextBridge = { exposeInMainWorld: (name, value) => globalThis.__imsGoodsTest.exposed.set(name, value) };
           export const net = { fetch: (url) => globalThis.__imsGoodsTest.fetchImage(url) };
           export const protocol = { handle: (scheme, handler) => globalThis.__imsGoodsTest.imageHandlers.set(scheme, handler) };
+          export const BrowserWindow = {};
+          export const dialog = {};
+          export const nativeImage = {};
         `
       }
     }]
@@ -898,6 +901,49 @@ test('Excel exports numeric formats and local dates that match Excel previews an
       }
     }
   } finally { await call('remove', goods.id) }
+})
+
+test('PDF card titles identify goods and colors independently of selected fields and preserve preview snapshots', async () => {
+  const { prepareExportDocument } = await server.ssrLoadModule('/src/main/goods-transfer.ts')
+  const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const created = await call('create', input('PDF-TITLE-001', { colors: [
+    { code: 'PDF-TITLE-A', colorName: '深蓝色', colorHex: '#000080', stock: 3 },
+    { code: 'PDF-TITLE-B', colorName: '', colorHex: '#FFFFFF', stock: 4 }
+  ] }))
+  assert.equal(created.ok, true)
+  const goods = created.goods
+  try {
+    const colorRequest = { goodsIds: [goods.id], dimension: 'color', format: 'pdf', fields: ['colorStock'] }
+    const prepared = await prepareExportDocument(colorRequest)
+    const expectedTitles = goods.colors.map((color) => [goods.articleNumber, color.code, color.colorName].filter(Boolean).join(' · '))
+    assert.deepEqual(prepared.document.cardTitles, expectedTitles)
+    assert.deepEqual(prepared.document.fields, ['colorStock'])
+    assert.deepEqual(prepared.document.rows, [[3], [4]])
+    assert.deepEqual([...prepared.html.matchAll(/<h2>(.*?)<\/h2>/g)].map((match) => match[1]), expectedTitles)
+    assert.doesNotMatch(prepared.html, /货品资料 · \d|<dt>货号<\/dt>|<dt>颜色编码<\/dt>/)
+
+    const goodsExport = await prepareExportDocument({ ...colorRequest, dimension: 'goods', fields: ['stock'] })
+    assert.match(goodsExport.html, /<h2>PDF-TITLE-001<\/h2>/)
+
+    const changed = await call('update', goods.id, { ...goods, image: { kind: 'keep' },
+      colors: goods.colors.map((color) => ({ ...color, colorName: '更新后的名称', image: { kind: 'keep' } }))
+    })
+    assert.equal(changed.ok, true)
+    assert.equal(documentHtml(prepared.document), prepared.html, 'saved PDF keeps the previewed titles')
+    assert.deepEqual((await prepareExportDocument({ ...colorRequest, format: 'xlsx' })).document.cardTitles, undefined)
+  } finally { await call('remove', goods.id) }
+})
+
+test('PDF card titles escape markup and skip missing segments when rendered from selected fields', async () => {
+  const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const document = { title: '颜色明细', format: 'pdf', fields: ['colorName', 'code', 'articleNumber'],
+    rows: [['蓝色', 'C-02', 'G-01'], ['', 'C-03', 'G-01']] }
+  const html = documentHtml(document)
+  assert.match(html, /<h2>G-01 · C-02 · 蓝色<\/h2>/)
+  assert.match(html, /<h2>G-01 · C-03<\/h2>/)
+  const escaped = documentHtml({ ...document, cardTitles: ['G<&> · C-02 · <script>alert(1)</script>', 'G-01 · C-03'] })
+  assert.match(escaped, /<h2>G&lt;&amp;&gt; · C-02 · &lt;script&gt;alert\(1\)&lt;\/script&gt;<\/h2>/)
+  assert.doesNotMatch(escaped, /<script>/)
 })
 
 test('export filenames use local time through the current minute with filesystem-safe separators', async () => {

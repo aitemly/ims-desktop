@@ -7,6 +7,7 @@ export interface ExportDocument {
   rows: TransferCell[][]
   format: ExportFormat
   title: string
+  cardTitles?: string[]
 }
 
 const escapeHtml = (value: string | number) => String(value).replace(/[&<>"']/g, (char) =>
@@ -62,6 +63,14 @@ function workbookCell(value: TransferCell, field: ExportField): ExcelJS.CellValu
     date.getHours(), date.getMinutes(), date.getSeconds()))
 }
 
+function cardTitle(document: ExportDocument, row: TransferCell[], index: number): string {
+  const title = document.cardTitles?.[index] ?? (['articleNumber', 'code', 'colorName'] as const)
+    .map((field) => row[document.fields.indexOf(field)])
+    .filter((value) => value !== undefined && String(value).trim() !== '')
+    .join(' · ')
+  return title || document.title
+}
+
 export function documentHtml(document: ExportDocument): string {
   const cell = (value: TransferCell, field: ExportField) => isImageField(field) && value
     ? `<img src="${escapeHtml(value)}" alt="${escapeHtml(fieldDefinition(field).label)}">`
@@ -69,7 +78,7 @@ export function documentHtml(document: ExportDocument): string {
   const content = document.format === 'xlsx'
     ? `<table><thead><tr>${document.fields.map((field) => `<th>${escapeHtml(fieldDefinition(field).label)}</th>`).join('')}</tr></thead>
       <tbody>${document.rows.map((row) => `<tr>${row.map((value, index) => `<td style="text-align:${cellAlignment(document.fields[index], value)}">${cell(value, document.fields[index])}</td>`).join('')}</tr>`).join('')}</tbody></table>`
-    : `<main>${document.rows.map((row, index) => `<article><h2>货品资料 · ${index + 1}</h2><dl>${row.map((value, column) =>
+    : `<main>${document.rows.map((row, index) => `<article><h2>${escapeHtml(cardTitle(document, row, index))}</h2><dl>${row.map((value, column) =>
       `<div><dt>${escapeHtml(fieldDefinition(document.fields[column]).label)}</dt><dd>${cell(value, document.fields[column])}</dd></div>`
     ).join('')}</dl></article>`).join('')}</main>`
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -82,7 +91,7 @@ export function documentHtml(document: ExportDocument): string {
     tbody tr:nth-child(even){background:#${workbookPalette.stripe}}table img{margin:auto}td{font-variant-numeric:tabular-nums}
     tr{break-inside:avoid}thead{display:table-header-group}img{display:block;max-width:100%;width:96px;height:80px;object-fit:contain}
     main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}article{border:1px solid #cddfd5;border-radius:9px;padding:18px;break-inside:avoid;align-self:start}
-    h2{font-size:14px;margin:0 0 12px;color:#28684d}dl{margin:0}dl>div{display:grid;grid-template-columns:108px minmax(0,1fr);gap:10px;border-top:1px solid #edf1ef;padding:5px 0}
+    h2{font-size:14px;margin:0 0 12px;color:#28684d;overflow-wrap:anywhere;white-space:pre-wrap}dl{margin:0}dl>div{display:grid;grid-template-columns:108px minmax(0,1fr);gap:10px;border-top:1px solid #edf1ef;padding:5px 0}
     dt{color:#66766f}dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere} @page{size:A4;margin:12mm}
     @media print{body{padding:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
     </style></head><body><h1>${escapeHtml(document.title)}</h1><p>共 ${document.rows.length} 条记录</p>${content}</body></html>`

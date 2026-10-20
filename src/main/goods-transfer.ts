@@ -77,8 +77,9 @@ export async function prepareExportDocument(value: ExportRequest): Promise<{ doc
     if (!item) throw new Error('所选货品已被删除，请关闭弹窗后重新选择')
     return item
   })
-  const rows = goods.flatMap((item) => (request.dimension === 'color' ? item.colors : [undefined])
-    .map((color) => request.fields.map((field) => exportValue(item, color, field))))
+  const records = goods.flatMap((item) => (request.dimension === 'color' ? item.colors : [undefined])
+    .map((color) => ({ item, color })))
+  const rows = records.map(({ item, color }) => request.fields.map((field) => exportValue(item, color, field)))
   const images = new Map<string, string>()
   let decoder: BrowserWindow | null = null
   async function decode(url: string): Promise<string> {
@@ -110,6 +111,9 @@ export async function prepareExportDocument(value: ExportRequest): Promise<{ doc
   if (rows.length === 0) throw new Error('所选货品没有可导出的颜色记录')
   const document: ExportDocument = {
     fields: request.fields, rows, format: request.format,
+    cardTitles: request.format === 'pdf' ? records.map(({ item, color }) =>
+      [item.articleNumber, color?.code, color?.colorName].filter((value) => value?.trim()).join(' · ')
+    ) : undefined,
     title: request.dimension === 'goods' ? '货品资料' : '颜色明细'
   }
   return { document, html: documentHtml(document), goodsCount: goods.length }
