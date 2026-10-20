@@ -657,6 +657,7 @@ test('forms and both goods views display saved attributes and readonly goods sto
   assert.match(form, /value="0.29"/)
   assert.match(form, /value="0.002"/)
   assert.match(form, /颜色编码/)
+  assert.match(form, /粘贴（⌘V）剪贴板/)
   assert.doesNotMatch(form, /SKU|Sku|sku/)
   assert.ok(form.indexOf('货号（唯一）') < form.indexOf('货品名称'), 'article number should be the first goods field')
   for (const View of [GoodsTable, GoodsGrid]) {

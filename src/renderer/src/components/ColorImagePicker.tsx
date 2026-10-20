@@ -42,7 +42,7 @@ export function ColorImagePicker({ name, imageUrl, file, disabled, onChange, onR
       </button>
       <div className="color-image-description">
         <strong>颜色缩略图{hasImage ? ' · 已作为颜色值' : ''}</strong>
-        <p className="form-help">上传花色、纹理图片作为颜色值。支持 PNG、JPG、WebP、GIF，最大 {GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB。</p>
+        <p className="form-help">上传花色、纹理图片作为颜色值。支持 PNG、JPG、WebP、GIF，最大 {GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB；光标在本颜色区域时可直接粘贴（⌘V）剪贴板图片。</p>
         <div className="color-image-actions">
           <button type="button" className="link-button" onClick={() => inputRef.current?.click()} disabled={disabled}>
             <Icon name="image" />{hasImage ? '更换缩略图' : '上传缩略图'}

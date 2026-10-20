@@ -19,6 +19,12 @@ interface GoodsFormProps {
 
 const COLOR_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/
 const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
+const CLIPBOARD_MIME_EXTENSIONS: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif'
+}
 const ATTRIBUTE_FIELDS = [
   { key: 'unitPrice', label: '单价（元）', step: '0.01', max: Number.MAX_SAFE_INTEGER / 100 },
   { key: 'volume', label: '体积（m³）', step: '0.000001', max: Number.MAX_SAFE_INTEGER },
@@ -28,6 +34,18 @@ const ATTRIBUTE_FIELDS = [
 function fileExtension(file: File): string {
   const dotIndex = file.name.lastIndexOf('.')
   return dotIndex >= 0 ? file.name.slice(dotIndex + 1).toLowerCase() : ''
+}
+
+function pastedImageFile(data: DataTransfer | null): File | null {
+  for (const item of data?.items ?? []) {
+    if (item.kind !== 'file') continue
+    const extension = CLIPBOARD_MIME_EXTENSIONS[item.type]
+    const file = extension ? item.getAsFile() : null
+    if (file) {
+      return new File([file], `pasted-image.${extension}`, { type: file.type })
+    }
+  }
+  return null
 }
 
 export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
@@ -48,6 +66,35 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   useEffect(() => {
     dialogRef.current?.showModal()
   }, [])
+
+  const colorsRef = useRef(colors)
+  colorsRef.current = colors
+
+  useEffect(() => {
+    function handlePaste(event: ClipboardEvent) {
+      if (saving) return
+      const file = pastedImageFile(event.clipboardData)
+      if (!file) return
+      // 输入框中剪贴板带有文本时不拦截，保留正常的文本粘贴
+      const target = event.target
+      if (
+        (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) &&
+        event.clipboardData?.types.includes('text/plain')
+      ) {
+        return
+      }
+      event.preventDefault()
+      const colorItem = target instanceof HTMLElement ? target.closest('[data-color-key]') : null
+      const colorKey = colorItem instanceof HTMLElement ? Number(colorItem.dataset.colorKey) : NaN
+      if (colorsRef.current.some((color) => color.key === colorKey)) {
+        handleColorImageChange(colorKey, file)
+      } else {
+        handleImageChange(file)
+      }
+    }
+    document.addEventListener('paste', handlePaste)
+    return () => document.removeEventListener('paste', handlePaste)
+  }, [saving])
 
   useEffect(() => {
     if (!newImage) {
@@ -202,8 +249,8 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
               </span>
             </button>
             <p className="form-image-note">
-              支持 PNG、JPG、WebP、GIF<br />
-              图片大小不超过 {GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB
+              支持 PNG、JPG、WebP、GIF，不超过 {GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB<br />
+              也可以直接粘贴（⌘V）剪贴板中的图片
             </p>
             {displayedImage && (
               <div className="form-image-actions">
@@ -276,7 +323,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
               <p className="form-help">新增颜色自动填入当前货品单价、体积和重量，库存默认为 0；已有颜色的属性可独立修改。</p>
               {colors.length === 0 && <p className="color-editor-empty">先填写货品默认属性，再添加第一种颜色。</p>}
               {colors.map((color, index) => (
-                <div key={color.key} className="color-editor-item">
+                <div key={color.key} className="color-editor-item" data-color-key={color.key}>
                   <div className="color-item-heading">
                     <span>颜色{index + 1}</span>
                     <button
