@@ -75,7 +75,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTabl
                   <GoodsThumb url={goods.imageUrl} alt={`${goods.articleNumber} ${goods.name}`} className="small" zoomable />
                 </td>
                 <td className="cell-article mono">{goods.articleNumber}</td>
-                <td className="cell-name">{goods.name}</td>
+                <td className="cell-name">{goods.name || '—'}</td>
                 <td>
                   <button
                     type="button"
@@ -137,8 +137,8 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTabl
                             <td className="mono">{color.code}</td>
                             <td>
                               <span className="color-label">
-                                <ColorSwatch name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} zoomable />
-                                {color.colorName}
+                                <ColorSwatch name={color.colorName || color.code} hex={color.colorHex} imageUrl={color.imageUrl} zoomable />
+                                {color.colorName || '—'}
                               </span>
                             </td>
                             <td className="mono muted">{color.imageUrl ? '图片色样' : color.colorHex}</td>

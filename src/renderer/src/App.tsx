@@ -142,13 +142,14 @@ function App() {
   }, [editing, stockEditing, handleUndo])
 
   async function handleDelete(goods: Goods) {
-    if (!window.confirm(`确定删除货品「${goods.articleNumber}（${goods.name}）」及其全部颜色吗？`)) {
+    const label = `「${goods.articleNumber}${goods.name ? `（${goods.name}）` : ''}」`
+    if (!window.confirm(`确定删除货品${label}及其全部颜色吗？`)) {
       return
     }
     try {
       await window.goodsApi.remove(goods.id)
       reload()
-      showToast(`已删除货品「${goods.articleNumber}（${goods.name}）」`, true)
+      showToast(`已删除货品${label}`, true)
     } catch (cause) {
       console.error('Failed to delete goods:', cause)
       setMutationError('删除货品失败')

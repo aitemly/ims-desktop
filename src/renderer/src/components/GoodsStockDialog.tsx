@@ -120,7 +120,7 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
           <div className="stock-goods-info">
             <h2 id="stock-dialog-title">库存管理</h2>
             <p id="stock-dialog-description">
-              <span className="mono">{goods.articleNumber}</span> · {goods.name}
+              <span className="mono">{goods.articleNumber}</span>{goods.name ? ` · ${goods.name}` : ''}
             </p>
           </div>
           <span className="stock-total">
@@ -135,10 +135,10 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
           {goods.colors.map((color, index) => (
             <div key={color.id} className="stock-row">
               <span className="color-label">
-                <ColorSwatch name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} />
+                <ColorSwatch name={color.colorName || color.code} hex={color.colorHex} imageUrl={color.imageUrl} />
                 <span className="stock-color-name">
                   <span className="mono">{color.code}</span>
-                  <span className="muted">{color.colorName}</span>
+                  <span className="muted">{color.colorName || '—'}</span>
                 </span>
               </span>
               <label className="field stock-field">
@@ -148,7 +148,7 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
                   min="0"
                   max={Number.MAX_SAFE_INTEGER}
                   step="1"
-                  aria-label={`${color.colorName} 库存`}
+                  aria-label={`${color.colorName || color.code} 库存`}
                   value={stocks[index]?.value ?? ''}
                   onChange={(event) => updateStock(color.id, event.target.value)}
                   required

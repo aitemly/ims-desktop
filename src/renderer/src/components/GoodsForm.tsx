@@ -48,6 +48,18 @@ function pastedImageFile(data: DataTransfer | null): File | null {
   return null
 }
 
+// 颜色编码按「货号-001」自动递增生成，跳过已占用的编码
+function nextColorCode(articleNumber: string, colors: Array<Pick<ColorDraft, 'code'>>): string {
+  const used = new Set(colors.map((color) => color.code))
+  let serial = 1
+  let code = `${articleNumber}-001`
+  while (used.has(code)) {
+    serial += 1
+    code = `${articleNumber}-${String(serial).padStart(3, '0')}`
+  }
+  return code
+}
+
 export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -62,10 +74,23 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [focusColorKey, setFocusColorKey] = useState<number | null>(null)
 
   useEffect(() => {
     dialogRef.current?.showModal()
   }, [])
+
+  // 新增颜色后滚动到该颜色区块并聚焦编码输入框
+  useEffect(() => {
+    if (focusColorKey === null) return
+    const item = dialogRef.current?.querySelector(`[data-color-key="${focusColorKey}"]`)
+    const input = item?.querySelector('input[aria-label="颜色编码"]')
+    if (item && input instanceof HTMLElement) {
+      item.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      input.focus()
+      setFocusColorKey(null)
+    }
+  }, [focusColorKey, colors])
 
   const colorsRef = useRef(colors)
   colorsRef.current = colors
@@ -319,24 +344,24 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
           <section className="form-fields">
             <h3 className="form-section-title">基本信息</h3>
             <label className="field">
-              <span>货号（唯一）</span>
+              <span>{goods ? '货号（创建后不可修改）' : '货号（唯一）'}</span>
               <input
                 className="mono"
                 placeholder="例如：BG-2026-001"
                 value={articleNumber}
                 onChange={(event) => setArticleNumber(event.target.value)}
                 maxLength={100}
+                readOnly={Boolean(goods)}
                 required
               />
             </label>
             <label className="field">
-              <span>货品名称</span>
+              <span>货品名称（选填）</span>
               <input
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 placeholder="例如：轻量日常帆布包"
                 maxLength={200}
-                required
               />
             </label>
 
@@ -364,11 +389,21 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
             <div className="color-editor">
               <div className="color-editor-header">
                 <span>颜色 <span className="muted">({colors.length})</span></span>
-                <button type="button" className="link-button" onClick={() => setColors((current) => [...current, createColorDraft(attributes)])}>
+                <button
+                  type="button"
+                  className="link-button"
+                  disabled={!articleNumber.trim()}
+                  title={articleNumber.trim() ? undefined : '请先填写货号'}
+                  onClick={() => {
+                    const draft = createColorDraft(attributes, undefined, nextColorCode(articleNumber.trim(), colors))
+                    setColors((current) => [...current, draft])
+                    setFocusColorKey(draft.key)
+                  }}
+                >
                   <Icon name="plus" /> 添加颜色
                 </button>
               </div>
-              <p className="form-help">新增颜色自动填入当前货品单价、体积和重量，库存默认为 0；已有颜色的属性可独立修改。</p>
+              <p className="form-help">添加颜色前需先填写货号，颜色编码按「货号-序号」自动生成，新增颜色可修改；新增颜色自动填入当前货品单价、体积和重量，库存默认为 0。</p>
               {colors.length === 0 && <p className="color-editor-empty">先填写货品默认属性，再添加第一种颜色。</p>}
               {colors.map((color, index) => (
                 <div key={color.key} className="color-editor-item" data-color-key={color.key}>
@@ -386,7 +421,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                   </div>
                   <div className="color-editor-row">
                     <label className="field">
-                      <span>颜色编码</span>
+                      <span>颜色编码{goods && color.id !== undefined ? '（不可修改）' : ''}</span>
                       <input
                         className="mono"
                         aria-label="颜色编码"
@@ -394,18 +429,18 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                         value={color.code}
                         onChange={(event) => updateColor(color.key, { code: event.target.value })}
                         maxLength={100}
+                        readOnly={Boolean(goods) && color.id !== undefined}
                         required
                       />
                     </label>
                     <label className="field">
-                      <span>颜色名称</span>
+                      <span>颜色名称（选填）</span>
                       <input
                         aria-label="颜色名称"
                         placeholder="颜色名称"
                         value={color.colorName}
                         onChange={(event) => updateColor(color.key, { colorName: event.target.value })}
                         maxLength={50}
-                        required
                       />
                     </label>
                     <div className="field">
