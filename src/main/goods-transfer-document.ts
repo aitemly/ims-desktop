@@ -71,6 +71,14 @@ function cardTitle(document: ExportDocument, row: TransferCell[], index: number)
   return title || document.title
 }
 
+function pdfValue(value: TransferCell, field: ExportField): string {
+  const text = escapeHtml(displayCell(value, field))
+  if (field === 'colorHex' && typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)) {
+    return `<span class="card-color-value"><span class="card-color-chip" style="background-color:${value}" aria-hidden="true"></span><span>${text}</span></span>`
+  }
+  return text
+}
+
 function pdfCard(document: ExportDocument, row: TransferCell[], index: number): string {
   const fields = document.fields.map((field, column) => ({ field, value: row[column] }))
   const images = (['imageUrl', 'colorImageUrl'] as const).flatMap((field) => {
@@ -86,7 +94,7 @@ function pdfCard(document: ExportDocument, row: TransferCell[], index: number): 
   ).join('')}</div>` : ''
   const details = fields.filter(({ field }) => !isImageField(field))
   return `<article class="pdf-card"><header><h2>${escapeHtml(cardTitle(document, row, index))}</h2></header>${media}${missing}${details.length ?
-    `<dl class="card-details">${details.map(({ field, value }) => `<div${field === 'articleNumber' || field === 'code' || field === 'name' || isDateField(field) ? ' class="wide"' : ''}><dt>${escapeHtml(fieldDefinition(field).label)}</dt><dd>${escapeHtml(displayCell(value, field))}</dd></div>`).join('')}</dl>` : ''}</article>`
+    `<dl class="card-details">${details.map(({ field, value }) => `<div${field === 'articleNumber' || field === 'code' || field === 'name' || isDateField(field) ? ' class="wide"' : ''}><dt>${escapeHtml(fieldDefinition(field).label)}</dt><dd>${pdfValue(value, field)}</dd></div>`).join('')}</dl>` : ''}</article>`
 }
 
 export function documentHtml(document: ExportDocument): string {
@@ -122,6 +130,8 @@ export function documentHtml(document: ExportDocument): string {
     .card-details>div{min-width:0;border-top:1px solid #edf0f4;padding:7px 0}.card-details dt{font-size:10px;line-height:1.5;color:#64748b}
     .card-details dd{font-size:12px;line-height:1.6;font-weight:500;margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
     .card-details .wide{grid-column:1/-1;display:grid;grid-template-columns:100px minmax(0,1fr);column-gap:10px;align-items:baseline}.card-details .wide dd{margin:0}
+    .card-color-value{display:inline-flex;align-items:center;gap:6px;vertical-align:middle;white-space:nowrap}
+    .card-color-chip{display:inline-block;flex-shrink:0;width:16px;height:16px;border:1px solid #cbd5e1;border-radius:3px}
     @media screen and (max-width:600px){.pdf-card-row{grid-template-columns:minmax(0,1fr)}} @page{size:A4;margin:12mm}
     @media print{body{padding:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
     .pdf-card-row{display:flex;align-items:flex-start}.pdf-card{flex:0 0 calc((100% - 16px)/2);width:calc((100% - 16px)/2)}}

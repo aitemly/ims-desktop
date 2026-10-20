@@ -59,7 +59,7 @@ async function main() {
       rows: Array.from({ length: 6 }, (_, index) => [
         `PDF-${index + 1}`, index === 1 ? '通勤手提包 / 加长肩带款，展示纵向图片和较长货品名称的换行效果' : '日常通勤手提包',
         index === 2 || index === 4 ? '' : index % 2 ? images.portrait : images.wide,
-        `BAG-${index + 1}-BLUE`, '雾蓝格纹', '#75899F', index === 3 || index === 4 ? '' : images.color,
+        `BAG-${index + 1}-BLUE`, '雾蓝格纹', ['#75899F', '#FFFFFF', '#000000', '#ff0000', '#00a86b', '#FBBF24'][index], index === 3 || index === 4 ? '' : images.color,
         120 + index, 29.9, 15.24, .125, '2026-10-20T06:08:09.000Z'
       ]), cardTitles: Array.from({ length: 6 }, (_, index) => `PDF-${index + 1} · BAG-${index + 1}-BLUE · 雾蓝格纹`) } },
     { name: 'images-only', document: { title: '图片资料', format: 'pdf', fields: ['colorImageUrl', 'imageUrl'],
@@ -82,6 +82,8 @@ async function main() {
             height: card.getBoundingClientRect().height,
             overflow: card.scrollWidth > card.clientWidth,
             detailImages: card.querySelectorAll('.card-details img').length,
+            swatches: [...card.querySelectorAll('.card-color-chip')].map(chip => ({ hex: chip.parentElement.textContent,
+              color: getComputedStyle(chip).backgroundColor, width: chip.getBoundingClientRect().width, height: chip.getBoundingClientRect().height })),
             images: [...card.querySelectorAll('img')].map(image => ({ loaded: image.complete && image.naturalWidth > 0,
               fit: getComputedStyle(image).objectFit, width: image.getBoundingClientRect().width, height: image.getBoundingClientRect().height }))
           }))
@@ -98,6 +100,12 @@ async function main() {
     for (const card of geometry.cards) {
       assert.equal(card.overflow, false, card.title)
       assert.equal(card.detailImages, 0, card.title)
+      assert.equal(card.swatches.length, fixture.document.fields.includes('colorHex') ? 1 : 0, card.title)
+      for (const swatch of card.swatches) {
+        const rgb = [1, 3, 5].map(start => parseInt(swatch.hex.slice(start, start + 2), 16))
+        assert.equal(swatch.color, `rgb(${rgb.join(', ')})`, swatch.hex)
+        assert.ok(swatch.width > 0 && swatch.height > 0, swatch.hex)
+      }
       assert.ok(card.height < 1000, card.title)
       for (const image of card.images) {
         assert.equal(image.loaded, true, card.title)

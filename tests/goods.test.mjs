@@ -983,6 +983,25 @@ test('PDF cards adapt to one, missing or unselected images without large empty i
   assert.doesNotMatch(imagesOnly, /<dl/)
 })
 
+test('PDF HEX fields show matching swatches before the code and keep invalid or unselected values as text', async () => {
+  const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const document = { title: '颜色明细', format: 'pdf', fields: ['colorHex'],
+    rows: [['#75899F'], ['#FFFFFF'], ['#000000'], ['#ff0000'], [''], ['#FFFFFF;display:none'], ['<script>']] }
+  const html = documentHtml(document)
+  const articles = [...html.matchAll(/<article[\s\S]*?<\/article>/g)].map((match) => match[0])
+  for (const [index, hex] of ['#75899F', '#FFFFFF', '#000000', '#ff0000'].entries()) {
+    assert.ok(articles[index].includes(`style="background-color:${hex}" aria-hidden="true"></span><span>${hex}</span>`))
+  }
+  assert.equal((html.match(/class="card-color-chip"/g) ?? []).length, 4)
+  assert.match(articles[4], /<dd>—<\/dd>/)
+  assert.match(articles[5], /<dd>#FFFFFF;display:none<\/dd>/)
+  assert.match(articles[6], /&lt;script&gt;/)
+  const table = documentHtml({ ...document, format: 'xlsx' })
+  assert.doesNotMatch(table, /class="card-color-chip"/)
+  const unselected = documentHtml({ ...document, fields: ['colorName'], rows: [['蓝色']] })
+  assert.doesNotMatch(unselected, /class="card-color-chip"/)
+})
+
 test('export filenames use local time through the current minute with filesystem-safe separators', async () => {
   const { exportFileBaseName } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
   assert.equal(exportFileBaseName('货品资料', new Date(2026, 0, 2, 0, 4, 59)), '货品资料-2026-01-02_00-04')
