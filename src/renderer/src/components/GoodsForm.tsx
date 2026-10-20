@@ -328,7 +328,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
             {displayedImage && (
               <div className="form-image-actions">
                 <button type="button" className="link-button danger" onClick={handleRemoveImage}>
-                  移除
+                  移除图片
                 </button>
               </div>
             )}

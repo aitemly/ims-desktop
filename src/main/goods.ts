@@ -18,6 +18,8 @@ import {
 } from '../shared/goods'
 import { getDatabase } from './database'
 import { deleteGoodsImage, goodsImageUrl, restoreGoodsImage, saveGoodsImage, trashGoodsImage } from './goods-images'
+import { planGoodsImport } from './goods-import-plan'
+import type { ImportResult } from '../shared/goods-transfer'
 
 interface GoodsRow {
   id: number
@@ -288,7 +290,7 @@ function normalizeInput(value: unknown): GoodsInput {
   }
 }
 
-// Import is insert-only. Validate every record before a single transaction writes the batch.
+// Excel updates only text/numbers; identifiers, existing images and color IDs stay intact.
 export function validateGoodsBatch(values: unknown[]): GoodsInput[] {
   if (values.length === 0 || values.length > 10000) throw new GoodsValidationError('每批需包含 1–10000 件货品')
   const articles = new Set<string>()
@@ -296,7 +298,7 @@ export function validateGoodsBatch(values: unknown[]): GoodsInput[] {
   return values.map((value) => {
     const input = normalizeInput(value)
     if (input.image.kind !== 'keep' || input.colors.some((color) => color.id !== undefined || color.image?.kind !== 'keep')) {
-      throw new GoodsValidationError('Excel 导入仅支持新增文字和数值信息')
+      throw new GoodsValidationError('Excel 导入仅支持文字和数值信息')
     }
     if (articles.has(input.articleNumber)) throw new GoodsValidationError(`货号重复：${input.articleNumber}`)
     articles.add(input.articleNumber)
@@ -304,27 +306,46 @@ export function validateGoodsBatch(values: unknown[]): GoodsInput[] {
       if (codes.has(color.code)) throw new GoodsValidationError(`颜色编码重复：${color.code}`)
       codes.add(color.code)
     }
-    assertNoConflicts(getDatabase(), input, null)
     return input
   })
 }
 
-export function importGoodsBatch(values: unknown[]): { goodsCount: number; colorCount: number } {
+export function previewGoodsBatch(values: unknown[]) {
+  return planGoodsImport(validateGoodsBatch(values), listGoods(getDatabase()))
+}
+
+export function importGoodsBatch(values: unknown[], expectedBaseline?: string): ImportResult {
   const database = getDatabase()
   return inTransaction(database, () => {
-    // Recheck conflicts at confirmation: the catalog may have changed since preview.
-    const inputs = validateGoodsBatch(values)
+    const plan = previewGoodsBatch(values)
+    if (expectedBaseline !== undefined && plan.baseline !== expectedBaseline) {
+      throw new GoodsValidationError('相关货品在预览后发生变化，请重新选择文件并核对变化后导入')
+    }
     const now = new Date().toISOString()
     const insert = database.prepare(`INSERT INTO goods
       (name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at)
       VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`)
-    let colorCount = 0
-    for (const input of inputs) {
-      const result = insert.run(input.name, input.articleNumber, Math.round(input.unitPrice * 100), input.volume, input.weight, now, now)
-      insertColors(database, Number(result.lastInsertRowid), input.colors.map((color) => ({ ...color, imageFile: null })))
-      colorCount += input.colors.length
+    const updateGoods = database.prepare('UPDATE goods SET name = ?, unit_price_cents = ?, volume = ?, weight = ?, updated_at = ? WHERE id = ?')
+    const updateColor = database.prepare('UPDATE goods_colors SET color_name = ?, color_hex = ?, stock = ?, unit_price_cents = ?, volume = ?, weight = ? WHERE id = ?')
+    const insertColor = database.prepare(`INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    for (const { input, existing, goodsChanged, colors } of plan.items) {
+      if (!existing) {
+        const result = insert.run(input.name, input.articleNumber, Math.round(input.unitPrice * 100), input.volume, input.weight, now, now)
+        insertColors(database, Number(result.lastInsertRowid), input.colors.map((color) => ({ ...color, imageFile: null })))
+        continue
+      }
+      if (!goodsChanged && colors.every((color) => !color.changed)) continue
+      if (goodsChanged) updateGoods.run(input.name, Math.round(input.unitPrice * 100), input.volume, input.weight, now, existing.id)
+      else database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(now, existing.id)
+      let sortOrder = (database.prepare('SELECT COALESCE(MAX(sort_order), -1) AS last FROM goods_colors WHERE goods_id = ?').get(existing.id) as { last: number }).last
+      for (const { input: color, existing: previous, changed } of colors) {
+        if (!changed) continue
+        if (previous) updateColor.run(color.colorName, color.colorHex, color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight, previous.id)
+        else insertColor.run(existing.id, color.code, color.colorName, color.colorHex, ++sortOrder, color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight)
+      }
     }
-    return { goodsCount: inputs.length, colorCount }
+    return { ...plan.summary, goodsCount: plan.summary.createdGoodsCount + plan.summary.updatedGoodsCount, colorCount: plan.summary.createdColorCount + plan.summary.updatedColorCount }
   })
 }
 

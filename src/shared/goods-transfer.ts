@@ -39,12 +39,32 @@ export interface ExportPreview {
   rowCount: number
 }
 export interface ImportIssue { row: number; message: string }
+export type ImportField = typeof IMPORT_FIELDS[number]['key']
+export interface ImportChange { field: ImportField; before: string | number | null; after: string | number }
+export interface ImportRow {
+  row: number
+  action: 'create-goods' | 'create-color' | 'update' | 'unchanged' | 'invalid'
+  values: (string | number)[]
+  changes: ImportChange[]
+}
+export interface ImportSummary {
+  createdGoodsCount: number
+  updatedGoodsCount: number
+  createdColorCount: number
+  updatedColorCount: number
+  unchangedRowCount: number
+}
+export interface ImportResult extends ImportSummary { goodsCount: number; colorCount: number }
+export function importSummaryText(summary: ImportSummary): string {
+  return `新增 ${summary.createdGoodsCount} 件货品、${summary.createdColorCount} 种颜色 · 更新 ${summary.updatedGoodsCount} 件货品、${summary.updatedColorCount} 种颜色 · 跳过 ${summary.unchangedRowCount} 行未变化数据`
+}
 export interface ImportPreview {
   token: string | null
   fileName: string
   goodsCount: number
   colorCount: number
-  rows: (string | number)[][]
+  rows: ImportRow[]
+  summary: ImportSummary
   issues: ImportIssue[]
 }
 export interface GoodsTransferBridge {
@@ -52,7 +72,7 @@ export interface GoodsTransferBridge {
   saveExport(token: string): Promise<TransferResult<{ canceled: boolean; filePath?: string }>>
   importTemplate(): Promise<TransferResult<{ canceled: boolean; filePath?: string }>>
   previewImport(): Promise<TransferResult<ImportPreview | null>>
-  confirmImport(token: string): Promise<TransferResult<{ goodsCount: number; colorCount: number }>>
+  confirmImport(token: string): Promise<TransferResult<ImportResult>>
 }
 export const TRANSFER_CHANNELS = {
   prepareExport: 'goods-transfer:prepare-export',

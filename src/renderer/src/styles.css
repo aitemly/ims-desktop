@@ -2249,6 +2249,12 @@ input::placeholder {
 .transfer-import-table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
 .transfer-import-table th, .transfer-import-table td { padding: 10px 12px; min-width: 130px; max-width: 260px; overflow-wrap: anywhere; text-align: left; border-bottom: 1px solid var(--border); }
 .transfer-import-table th { position: sticky; top: 0; background: var(--surface-raised); white-space: nowrap; }
+.transfer-import-table td.import-changed { background: var(--accent-soft); }
+.import-old-value { color: var(--text-muted); text-decoration: line-through; }
+.import-change-arrow { color: var(--text-muted); }
+.import-action { white-space: nowrap; font-weight: 600; color: var(--accent); }
+.import-action.unchanged { color: var(--text-muted); font-weight: 400; }
+.import-action.invalid { color: var(--danger); }
 
 @media (max-width: 700px) {
   .page-actions { gap: 5px; }

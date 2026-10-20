@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_DISPLAY_NAME } from '../../shared/app-info'
 import type { Goods, GoodsPage } from '../../shared/goods'
+import { importSummaryText } from '../../shared/goods-transfer'
 import { GoodsForm } from './components/GoodsForm'
 import { GoodsGrid } from './components/GoodsGrid'
 import { GoodsStockDialog } from './components/GoodsStockDialog'
@@ -416,10 +417,10 @@ function App() {
         setTransfer(null)
         showToast(`已导出 ${viewMode === 'table' ? 'Excel' : 'PDF'} 文件`, false)
       }} />}
-      {transfer === 'import' && <GoodsImportDialog onClose={() => setTransfer(null)} onImported={(count) => {
+      {transfer === 'import' && <GoodsImportDialog onClose={() => setTransfer(null)} onImported={(result) => {
         setTransfer(null)
         setQuery((current) => ({ ...current, page: 1, revision: current.revision + 1 }))
-        showToast(`已导入 ${count} 件货品`, false)
+        showToast(`导入完成 · ${importSummaryText(result)}`, false)
       }} />}
       {stockEditing && (
         <GoodsStockDialog

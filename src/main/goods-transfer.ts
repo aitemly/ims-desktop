@@ -15,7 +15,7 @@ import { documentHtml, documentWorkbook, isImageField, type ExportDocument } fro
 
 type Snapshot = { owner: number; expires: number } & (
   | { kind: 'export'; document: ExportDocument; html: string }
-  | { kind: 'import'; inputs: GoodsInput[] }
+  | { kind: 'import'; inputs: GoodsInput[]; baseline: string }
 )
 const snapshots = new Map<string, Snapshot>()
 const pendingImports = new Set<string>()
@@ -170,7 +170,7 @@ export function registerGoodsTransferHandlers(): void {
     const path = choice.filePaths[0]
     if ((await stat(path)).size > 20 * 1024 * 1024) throw new Error('Excel 文件不能超过 20 MB')
     const parsed = await parseImport(await readFile(path))
-    const token = parsed.preview.issues.length === 0 ? remember(event.sender.id, { kind: 'import', inputs: parsed.inputs }) : null
+    const token = parsed.preview.issues.length === 0 ? remember(event.sender.id, { kind: 'import', inputs: parsed.inputs, baseline: parsed.baseline }) : null
     return { ...parsed.preview, fileName: basename(path), token }
   }))
   ipcMain.handle(TRANSFER_CHANNELS.confirmImport, (event, token: string) => result(() => {
@@ -178,7 +178,7 @@ export function registerGoodsTransferHandlers(): void {
     if (snapshot.kind !== 'import' || pendingImports.has(token)) throw new Error('该批次正在导入或已完成，请重新预览')
     pendingImports.add(token)
     try {
-      const imported = importGoodsBatch(snapshot.inputs)
+      const imported = importGoodsBatch(snapshot.inputs, snapshot.baseline)
       snapshots.delete(token)
       return imported
     } finally { pendingImports.delete(token) }
