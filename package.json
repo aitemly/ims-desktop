@@ -19,6 +19,7 @@
     "dist:linux": "pnpm run build && electron-builder --linux"
   },
   "dependencies": {
+    "@lostelk/nearest-color": "1.0.4",
     "exceljs": "4.4.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"

@@ -112,8 +112,8 @@ test('version 2 data survives migration with zero defaults; migrations are repea
       INSERT INTO products VALUES (1, '旧货品', 'OLD-001', 'old.png', '2026-10-19', '2026-10-19');
       INSERT INTO product_skus VALUES (1, 1, 'OLD-SKU', '红色', '#FF0000', 0);
     `)
-    assert.equal(runMigrations(database), 7)
-    assert.equal(runMigrations(database), 7)
+    assert.equal(runMigrations(database), 8)
+    assert.equal(runMigrations(database), 8)
     const goods = database.prepare('SELECT * FROM goods').get()
     const color = database.prepare('SELECT * FROM goods_colors').get()
     assert.equal(goods.name, '旧货品')
@@ -156,11 +156,11 @@ test('version 3 upgrades preserve values, identifiers, constraints, foreign keys
     `)
     const previousGoods = database.prepare('SELECT * FROM products').get()
     const previousColor = database.prepare('SELECT * FROM product_skus').get()
-    assert.equal(runMigrations(database), 7)
-    assert.equal(runMigrations(database), 7)
+    assert.equal(runMigrations(database), 8)
+    assert.equal(runMigrations(database), 8)
     assert.deepEqual(database.prepare('SELECT * FROM goods').get(), previousGoods)
     const { product_id: legacyId, ...previousColorFields } = previousColor
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId, image_file: null, color_hex_source: 'input' })
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId, image_file: null, color_hex_source: 'input', color_name_source: 'input' })
     assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
     const foreignKey = database.prepare('PRAGMA foreign_key_list(goods_colors)').get()
     assert.equal(foreignKey.table, 'goods')
@@ -205,12 +205,12 @@ test('version 4 color migration preserves records, order, stock, code uniqueness
     `)
     const previousGoods = database.prepare('SELECT * FROM goods').get()
     const previousColors = database.prepare('SELECT * FROM goods_skus ORDER BY sort_order').all()
-    assert.equal(runMigrations(database), 7)
-    assert.equal(runMigrations(database), 7)
+    assert.equal(runMigrations(database), 8)
+    assert.equal(runMigrations(database), 8)
     assert.deepEqual(database.prepare('SELECT * FROM goods').get(), previousGoods)
     assert.deepEqual(
       database.prepare('SELECT * FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })),
-      previousColors.map((row) => ({ ...row, image_file: null, color_hex_source: 'input' }))
+      previousColors.map((row) => ({ ...row, image_file: null, color_hex_source: 'input', color_name_source: 'input' }))
     )
     assert.equal(database.prepare('SELECT SUM(stock) AS stock FROM goods_colors WHERE goods_id = 41').get().stock, 20)
     assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name IN ('goods_skus', 'idx_goods_skus_goods_id')").get().count, 0)
@@ -248,9 +248,9 @@ test('version 5 color image migration keeps existing colors and defaults the new
         VALUES (1, 'EXISTING-COLOR', '原有颜色', '#28876C', 2, 11, 299, 0.002, 0.25);
     `)
     const previous = database.prepare('SELECT * FROM goods_colors').get()
-    assert.equal(runMigrations(database), 7)
-    assert.equal(runMigrations(database), 7)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previous, image_file: null, color_hex_source: 'input' })
+    assert.equal(runMigrations(database), 8)
+    assert.equal(runMigrations(database), 8)
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previous, image_file: null, color_hex_source: 'input', color_name_source: 'input' })
   } finally {
     database.close()
   }
@@ -295,9 +295,9 @@ test('color provenance migration preserves existing black and custom values as m
       INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, image_file) VALUES
         (1, 'OLD-BLACK', '', '#000000', 0, 'kept.png'), (1, 'OLD-RED', '', '#FF0000', 1, NULL)`)
     const before = database.prepare('SELECT * FROM goods_colors ORDER BY id').all()
-    assert.equal(runMigrations(database), 7)
-    assert.equal(runMigrations(database), 7)
-    assert.deepEqual(database.prepare('SELECT * FROM goods_colors ORDER BY id').all().map((row) => ({ ...row })), before.map((row) => ({ ...row, color_hex_source: 'input' })))
+    assert.equal(runMigrations(database), 8)
+    assert.equal(runMigrations(database), 8)
+    assert.deepEqual(database.prepare('SELECT * FROM goods_colors ORDER BY id').all().map((row) => ({ ...row })), before.map((row) => ({ ...row, color_hex_source: 'input', color_name_source: 'auto' })))
     assert.throws(() => database.prepare("UPDATE goods_colors SET color_hex_source = 'invalid'").run())
   } finally { database.close() }
 })
@@ -338,6 +338,71 @@ test('Excel imports preserve automatic provenance for untouched hex values and m
   importGoodsBatch([{ ...stockChanged, colors: [{ ...stockChanged.colors[0], colorHex: '#FF0000' }] }])
   assert.equal((await call('list')).find((goods) => goods.id === original.id).colors[0].colorHexSource, 'input')
   await call('remove', original.id)
+})
+
+test('public color palette maps hex to Chinese names while preserving manually edited names', async () => {
+  const { colorNameFromHex } = await server.ssrLoadModule('/src/shared/color-names.ts')
+  const { createColorDraft, withColorHex } = await server.ssrLoadModule('/src/renderer/src/components/goods-drafts.ts')
+  assert.equal(colorNameFromHex('#000000'), '黑色')
+  assert.equal(colorNameFromHex('#FFFFFF'), '白色')
+  assert.equal(colorNameFromHex('#ff0000'), '红色')
+  assert.equal(colorNameFromHex('#0000FF'), '蓝色')
+  assert.equal(colorNameFromHex('#C81020'), '火砖红色')
+  assert.equal(colorNameFromHex('#0055FF'), '道奇蓝色')
+  assert.equal(colorNameFromHex('#12'), null)
+  assert.equal(colorNameFromHex('red'), null)
+  const draft = createColorDraft({ unitPrice: '0', volume: '0', weight: '0' })
+  assert.equal(draft.colorName, '黑色')
+  assert.equal(draft.colorNameSource, 'auto')
+  const red = withColorHex(draft, '#FF0000')
+  assert.equal(red.colorName, '红色')
+  assert.equal(withColorHex(red, '#0000FF').colorName, '蓝色')
+  assert.equal(withColorHex(red, '#0').colorName, '红色')
+  assert.equal(withColorHex({ ...red, colorName: '客户指定红', colorNameSource: 'input' }, '#0000FF').colorName, '客户指定红')
+})
+
+test('automatic color names persist through updates, imports and undo; explicit name edits become manual', async () => {
+  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const original = (await call('create', input('AUTO-NAME', { colors: [{
+    code: 'AUTO-NAME-01', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', colorHexSource: 'auto', stock: 2
+  }] }))).goods
+  const value = input('AUTO-NAME', { colors: original.colors.map(({ id, colorNameSource, ...color }) => color) })
+  importGoodsBatch([{ ...value, colors: [{ ...value.colors[0], stock: 3 }] }])
+  const current = (await call('list')).find((goods) => goods.id === original.id)
+  assert.equal(current.colors[0].colorNameSource, 'auto')
+  assert.equal(importGoodsBatch([{ ...value, colors: [{ ...value.colors[0], stock: 3 }] }]).goodsCount, 0)
+  await call('remove', current.id)
+  assert.equal((await call('undo')).ok, true)
+  assert.deepEqual((await call('list')).find((goods) => goods.id === current.id), current)
+  const updated = await call('update', current.id, { ...value, colors: [{ ...value.colors[0], id: current.colors[0].id, colorName: '指定色名' }] })
+  assert.equal(updated.ok, true)
+  assert.equal(updated.goods.colors[0].colorNameSource, 'input')
+  const invalid = await call('update', current.id, { ...value, colors: [{ ...value.colors[0], colorNameSource: 'invalid' }] })
+  assert.equal(invalid.ok, false)
+  assert.match(invalid.message, /颜色名称来源无效/)
+  await call('remove', current.id)
+})
+
+test('color name source migration preserves existing names and allows automatic filling for empty names', async () => {
+  const database = new DatabaseSync(':memory:')
+  try {
+    const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images', '007-add-color-hex-source']
+    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
+    for (const [index, file] of files.entries()) {
+      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
+      up(database)
+      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
+    }
+    database.exec(`INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '', 'OLD-NAMES', '', '');
+      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order) VALUES
+        (1, 'CUSTOM-NAME', '客户指定色', '#FF0000', 0), (1, 'EMPTY-NAME', '', '#000000', 1)`)
+    assert.equal(runMigrations(database), 8)
+    assert.equal(runMigrations(database), 8)
+    assert.deepEqual(database.prepare('SELECT color_name, color_name_source FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })), [
+      { color_name: '客户指定色', color_name_source: 'input' }, { color_name: '', color_name_source: 'auto' }
+    ])
+    assert.throws(() => database.prepare("UPDATE goods_colors SET color_name_source = 'invalid'").run())
+  } finally { database.close() }
 })
 
 test('color thumbnails persist, survive edits and renames, and clean up on replacement or deletion', async () => {
@@ -870,7 +935,7 @@ test('new color drafts copy current defaults, start with zero stock, and keep in
   assert.equal(automatic.colorHexSource, 'auto')
   const generated = createColorDraft(defaults, undefined, 'AUTO-001')
   assert.equal(generated.code, 'AUTO-001')
-  assert.equal(generated.colorName, '')
+  assert.equal(generated.colorName, '黑色')
 })
 
 test('dominant color counts visible RGB pixels, preserves black and ignores fully transparent pixels', async () => {

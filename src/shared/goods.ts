@@ -5,12 +5,14 @@ export interface GoodsAttributes {
 }
 
 export type ColorHexSource = 'auto' | 'picker' | 'input'
+export type ColorNameSource = 'auto' | 'input'
 
 export interface Color extends GoodsAttributes {
   readonly id: number
   readonly stock: number
   readonly code: string
   readonly colorName: string
+  readonly colorNameSource: ColorNameSource
   readonly colorHex: string
   readonly colorHexSource: ColorHexSource
   readonly imageUrl: string | null
@@ -32,6 +34,7 @@ export interface ColorInput extends GoodsAttributes {
   stock: number
   code: string
   colorName: string
+  colorNameSource?: ColorNameSource
   colorHex: string
   colorHexSource?: ColorHexSource
   image?: GoodsImageChange

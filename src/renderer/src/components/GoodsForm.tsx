@@ -10,7 +10,7 @@ import {
 import { GoodsThumb } from './GoodsVisuals'
 import { Icon } from './Icon'
 import { ColorImagePicker } from './ColorImagePicker'
-import { attributeDraft, createColorDraft, type AttributeDraft, type ColorDraft } from './goods-drafts'
+import { attributeDraft, createColorDraft, withColorHex, type AttributeDraft, type ColorDraft } from './goods-drafts'
 import { extractCenterColor } from './dominant-color'
 
 interface GoodsFormProps {
@@ -202,7 +202,11 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
 
   function updateColor(key: number, patch: Partial<Omit<ColorDraft, 'key'>>) {
     if (patch.colorHex !== undefined || patch.colorHexSource !== undefined || patch.imageRemoved) cancelColorImageJob(key)
-    setColors((current) => current.map((color) => (color.key === key ? { ...color, ...patch } : color)))
+    setColors((current) => current.map((color) => {
+      if (color.key !== key) return color
+      const next = { ...color, ...patch }
+      return patch.colorHex === undefined ? next : withColorHex(next, patch.colorHex)
+    }))
   }
 
   function handleImageChange(file: File | undefined) {
@@ -250,7 +254,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
     void extractCenterColor(file).then((hex) => {
       if (!hex || colorImageJobs.current.get(key) !== job) return
       setColors((current) => current.map((color) => color.key === key && color.newImage === file && !color.imageRemoved && color.colorHexSource === 'auto'
-        ? { ...color, colorHex: hex } : color))
+        ? withColorHex(color, hex) : color))
     }).catch(() => {
       // Keep the image and default color if decoding fails; manual color entry remains available.
     }).finally(() => {
@@ -287,10 +291,11 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
         volume: Number(attributes.volume),
         weight: Number(attributes.weight),
         image,
-        colors: await Promise.all(colors.map(async ({ id, code, colorName, colorHex, colorHexSource, stock, unitPrice, volume, weight, newImage, imageRemoved }) => ({
+        colors: await Promise.all(colors.map(async ({ id, code, colorName, colorNameSource, colorHex, colorHexSource, stock, unitPrice, volume, weight, newImage, imageRemoved }) => ({
           id,
           code,
           colorName,
+          colorNameSource,
           colorHex,
           colorHexSource,
           image: newImage
@@ -475,12 +480,12 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                       />
                     </label>
                     <label className="field">
-                      <span>颜色名称（选填）</span>
+                      <span>颜色名称（选填）<small className="color-source" aria-label="颜色名称来源">{color.colorNameSource === 'auto' ? ' · 自动命名' : ' · 手动输入'}</small></span>
                       <input
                         aria-label="颜色名称"
                         placeholder="颜色名称"
                         value={color.colorName}
-                        onChange={(event) => updateColor(color.key, { colorName: event.target.value })}
+                        onChange={(event) => updateColor(color.key, { colorName: event.target.value, colorNameSource: 'input' })}
                         maxLength={50}
                       />
                     </label>

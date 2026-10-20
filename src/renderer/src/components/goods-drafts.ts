@@ -1,5 +1,6 @@
-import type { GoodsAttributes, Color, ColorHexSource } from '../../../shared/goods'
+import type { GoodsAttributes, Color, ColorHexSource, ColorNameSource } from '../../../shared/goods'
 import { DEFAULT_COLOR_HEX } from '../../../shared/goods'
+import { colorNameFromHex } from '../../../shared/color-names'
 
 export interface AttributeDraft {
   unitPrice: string
@@ -12,6 +13,7 @@ export interface ColorDraft extends AttributeDraft {
   id?: number
   code: string
   colorName: string
+  colorNameSource: ColorNameSource
   colorHex: string
   colorHexSource: ColorHexSource
   stock: string
@@ -36,7 +38,8 @@ export function createColorDraft(defaults: AttributeDraft, color?: Color, code =
     key: nextDraftKey,
     id: color?.id,
     code: color?.code ?? code,
-    colorName: color?.colorName ?? '',
+    colorName: color?.colorName ?? colorNameFromHex(DEFAULT_COLOR_HEX) ?? '',
+    colorNameSource: color ? color.colorNameSource ?? (color.colorName ? 'input' : 'auto') : 'auto',
     colorHex: color?.colorHex ?? DEFAULT_COLOR_HEX,
     colorHexSource: color ? color.colorHexSource ?? 'input' : 'auto',
     stock: String(color?.stock ?? 0),
@@ -45,4 +48,9 @@ export function createColorDraft(defaults: AttributeDraft, color?: Color, code =
     imageRemoved: false,
     ...(color ? attributeDraft(color) : defaults)
   }
+}
+
+export function withColorHex(color: ColorDraft, hex: string): ColorDraft {
+  const name = color.colorNameSource === 'auto' ? colorNameFromHex(hex) : null
+  return { ...color, colorHex: hex, ...(name !== null ? { colorName: name } : {}) }
 }
