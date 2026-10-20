@@ -167,6 +167,14 @@ function requireText(value: unknown, label: string, maxLength: number): string {
   return text
 }
 
+function optionalText(value: unknown, label: string, maxLength: number): string {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (text.length > maxLength) {
+    throw new GoodsValidationError(`${label}不能超过 ${maxLength} 个字符`)
+  }
+  return text
+}
+
 function requireId(value: unknown, label = '货品'): number {
   if (!Number.isSafeInteger(value) || (value as number) <= 0) {
     throw new GoodsValidationError(`${label} ID 无效`)
@@ -230,7 +238,7 @@ function normalizeColors(value: unknown, defaults: GoodsAttributes): ColorInput[
   const colors = value.map((item: Partial<Record<keyof ColorInput, unknown>>, index) => {
     const label = `第 ${index + 1} 种颜色的`
     const code = requireText(item?.code, `${label}编码`, 100)
-    const colorName = requireText(item?.colorName, `${label}名称`, 50)
+    const colorName = optionalText(item?.colorName, `${label}名称`, 50)
     const colorHex = typeof item?.colorHex === 'string' ? item.colorHex.trim() : ''
 
     if (!COLOR_HEX_PATTERN.test(colorHex)) {
@@ -272,7 +280,7 @@ function normalizeInput(value: unknown): GoodsInput {
   const input = value as Partial<Record<keyof GoodsInput, unknown>> | null
   const attributes = normalizeAttributes(input, '货品')
   return {
-    name: requireText(input?.name, '货品名称', 200),
+    name: optionalText(input?.name, '货品名称', 200),
     articleNumber: requireText(input?.articleNumber, '货号', 100),
     image: normalizeImage(input?.image),
     ...attributes,
@@ -376,6 +384,9 @@ function resolveColors(input: ColorInput[], images: Array<string | null>, existi
     if (color.id !== undefined && !previous) {
       throw new GoodsValidationError('颜色不存在或不属于当前货品')
     }
+    if (previous && previous.code !== color.code) {
+      throw new GoodsValidationError('颜色编码创建后不可修改')
+    }
     if (previous && resolvedIds.has(previous.id)) {
       throw new GoodsValidationError('颜色记录重复')
     }
@@ -427,11 +438,14 @@ async function updateGoods(id: number, input: GoodsInput): Promise<Goods> {
   try {
     // 旧图在事务内读取，避免与并发保存交错时误删或遗留文件
     obsoleteImages = inTransaction(database, () => {
-      const existing = database.prepare('SELECT image_file FROM goods WHERE id = ?').get(id) as unknown as
-        | Pick<GoodsRow, 'image_file'>
+      const existing = database.prepare('SELECT image_file, article_number FROM goods WHERE id = ?').get(id) as unknown as
+        | Pick<GoodsRow, 'image_file' | 'article_number'>
         | undefined
       if (!existing) {
         throw new GoodsValidationError('货品不存在或已被删除')
+      }
+      if (input.articleNumber !== existing.article_number) {
+        throw new GoodsValidationError('货号创建后不可修改')
       }
       assertNoConflicts(database, input, id)
       const previousColors = database.prepare(`SELECT ${COLOR_COLUMNS} FROM goods_colors WHERE goods_id = ?`)
@@ -553,7 +567,7 @@ function undoDelete(operation: Extract<UndoOperation, { kind: 'delete' }>): Good
       imageFile: color.image_file
     })))
   })
-  return { ok: true, summary: `已撤销删除货品「${goods.article_number}（${goods.name}）」` }
+  return { ok: true, summary: `已撤销删除货品「${goods.article_number}${goods.name ? `（${goods.name}）` : ''}」` }
 }
 
 function undoStock(operation: Extract<UndoOperation, { kind: 'stock' }>): GoodsUndoResult {

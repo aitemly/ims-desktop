@@ -45,8 +45,8 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTabl
           <th>颜色</th>
           <th className="numeric">库存</th>
           <th className="numeric">单价（元）</th>
-          <th className="numeric">体积（m³）</th>
-          <th className="numeric">重量（kg）</th>
+          <th className="numeric">体积（cm³）</th>
+          <th className="numeric">重量（g）</th>
           <th>更新时间</th>
           <th className="col-actions">操作</th>
         </tr>
@@ -75,7 +75,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTabl
                   <GoodsThumb url={goods.imageUrl} alt={`${goods.articleNumber} ${goods.name}`} className="small" zoomable />
                 </td>
                 <td className="cell-article mono">{goods.articleNumber}</td>
-                <td className="cell-name">{goods.name}</td>
+                <td className="cell-name">{goods.name || '—'}</td>
                 <td>
                   <button
                     type="button"
@@ -127,8 +127,8 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTabl
                           <th>颜色值</th>
                           <th className="numeric">库存</th>
                           <th className="numeric">单价（元）</th>
-                          <th className="numeric">体积（m³）</th>
-                          <th className="numeric">重量（kg）</th>
+                          <th className="numeric">体积（cm³）</th>
+                          <th className="numeric">重量（g）</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -137,8 +137,8 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTabl
                             <td className="mono">{color.code}</td>
                             <td>
                               <span className="color-label">
-                                <ColorSwatch name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} zoomable />
-                                {color.colorName}
+                                <ColorSwatch name={color.colorName || color.code} hex={color.colorHex} imageUrl={color.imageUrl} zoomable />
+                                {color.colorName || '—'}
                               </span>
                             </td>
                             <td className="mono muted">{color.imageUrl ? '图片色样' : color.colorHex}</td>

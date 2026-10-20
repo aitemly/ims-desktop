@@ -16,8 +16,8 @@ export function GoodsAttributes({ value }: { value: Attributes & { readonly stoc
     <dl className="goods-attributes">
       <div><dt>库存</dt><dd>{value.stock.toLocaleString('zh-CN')}</dd></div>
       <div><dt>单价（元）</dt><dd>{formatPrice(value.unitPrice)}</dd></div>
-      <div><dt>体积（m³）</dt><dd>{formatMeasurement(value.volume)}</dd></div>
-      <div><dt>重量（kg）</dt><dd>{formatMeasurement(value.weight)}</dd></div>
+      <div><dt>体积（cm³）</dt><dd>{formatMeasurement(value.volume)}</dd></div>
+      <div><dt>重量（g）</dt><dd>{formatMeasurement(value.weight)}</dd></div>
     </dl>
   )
 }

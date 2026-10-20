@@ -302,7 +302,7 @@ test('color thumbnails persist, survive edits and renames, and clean up on repla
   const mainImage = imageFilePath(goods.imageUrl)
   const kept = await call('update', goods.id, {
     ...value, image: { kind: 'keep' },
-    colors: [{ ...goods.colors[1] }, { ...goods.colors[0], code: 'COLOR-IMAGES-RENAMED', colorName: '重命名花色' }]
+    colors: [{ ...goods.colors[1] }, { ...goods.colors[0], colorName: '重命名花色' }]
   })
   assert.equal(kept.ok, true)
   assert.equal(kept.goods.colors[1].id, goods.colors[0].id)
@@ -366,7 +366,10 @@ test('image save rollback preserves old files and removes all newly staged files
   `)
   try {
     await assert.rejects(call('update', created.goods.id, {
-      ...value, colors: [{ ...created.goods.colors[0], code: 'FAIL-IMAGE-SAVE', image: uploadImage() }]
+      ...value, colors: [
+        created.goods.colors[0],
+        { code: 'FAIL-IMAGE-SAVE', colorName: '失败花色', colorHex: '#000000', image: uploadImage() }
+      ]
     }), /image-save-test-failure/)
   } finally {
     database.exec('DROP TRIGGER reject_image_color')
@@ -540,6 +543,9 @@ test('new color drafts copy current defaults, start with zero stock, and keep in
   const existing = createColorDraft(defaults, { code: 'EXISTING', colorName: '白色', colorHex: '#FFFFFF', stock: 8, unitPrice: 0, volume: 0, weight: 0 })
   assert.equal(existing.stock, '8')
   assert.equal(existing.unitPrice, '0')
+  const generated = createColorDraft(defaults, undefined, 'AUTO-001')
+  assert.equal(generated.code, 'AUTO-001')
+  assert.equal(generated.colorName, '')
 })
 
 test('create and list persist defaults, color overrides, exact cents and summed stock', async () => {
@@ -577,7 +583,7 @@ test('article numbers are required and unique, while goods names may repeat', as
   assert.match(duplicate.message, /货号已存在/)
   const conflictingEdit = await call('update', second.goods.id, input('UNIQUE-02', { articleNumber: 'UNIQUE-01' }))
   assert.equal(conflictingEdit.ok, false)
-  assert.match(conflictingEdit.message, /货号已存在/)
+  assert.match(conflictingEdit.message, /货号创建后不可修改/)
   const ownNumber = await call('update', first.goods.id, input('UNIQUE-01', { name: '更新货品名称' }))
   assert.equal(ownNumber.ok, true)
   const missingNumber = await call('create', input('   '))
@@ -660,12 +666,17 @@ test('forms and both goods views display saved attributes and readonly goods sto
   assert.match(form, /颜色编码/)
   assert.match(form, /粘贴（⌘V）剪贴板/)
   assert.doesNotMatch(form, /SKU|Sku|sku/)
-  assert.ok(form.indexOf('货号（唯一）') < form.indexOf('货品名称'), 'article number should be the first goods field')
+  assert.match(form, /货号（创建后不可修改）/)
+  assert.equal(form.match(/<input class="mono"[^>]*readOnly=""/g)?.length, 2, 'edit form should freeze article number and color code')
+  const createForm = renderToStaticMarkup(createElement(GoodsForm, { goods: null, onClose: noop, onSaved: noop }))
+  assert.match(createForm, /货号（唯一）/)
+  assert.equal(createForm.match(/readOnly=""/g)?.length, 1, 'create form should only have the readonly stock summary')
+  assert.ok(createForm.indexOf('货号（唯一）') < createForm.indexOf('货品名称'), 'article number should be the first goods field')
   for (const View of [GoodsTable, GoodsGrid]) {
     const html = renderToStaticMarkup(createElement(View, { goods: [goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
     assert.match(html, /单价（元）/)
-    assert.match(html, /体积（m³）/)
-    assert.match(html, /重量（kg）/)
+    assert.match(html, /体积（cm³）/)
+    assert.match(html, /重量（g）/)
     assert.match(html, /19.99/)
     assert.match(html, />12</)
     assert.doesNotMatch(html, /SKU|Sku|sku/)
@@ -798,4 +809,40 @@ test('undo rejects stock changes after colors were edited', async () => {
   assert.match(stale.message, /颜色已被编辑/)
   assert.equal((await call('list')).find((item) => item.id === goods.id).stock, 9)
   await call('remove', goods.id)
+})
+
+test('names are optional and article numbers and color codes freeze after creation', async () => {
+  const created = await call('create', input('IMMUTABLE', {
+    name: '  ',
+    colors: [{ code: 'IMMUTABLE-001', colorName: '', colorHex: '#28876C' }]
+  }))
+  assert.equal(created.ok, true)
+  assert.equal(created.goods.name, '')
+  assert.equal(created.goods.colors[0].colorName, '')
+
+  const changedArticle = await call('update', created.goods.id, input('IMMUTABLE-NEW', {
+    colors: created.goods.colors
+  }))
+  assert.equal(changedArticle.ok, false)
+  assert.match(changedArticle.message, /货号创建后不可修改/)
+
+  const changedCode = await call('update', created.goods.id, input('IMMUTABLE', {
+    colors: [{ ...created.goods.colors[0], code: 'IMMUTABLE-002' }]
+  }))
+  assert.equal(changedCode.ok, false)
+  assert.match(changedCode.message, /颜色编码创建后不可修改/)
+
+  const kept = await call('update', created.goods.id, input('IMMUTABLE', {
+    name: '命名货品',
+    colors: [
+      { ...created.goods.colors[0], colorName: '绿色', stock: 4 },
+      { code: 'IMMUTABLE-CUSTOM', colorName: '新增花色', colorHex: '#000000' }
+    ]
+  }))
+  assert.equal(kept.ok, true)
+  assert.equal(kept.goods.name, '命名货品')
+  assert.equal(kept.goods.colors[0].colorName, '绿色')
+  assert.equal(kept.goods.colors[0].code, 'IMMUTABLE-001')
+  assert.equal(kept.goods.colors[1].code, 'IMMUTABLE-CUSTOM')
+  await call('remove', created.goods.id)
 })

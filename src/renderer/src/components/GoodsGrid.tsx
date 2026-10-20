@@ -21,7 +21,7 @@ export function GoodsGrid({ goods, onEdit, onManageStock, onDelete }: GoodsGridP
           </div>
           <div className="card-body">
             <h3 className="mono" title={goods.articleNumber}>{goods.articleNumber}</h3>
-            <p className="card-meta" title={goods.name}>{goods.name}</p>
+            <p className="card-meta" title={goods.name}>{goods.name || '—'}</p>
             <GoodsAttributes value={goods} />
             <details className="card-color-details">
               <summary className="card-color-toggle">
@@ -32,9 +32,9 @@ export function GoodsGrid({ goods, onEdit, onManageStock, onDelete }: GoodsGridP
                 {goods.colors.map((color) => (
                   <li key={color.id} className="card-color" title={color.imageUrl ? `${color.colorName} · 图片色样` : `${color.colorName} ${color.colorHex}`}>
                     <div className="card-color-heading">
-                      <ColorSwatch name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} zoomable />
+                      <ColorSwatch name={color.colorName || color.code} hex={color.colorHex} imageUrl={color.imageUrl} zoomable />
                       <span className="mono">{color.code}</span>
-                      <span className="muted">{color.colorName}</span>
+                      <span className="muted">{color.colorName || '—'}</span>
                     </div>
                     <GoodsAttributes value={color} />
                   </li>

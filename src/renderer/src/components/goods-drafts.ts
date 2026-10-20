@@ -28,12 +28,12 @@ export function attributeDraft(attributes?: GoodsAttributes): AttributeDraft {
   }
 }
 
-export function createColorDraft(defaults: AttributeDraft, color?: Color): ColorDraft {
+export function createColorDraft(defaults: AttributeDraft, color?: Color, code = ''): ColorDraft {
   nextDraftKey += 1
   return {
     key: nextDraftKey,
     id: color?.id,
-    code: color?.code ?? '',
+    code: color?.code ?? code,
     colorName: color?.colorName ?? '',
     colorHex: color?.colorHex ?? '#1F2A44',
     stock: String(color?.stock ?? 0),
