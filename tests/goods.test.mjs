@@ -407,7 +407,7 @@ test('color image validation rejects invalid uploads before writing data or file
 })
 
 test('color thumbnails appear in the form and both views; plain colors keep their hex swatches', async () => {
-  const value = input('IMAGE-RENDER')
+  const value = input('IMAGE-RENDER', { image: uploadImage() })
   value.colors[0].image = uploadImage()
   const created = await call('create', value)
   const noop = () => {}
@@ -418,7 +418,8 @@ test('color thumbnails appear in the form and both views; plain colors keep thei
   assert.match(form, /备用色值/)
   for (const View of [GoodsGrid, GoodsTable]) {
     const html = renderToStaticMarkup(createElement(View, { goods: [created.goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
-    assert.match(html, /class="color-swatch image"/)
+    assert.match(html, /class="color-swatch image zoomable"/)
+    assert.match(html, /goods-thumb [a-z]+ zoomable/)
     assert.ok(html.includes(created.goods.colors[0].imageUrl))
   }
   const plain = await call('update', created.goods.id, { ...value, colors: [{ ...created.goods.colors[0], image: { kind: 'remove' } }] })

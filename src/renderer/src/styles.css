@@ -1491,6 +1491,99 @@ input::placeholder {
   overflow-wrap: anywhere;
 }
 
+/* 图片放大预览 */
+
+.goods-thumb.zoomable, .color-swatch.zoomable {
+  cursor: zoom-in;
+}
+
+.image-hover-preview {
+  position: fixed;
+  z-index: 30;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--dialog-shadow);
+  pointer-events: none;
+  animation: preview-fade-in .16s ease-out;
+}
+
+@keyframes preview-fade-in {
+  from {
+    opacity: 0;
+    transform: scale(.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.image-hover-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.image-viewer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgb(10 16 24 / 82%);
+}
+
+.image-viewer-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+.image-viewer-stage img {
+  max-width: 90vw;
+  max-height: 88vh;
+  object-fit: contain;
+  cursor: zoom-in;
+  transition: transform .12s ease-out;
+}
+
+.image-viewer-stage.zoomed img {
+  cursor: grab;
+}
+
+.image-viewer-stage.dragging img {
+  cursor: grabbing;
+  transition: none;
+}
+
+.image-viewer-toolbar {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--dialog-shadow);
+  color: var(--text);
+  transform: translateX(-50%);
+}
+
+.image-viewer-scale {
+  min-width: 44px;
+  text-align: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 库存弹窗 */
 
 .stock-dialog {

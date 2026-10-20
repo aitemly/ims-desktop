@@ -6,6 +6,7 @@ import { GoodsGrid } from './components/GoodsGrid'
 import { GoodsStockDialog } from './components/GoodsStockDialog'
 import { GoodsTable } from './components/GoodsTable'
 import { Icon } from './components/Icon'
+import { ImageViewerHost } from './components/ImageViewer'
 
 type ViewMode = 'table' | 'grid'
 type Editing = { goods: Goods | null } | null
@@ -406,6 +407,7 @@ function App() {
           )}
         </div>
       )}
+      <ImageViewerHost />
     </div>
   )
 }

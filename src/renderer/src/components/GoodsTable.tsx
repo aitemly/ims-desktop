@@ -72,7 +72,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTabl
                   </button>
                 </td>
                 <td className="col-image">
-                  <GoodsThumb url={goods.imageUrl} alt={`${goods.articleNumber} ${goods.name}`} className="small" />
+                  <GoodsThumb url={goods.imageUrl} alt={`${goods.articleNumber} ${goods.name}`} className="small" zoomable />
                 </td>
                 <td className="cell-article mono">{goods.articleNumber}</td>
                 <td className="cell-name">{goods.name}</td>
@@ -88,7 +88,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTabl
                     <span>{goods.colors.length} 种颜色</span>
                     <span className="swatch-row">
                       {goods.colors.slice(0, SUMMARY_SWATCH_LIMIT).map((color) => (
-                        <ColorSwatch key={color.id} name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} />
+                        <ColorSwatch key={color.id} name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} zoomable />
                       ))}
                       {hiddenCount > 0 && <span className="muted">+{hiddenCount}</span>}
                     </span>
@@ -137,7 +137,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete }: GoodsTabl
                             <td className="mono">{color.code}</td>
                             <td>
                               <span className="color-label">
-                                <ColorSwatch name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} />
+                                <ColorSwatch name={color.colorName} hex={color.colorHex} imageUrl={color.imageUrl} zoomable />
                                 {color.colorName}
                               </span>
                             </td>
