@@ -13,6 +13,7 @@ import {
   type GoodsPage,
   type Color,
   type ColorInput,
+  type ColorHexSource,
   type ColorStockInput,
   type GoodsUndoResult
 } from '../shared/goods'
@@ -39,6 +40,7 @@ interface ColorRow {
   code: string
   color_name: string
   color_hex: string
+  color_hex_source: ColorHexSource
   image_file: string | null
   stock: number
   unit_price_cents: number
@@ -49,7 +51,7 @@ interface ColorRow {
 class GoodsValidationError extends Error {}
 
 const GOODS_COLUMNS = 'id, name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at'
-const COLOR_COLUMNS = 'id, goods_id, code, color_name, color_hex, image_file, stock, unit_price_cents, volume, weight'
+const COLOR_COLUMNS = 'id, goods_id, code, color_name, color_hex, color_hex_source, image_file, stock, unit_price_cents, volume, weight'
 const COLOR_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/
 
 function toColor(row: ColorRow): Color {
@@ -58,6 +60,7 @@ function toColor(row: ColorRow): Color {
     code: row.code,
     colorName: row.color_name,
     colorHex: row.color_hex,
+    colorHexSource: row.color_hex_source,
     imageUrl: row.image_file ? goodsImageUrl(row.image_file) : null,
     stock: row.stock,
     unitPrice: row.unit_price_cents / 100,
@@ -237,7 +240,7 @@ function normalizeColors(value: unknown, defaults: GoodsAttributes): ColorInput[
 
   const codes = new Set<string>()
   const ids = new Set<number>()
-  const colors = value.map((item: Partial<Record<keyof ColorInput, unknown>>, index) => {
+  const colors = value.map<ColorInput>((item: Partial<Record<keyof ColorInput, unknown>>, index) => {
     const label = `第 ${index + 1} 种颜色的`
     const code = requireText(item?.code, `${label}编码`, 100)
     const colorName = optionalText(item?.colorName, `${label}名称`, 50)
@@ -245,6 +248,10 @@ function normalizeColors(value: unknown, defaults: GoodsAttributes): ColorInput[
 
     if (!COLOR_HEX_PATTERN.test(colorHex)) {
       throw new GoodsValidationError(`${label}色值格式应为 #RRGGBB`)
+    }
+    const colorHexSource = item.colorHexSource
+    if (colorHexSource !== undefined && colorHexSource !== 'auto' && colorHexSource !== 'picker' && colorHexSource !== 'input') {
+      throw new GoodsValidationError(`${label}色值来源无效`)
     }
     if (codes.has(code)) {
       throw new GoodsValidationError(`颜色编码重复：${code}`)
@@ -260,6 +267,7 @@ function normalizeColors(value: unknown, defaults: GoodsAttributes): ColorInput[
       code,
       colorName,
       colorHex: colorHex.toUpperCase(),
+      colorHexSource,
       image: normalizeImage(item.image === undefined ? { kind: 'keep' } : item.image, `${label}缩略图`),
       stock: requireNumber(item.stock === undefined ? 0 : item.stock, `${label}库存`, 0),
       ...normalizeAttributes(
@@ -326,9 +334,9 @@ export function importGoodsBatch(values: unknown[], expectedBaseline?: string): 
       (name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at)
       VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`)
     const updateGoods = database.prepare('UPDATE goods SET name = ?, unit_price_cents = ?, volume = ?, weight = ?, updated_at = ? WHERE id = ?')
-    const updateColor = database.prepare('UPDATE goods_colors SET color_name = ?, color_hex = ?, stock = ?, unit_price_cents = ?, volume = ?, weight = ? WHERE id = ?')
-    const insertColor = database.prepare(`INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    const updateColor = database.prepare('UPDATE goods_colors SET color_name = ?, color_hex = ?, color_hex_source = ?, stock = ?, unit_price_cents = ?, volume = ?, weight = ? WHERE id = ?')
+    const insertColor = database.prepare(`INSERT INTO goods_colors (goods_id, code, color_name, color_hex, color_hex_source, sort_order, stock, unit_price_cents, volume, weight)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     for (const { input, existing, goodsChanged, colors } of plan.items) {
       if (!existing) {
         const result = insert.run(input.name, input.articleNumber, Math.round(input.unitPrice * 100), input.volume, input.weight, now, now)
@@ -341,8 +349,8 @@ export function importGoodsBatch(values: unknown[], expectedBaseline?: string): 
       let sortOrder = (database.prepare('SELECT COALESCE(MAX(sort_order), -1) AS last FROM goods_colors WHERE goods_id = ?').get(existing.id) as { last: number }).last
       for (const { input: color, existing: previous, changed } of colors) {
         if (!changed) continue
-        if (previous) updateColor.run(color.colorName, color.colorHex, color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight, previous.id)
-        else insertColor.run(existing.id, color.code, color.colorName, color.colorHex, ++sortOrder, color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight)
+        if (previous) updateColor.run(color.colorName, color.colorHex, color.colorHexSource!, color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight, previous.id)
+        else insertColor.run(existing.id, color.code, color.colorName, color.colorHex, color.colorHexSource!, ++sortOrder, color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight)
       }
     }
     return { ...plan.summary, goodsCount: plan.summary.createdGoodsCount + plan.summary.updatedGoodsCount, colorCount: plan.summary.createdColorCount + plan.summary.updatedColorCount }
@@ -403,12 +411,12 @@ interface SavedColor extends ColorInput {
 
 function insertColors(database: DatabaseSync, goodsId: number, colors: SavedColor[]): void {
   const insert = database.prepare(
-    `INSERT INTO goods_colors (id, goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight, image_file)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO goods_colors (id, goods_id, code, color_name, color_hex, color_hex_source, sort_order, stock, unit_price_cents, volume, weight, image_file)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
   colors.forEach((color, index) => {
     insert.run(
-      color.id ?? null, goodsId, color.code, color.colorName, color.colorHex, index,
+      color.id ?? null, goodsId, color.code, color.colorName, color.colorHex, color.colorHexSource ?? 'input', index,
       color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight, color.imageFile
     )
   })
@@ -455,6 +463,7 @@ function resolveColors(input: ColorInput[], images: Array<string | null>, existi
     return {
       ...color,
       id: previous?.id,
+      colorHexSource: color.colorHexSource ?? (previous?.color_hex === color.colorHex ? previous.color_hex_source : 'input'),
       imageFile: color.image?.kind === 'replace' ? images[index] : color.image?.kind === 'remove' ? null : previous?.image_file ?? null
     }
   })
@@ -619,6 +628,7 @@ function undoDelete(operation: Extract<UndoOperation, { kind: 'delete' }>): Good
         code: color.code,
         colorName: color.color_name,
         colorHex: color.color_hex,
+        colorHexSource: color.color_hex_source,
         stock: color.stock,
         unitPrice: color.unit_price_cents / 100,
         volume: color.volume,

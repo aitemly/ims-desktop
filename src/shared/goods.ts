@@ -4,12 +4,15 @@ export interface GoodsAttributes {
   readonly weight: number
 }
 
+export type ColorHexSource = 'auto' | 'picker' | 'input'
+
 export interface Color extends GoodsAttributes {
   readonly id: number
   readonly stock: number
   readonly code: string
   readonly colorName: string
   readonly colorHex: string
+  readonly colorHexSource: ColorHexSource
   readonly imageUrl: string | null
 }
 
@@ -30,6 +33,7 @@ export interface ColorInput extends GoodsAttributes {
   code: string
   colorName: string
   colorHex: string
+  colorHexSource?: ColorHexSource
   image?: GoodsImageChange
 }
 
@@ -103,3 +107,4 @@ export const GOODS_CHANNELS = {
 
 export const GOODS_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif'] as const
 export const GOODS_IMAGE_MAX_BYTES = 10 * 1024 * 1024
+export const DEFAULT_COLOR_HEX = '#000000'

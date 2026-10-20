@@ -1,4 +1,5 @@
-import type { GoodsAttributes, Color } from '../../../shared/goods'
+import type { GoodsAttributes, Color, ColorHexSource } from '../../../shared/goods'
+import { DEFAULT_COLOR_HEX } from '../../../shared/goods'
 
 export interface AttributeDraft {
   unitPrice: string
@@ -12,6 +13,7 @@ export interface ColorDraft extends AttributeDraft {
   code: string
   colorName: string
   colorHex: string
+  colorHexSource: ColorHexSource
   stock: string
   imageUrl: string | null
   newImage: File | null
@@ -35,7 +37,8 @@ export function createColorDraft(defaults: AttributeDraft, color?: Color, code =
     id: color?.id,
     code: color?.code ?? code,
     colorName: color?.colorName ?? '',
-    colorHex: color?.colorHex ?? '#1F2A44',
+    colorHex: color?.colorHex ?? DEFAULT_COLOR_HEX,
+    colorHexSource: color ? color.colorHexSource ?? 'input' : 'auto',
     stock: String(color?.stock ?? 0),
     imageUrl: color?.imageUrl ?? null,
     newImage: null,

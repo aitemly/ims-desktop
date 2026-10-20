@@ -64,6 +64,47 @@ async function search(keyword) {
   }, keyword)
 }
 
+async function setInput(selector, value) {
+  await evaluate((selector, value) => {
+    const input = document.querySelector(selector)
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }, selector, value)
+}
+
+async function uploadColorImage(center, { paste = false, transparent = false } = {}) {
+  await evaluate(async (center, paste, transparent) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 120; canvas.height = 80
+    const context = canvas.getContext('2d')
+    context.fillStyle = '#FFFFFF'; context.fillRect(0, 0, 120, 80)
+    if (transparent) context.clearRect(30, 20, 60, 40)
+    else {
+      context.fillStyle = center; context.fillRect(30, 20, 60, 40)
+      context.fillStyle = '#00FF00'; context.fillRect(75, 20, 15, 40)
+    }
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/png'))
+    const file = new File([blob], 'center.png', { type: 'image/png' })
+    const transfer = new DataTransfer()
+    transfer.items.add(file)
+    const item = document.querySelector('.color-editor-item')
+    if (paste) item.querySelector('[aria-label="颜色名称"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true }))
+    else {
+      const input = item.querySelector('input[type="file"]')
+      input.files = transfer.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+  }, center, paste, transparent)
+}
+
+async function newColorForm(articleNumber) {
+  await click('新增货品')
+  await waitFor(() => !!document.querySelector('.goods-dialog[open]'), 'goods form open')
+  await setInput('input[placeholder="例如：BG-2026-001"]', articleNumber)
+  await click('添加颜色')
+  await waitFor(() => !!document.querySelector('.color-editor-item'), 'new color added')
+}
+
 async function idle() {
   await waitFor(() => document.querySelector('.catalog-content')?.getAttribute('aria-busy') === 'false', 'catalog idle')
 }
@@ -782,6 +823,137 @@ async function main() {
     assert.deepEqual(await handlers.get('goods:list')(null), beforeRepeat)
     await screenshot('import-unchanged-preview')
     await evaluate(() => document.querySelector('[aria-label="关闭导入弹窗"]').click())
+  })
+
+  await check('automatic color follows uploads and paste, preserves transparency, and stays automatic after saving', async () => {
+    await newColorForm('CENTER-COLOR-UI')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+    await uploadColorImage('#C81020')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#C81020', 'center color extracted instead of dominant white background')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '自动生成')
+    await uploadColorImage('#0055FF')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'non-black automatic color follows the new image')
+    await setInput('[aria-label="色值"]', '#123456')
+    await uploadColorImage('#0055FF')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#123456')
+    await setInput('[aria-label="色值"]', '#000000')
+    await click('恢复自动')
+    await uploadColorImage('#C81020', { transparent: true })
+    await waitFor(() => !document.querySelector('.goods-dialog button[type="submit"]').disabled, 'transparent extraction finished')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+    await uploadColorImage('#0055FF', { paste: true })
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'paste center color extracted')
+    await screenshot('color-center-extraction')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'extracted color saved')
+    await idle()
+    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'CENTER-COLOR-UI')
+    assert.equal(saved.colors[0].colorHex, '#0055FF')
+    assert.equal(saved.colors[0].colorHexSource, 'auto')
+    assert.ok(saved.colors[0].imageUrl)
+    await search('CENTER-COLOR-UI')
+    await idle()
+    await click('编辑')
+    await waitFor(() => !!document.querySelector('.color-editor-item'), 'automatic color reopened')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '自动生成')
+    await uploadColorImage('#C81020')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#C81020', 'saved automatic color follows replacement image')
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    await handlers.get('goods:remove')(null, saved.id)
+    await search('000TEST')
+    await idle()
+  })
+
+  await check('manually entered or picked black stays locked after saving and can return to automatic mode', async () => {
+    await newColorForm('MANUAL-BLACK-UI')
+    await setInput('[aria-label="色值"]', '#123456')
+    await setInput('[aria-label="色值"]', '#000000')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动输入')
+    await uploadColorImage('#C81020')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'manual black saved')
+    await idle()
+    let saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'MANUAL-BLACK-UI')
+    assert.equal(saved.colors[0].colorHexSource, 'input')
+    await search('MANUAL-BLACK-UI')
+    await idle()
+    await click('编辑')
+    await waitFor(() => !!document.querySelector('.color-editor-item'), 'manual black reopened')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动输入')
+    await uploadColorImage('#0055FF')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+    await click('恢复自动')
+    await evaluate(() => {
+      const picker = document.querySelector('[aria-label="选择颜色"]')
+      picker.addEventListener('click', (event) => event.preventDefault(), { once: true })
+      picker.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动选色')
+    await uploadColorImage('#C81020')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+    await screenshot('color-source-manual-black')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'picker black saved')
+    await idle()
+    saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'MANUAL-BLACK-UI')
+    assert.equal(saved.colors[0].colorHexSource, 'picker')
+    await click('编辑')
+    await waitFor(() => !!document.querySelector('.color-editor-item'), 'picker source reopened')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动选色')
+    await click('恢复自动')
+    await uploadColorImage('#0055FF')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'restored automatic mode follows new image')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '自动生成')
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    await handlers.get('goods:remove')(null, saved.id)
+    await search('000TEST')
+    await idle()
+  })
+
+  await check('pending extraction blocks saving and cannot overwrite manual edits, newer images, or removed images', async () => {
+    await newColorForm('CENTER-COLOR-RACE')
+    await evaluate(() => {
+      window.__originalCreateImageBitmap = window.createImageBitmap
+      window.__colorDecodeJobs = []
+      window.createImageBitmap = (...args) => new Promise((resolve, reject) => {
+        window.__colorDecodeJobs.push(() => window.__originalCreateImageBitmap(...args).then(resolve, reject))
+      })
+    })
+    const release = async (index) => {
+      await evaluate(async (index) => { await window.__colorDecodeJobs[index]() }, index)
+      await delay(40)
+    }
+    try {
+      await uploadColorImage('#C81020')
+      assert.equal(await evaluate(() => document.querySelector('.goods-dialog button[type="submit"]').disabled), true)
+      await setInput('[aria-label="色值"]', '#112233')
+      assert.equal(await evaluate(() => document.querySelector('.goods-dialog button[type="submit"]').disabled), false)
+      await release(0)
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#112233')
+      await setInput('[aria-label="色值"]', '#000000')
+      await click('恢复自动')
+      await uploadColorImage('#C81020')
+      await uploadColorImage('#0055FF')
+      await release(2)
+      await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'latest upload extracted first')
+      await release(1)
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#0055FF')
+      await setInput('[aria-label="色值"]', '#000000')
+      await click('恢复自动')
+      await uploadColorImage('#C81020')
+      await evaluate(() => document.querySelector('.color-image-actions .danger').click())
+      assert.equal(await evaluate(() => document.querySelector('.goods-dialog button[type="submit"]').disabled), false)
+      await release(3)
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+      assert.equal(await evaluate(() => !!document.querySelector('.color-image-preview img')), false)
+      await uploadColorImage('#C81020')
+      await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+      await release(4)
+      assert.equal(await evaluate(() => !!document.querySelector('.goods-dialog[open]')), false)
+    } finally {
+      await evaluate(() => { window.createImageBitmap = window.__originalCreateImageBitmap; delete window.__originalCreateImageBitmap; delete window.__colorDecodeJobs })
+    }
   })
 
   await check('transfer dialogs keep actions visible in a narrow window', async () => {

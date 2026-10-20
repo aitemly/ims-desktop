@@ -112,8 +112,8 @@ test('version 2 data survives migration with zero defaults; migrations are repea
       INSERT INTO products VALUES (1, '旧货品', 'OLD-001', 'old.png', '2026-10-19', '2026-10-19');
       INSERT INTO product_skus VALUES (1, 1, 'OLD-SKU', '红色', '#FF0000', 0);
     `)
-    assert.equal(runMigrations(database), 6)
-    assert.equal(runMigrations(database), 6)
+    assert.equal(runMigrations(database), 7)
+    assert.equal(runMigrations(database), 7)
     const goods = database.prepare('SELECT * FROM goods').get()
     const color = database.prepare('SELECT * FROM goods_colors').get()
     assert.equal(goods.name, '旧货品')
@@ -156,11 +156,11 @@ test('version 3 upgrades preserve values, identifiers, constraints, foreign keys
     `)
     const previousGoods = database.prepare('SELECT * FROM products').get()
     const previousColor = database.prepare('SELECT * FROM product_skus').get()
-    assert.equal(runMigrations(database), 6)
-    assert.equal(runMigrations(database), 6)
+    assert.equal(runMigrations(database), 7)
+    assert.equal(runMigrations(database), 7)
     assert.deepEqual(database.prepare('SELECT * FROM goods').get(), previousGoods)
     const { product_id: legacyId, ...previousColorFields } = previousColor
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId, image_file: null })
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId, image_file: null, color_hex_source: 'input' })
     assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
     const foreignKey = database.prepare('PRAGMA foreign_key_list(goods_colors)').get()
     assert.equal(foreignKey.table, 'goods')
@@ -205,12 +205,12 @@ test('version 4 color migration preserves records, order, stock, code uniqueness
     `)
     const previousGoods = database.prepare('SELECT * FROM goods').get()
     const previousColors = database.prepare('SELECT * FROM goods_skus ORDER BY sort_order').all()
-    assert.equal(runMigrations(database), 6)
-    assert.equal(runMigrations(database), 6)
+    assert.equal(runMigrations(database), 7)
+    assert.equal(runMigrations(database), 7)
     assert.deepEqual(database.prepare('SELECT * FROM goods').get(), previousGoods)
     assert.deepEqual(
       database.prepare('SELECT * FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })),
-      previousColors.map((row) => ({ ...row, image_file: null }))
+      previousColors.map((row) => ({ ...row, image_file: null, color_hex_source: 'input' }))
     )
     assert.equal(database.prepare('SELECT SUM(stock) AS stock FROM goods_colors WHERE goods_id = 41').get().stock, 20)
     assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name IN ('goods_skus', 'idx_goods_skus_goods_id')").get().count, 0)
@@ -248,9 +248,9 @@ test('version 5 color image migration keeps existing colors and defaults the new
         VALUES (1, 'EXISTING-COLOR', '原有颜色', '#28876C', 2, 11, 299, 0.002, 0.25);
     `)
     const previous = database.prepare('SELECT * FROM goods_colors').get()
-    assert.equal(runMigrations(database), 6)
-    assert.equal(runMigrations(database), 6)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previous, image_file: null })
+    assert.equal(runMigrations(database), 7)
+    assert.equal(runMigrations(database), 7)
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previous, image_file: null, color_hex_source: 'input' })
   } finally {
     database.close()
   }
@@ -279,6 +279,65 @@ test('legacy images move to the goods directory and mixed directories remain rea
   await assert.rejects(access(join(legacyDirectory, fallbackFile)))
   await images.deleteGoodsImage(saved)
   await assert.rejects(access(join(goodsDirectory, saved)))
+})
+
+test('color provenance migration preserves existing black and custom values as manual and validates source values', async () => {
+  const database = new DatabaseSync(':memory:')
+  try {
+    const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images']
+    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
+    for (const [index, file] of files.entries()) {
+      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
+      up(database)
+      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
+    }
+    database.exec(`INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '', 'OLD-SOURCE', '', '');
+      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, image_file) VALUES
+        (1, 'OLD-BLACK', '', '#000000', 0, 'kept.png'), (1, 'OLD-RED', '', '#FF0000', 1, NULL)`)
+    const before = database.prepare('SELECT * FROM goods_colors ORDER BY id').all()
+    assert.equal(runMigrations(database), 7)
+    assert.equal(runMigrations(database), 7)
+    assert.deepEqual(database.prepare('SELECT * FROM goods_colors ORDER BY id').all().map((row) => ({ ...row })), before.map((row) => ({ ...row, color_hex_source: 'input' })))
+    assert.throws(() => database.prepare("UPDATE goods_colors SET color_hex_source = 'invalid'").run())
+  } finally { database.close() }
+})
+
+test('color provenance survives editing, stock updates and delete undo, including explicitly selected black', async () => {
+  const created = await call('create', input('SOURCE-PERSIST', { colors: [
+    { code: 'SOURCE-AUTO', colorName: '', colorHex: '#0055FF', colorHexSource: 'auto' },
+    { code: 'SOURCE-PICKER', colorName: '', colorHex: '#000000', colorHexSource: 'picker' },
+    { code: 'SOURCE-INPUT', colorName: '', colorHex: '#000000', colorHexSource: 'input' }
+  ] }))
+  assert.equal(created.ok, true)
+  assert.deepEqual(created.goods.colors.map((color) => color.colorHexSource), ['auto', 'picker', 'input'])
+  const edited = await call('update', created.goods.id, input('SOURCE-PERSIST', { name: '改名称', colors: created.goods.colors.map(({ colorHexSource, ...color }) => color) }))
+  assert.equal(edited.ok, true)
+  assert.deepEqual(edited.goods.colors.map((color) => color.colorHexSource), ['auto', 'picker', 'input'])
+  await call('update-stock', edited.goods.id, edited.goods.colors.map((color) => ({ id: color.id, stock: 5 })))
+  const saved = (await call('list')).find((goods) => goods.id === edited.goods.id)
+  await call('remove', saved.id)
+  assert.equal((await call('undo')).ok, true)
+  assert.deepEqual((await call('list')).find((goods) => goods.id === saved.id), saved)
+  const invalid = await call('update', saved.id, input('SOURCE-PERSIST', { colors: saved.colors.map((color) => ({ ...color, colorHexSource: 'unknown' })) }))
+  assert.equal(invalid.ok, false)
+  assert.match(invalid.message, /色值来源无效/)
+  await call('remove', saved.id)
+})
+
+test('Excel imports preserve automatic provenance for untouched hex values and mark changed hex values as manual input', async () => {
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const original = (await call('create', input('SOURCE-IMPORT', { colors: [
+    { code: 'SOURCE-IMPORT-01', colorName: '', colorHex: '#0055FF', colorHexSource: 'auto', stock: 2 }
+  ] }))).goods
+  const same = input('SOURCE-IMPORT', { colors: [{ code: 'SOURCE-IMPORT-01', colorName: '', colorHex: '#0055FF', stock: 2 }] })
+  assert.equal(previewGoodsBatch([same]).summary.unchangedRowCount, 1)
+  assert.equal(importGoodsBatch([same]).goodsCount, 0)
+  const stockChanged = { ...same, colors: [{ ...same.colors[0], stock: 3 }] }
+  importGoodsBatch([stockChanged])
+  assert.equal((await call('list')).find((goods) => goods.id === original.id).colors[0].colorHexSource, 'auto')
+  importGoodsBatch([{ ...stockChanged, colors: [{ ...stockChanged.colors[0], colorHex: '#FF0000' }] }])
+  assert.equal((await call('list')).find((goods) => goods.id === original.id).colors[0].colorHexSource, 'input')
+  await call('remove', original.id)
 })
 
 test('color thumbnails persist, survive edits and renames, and clean up on replacement or deletion', async () => {
@@ -791,6 +850,8 @@ test('paged queries validate IPC input and bound page size', () => {
 test('new color drafts copy current defaults, start with zero stock, and keep independent values', () => {
   const defaults = { unitPrice: '19.99', volume: '0.001234', weight: '0.125' }
   const first = createColorDraft(defaults)
+  assert.equal(first.colorHex, '#000000')
+  assert.equal(first.colorHexSource, 'auto')
   assert.equal(first.stock, '0')
   assert.equal(first.unitPrice, '19.99')
   defaults.unitPrice = '29.99'
@@ -803,9 +864,23 @@ test('new color drafts copy current defaults, start with zero stock, and keep in
   const existing = createColorDraft(defaults, { code: 'EXISTING', colorName: '白色', colorHex: '#FFFFFF', stock: 8, unitPrice: 0, volume: 0, weight: 0 })
   assert.equal(existing.stock, '8')
   assert.equal(existing.unitPrice, '0')
+  assert.equal(existing.colorHex, '#FFFFFF')
+  assert.equal(existing.colorHexSource, 'input')
+  const automatic = createColorDraft(defaults, { colorHex: '#0055FF', colorHexSource: 'auto', unitPrice: 0, volume: 0, weight: 0, stock: 0 })
+  assert.equal(automatic.colorHexSource, 'auto')
   const generated = createColorDraft(defaults, undefined, 'AUTO-001')
   assert.equal(generated.code, 'AUTO-001')
   assert.equal(generated.colorName, '')
+})
+
+test('dominant color counts visible RGB pixels, preserves black and ignores fully transparent pixels', async () => {
+  const { dominantHex } = await server.ssrLoadModule('/src/renderer/src/components/dominant-color.ts')
+  assert.equal(dominantHex(new Uint8ClampedArray([
+    255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0,
+    200, 16, 32, 255, 0, 85, 255, 255, 200, 16, 32, 255
+  ])), '#C81020')
+  assert.equal(dominantHex(new Uint8ClampedArray([0, 0, 0, 255])), '#000000')
+  assert.equal(dominantHex(new Uint8ClampedArray([255, 0, 0, 0])), null)
 })
 
 test('create and list persist defaults, color overrides, exact cents and summed stock', async () => {

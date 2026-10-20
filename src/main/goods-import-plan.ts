@@ -21,8 +21,9 @@ export function planGoodsImport(inputs: GoodsInput[], current: Goods[]): GoodsIm
       const owner = codeOwners.get(color.code)
       if (owner && owner !== input.articleNumber) throw new Error(`颜色编码已被其他货品使用：${color.code}（所属货号：${owner}）`)
       const previous = colorsByCode.get(color.code)
+      const colorHexSource = color.colorHexSource ?? (previous?.colorHex === color.colorHex ? previous.colorHexSource : 'input')
       const changed = !previous || color.colorName !== previous.colorName || color.colorHex !== previous.colorHex || color.stock !== previous.stock ||
-        color.unitPrice !== previous.unitPrice || color.volume !== previous.volume || color.weight !== previous.weight
+        color.unitPrice !== previous.unitPrice || color.volume !== previous.volume || color.weight !== previous.weight || colorHexSource !== previous.colorHexSource
       const values = IMPORT_FIELDS.map((field) => {
         if (field.key === 'code') return color.code
         if (field.key === 'colorName') return color.colorName
@@ -43,7 +44,7 @@ export function planGoodsImport(inputs: GoodsInput[], current: Goods[]): GoodsIm
       if (!previous) summary.createdColorCount++
       else if (changed) summary.updatedColorCount++
       if (action === 'unchanged') summary.unchangedRowCount++
-      return { input: color, existing: previous, changed }
+      return { input: { ...color, colorHexSource }, existing: previous, changed }
     })
     // Include colors absent from the file when checking the goods stock total.
     const stocks = new Map(existing?.colors.map((color) => [color.code, color.stock]))

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   GOODS_IMAGE_EXTENSIONS,
   GOODS_IMAGE_MAX_BYTES,
+  DEFAULT_COLOR_HEX,
   type Goods,
   type GoodsImageChange,
   type GoodsInput
@@ -10,6 +11,7 @@ import { GoodsThumb } from './GoodsVisuals'
 import { Icon } from './Icon'
 import { ColorImagePicker } from './ColorImagePicker'
 import { attributeDraft, createColorDraft, type AttributeDraft, type ColorDraft } from './goods-drafts'
+import { extractCenterColor } from './dominant-color'
 
 interface GoodsFormProps {
   goods: Goods | null
@@ -18,6 +20,7 @@ interface GoodsFormProps {
 }
 
 const COLOR_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/
+const COLOR_SOURCE_LABELS = { auto: '自动生成', picker: '手动选色', input: '手动输入' }
 const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
 const CLIPBOARD_MIME_EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
@@ -75,9 +78,12 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [focusColorKey, setFocusColorKey] = useState<number | null>(null)
+  const colorImageJobs = useRef(new Map<number, symbol>())
+  const [extractingKeys, setExtractingKeys] = useState<ReadonlySet<number>>(new Set())
 
   useEffect(() => {
     dialogRef.current?.showModal()
+    return () => colorImageJobs.current.clear()
   }, [])
 
   // 新增颜色后滚动到该颜色区块并聚焦编码输入框
@@ -131,6 +137,8 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
       if (!previous) return
       event.preventDefault()
       restoringRef.current = true
+      colorImageJobs.current.clear()
+      setExtractingKeys(new Set())
       setName(previous.name)
       setArticleNumber(previous.articleNumber)
       setAttributes(previous.attributes)
@@ -182,7 +190,18 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   const displayedImage = newImage ? previewUrl : imageRemoved ? null : (goods?.imageUrl ?? null)
   const stock = colors.reduce((total, color) => total + Number(color.stock), 0)
 
+  function cancelColorImageJob(key: number) {
+    colorImageJobs.current.delete(key)
+    setExtractingKeys((current) => {
+      if (!current.has(key)) return current
+      const next = new Set(current)
+      next.delete(key)
+      return next
+    })
+  }
+
   function updateColor(key: number, patch: Partial<Omit<ColorDraft, 'key'>>) {
+    if (patch.colorHex !== undefined || patch.colorHexSource !== undefined || patch.imageRemoved) cancelColorImageJob(key)
     setColors((current) => current.map((color) => (color.key === key ? { ...color, ...patch } : color)))
   }
 
@@ -222,10 +241,28 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
     }
     setError(null)
     updateColor(key, { newImage: file, imageRemoved: false })
+    cancelColorImageJob(key)
+    const color = colorsRef.current.find((color) => color.key === key)
+    if (color?.colorHexSource !== 'auto') return
+    const job = Symbol()
+    colorImageJobs.current.set(key, job)
+    setExtractingKeys((current) => new Set(current).add(key))
+    void extractCenterColor(file).then((hex) => {
+      if (!hex || colorImageJobs.current.get(key) !== job) return
+      setColors((current) => current.map((color) => color.key === key && color.newImage === file && !color.imageRemoved && color.colorHexSource === 'auto'
+        ? { ...color, colorHex: hex } : color))
+    }).catch(() => {
+      // Keep the image and default color if decoding fails; manual color entry remains available.
+    }).finally(() => {
+      if (colorImageJobs.current.get(key) !== job) return
+      colorImageJobs.current.delete(key)
+      setExtractingKeys((current) => { const next = new Set(current); next.delete(key); return next })
+    })
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (colorImageJobs.current.size > 0) return
     if (colors.length === 0) {
       setError('请至少添加一种颜色')
       return
@@ -250,11 +287,12 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
         volume: Number(attributes.volume),
         weight: Number(attributes.weight),
         image,
-        colors: await Promise.all(colors.map(async ({ id, code, colorName, colorHex, stock, unitPrice, volume, weight, newImage, imageRemoved }) => ({
+        colors: await Promise.all(colors.map(async ({ id, code, colorName, colorHex, colorHexSource, stock, unitPrice, volume, weight, newImage, imageRemoved }) => ({
           id,
           code,
           colorName,
           colorHex,
+          colorHexSource,
           image: newImage
             ? { kind: 'replace' as const, extension: fileExtension(newImage), data: new Uint8Array(await newImage.arrayBuffer()) }
             : imageRemoved ? { kind: 'remove' as const } : { kind: 'keep' as const },
@@ -414,7 +452,10 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                       className="icon-button"
                       aria-label={`删除颜色${index + 1}`}
                       disabled={colors.length === 1}
-                      onClick={() => setColors((current) => current.filter((item) => item.key !== color.key))}
+                      onClick={() => {
+                        cancelColorImageJob(color.key)
+                        setColors((current) => current.filter((item) => item.key !== color.key))
+                      }}
                     >
                       <Icon name="close" />
                     </button>
@@ -444,24 +485,29 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                       />
                     </label>
                     <div className="field">
-                      <span>{color.newImage || (color.imageUrl && !color.imageRemoved) ? '备用色值' : '色值'}</span>
+                      <span className="color-value-heading">
+                        {color.newImage || (color.imageUrl && !color.imageRemoved) ? '备用色值' : '色值'}
+                        <small className={`color-source ${color.colorHexSource}`} aria-label="色值来源">{COLOR_SOURCE_LABELS[color.colorHexSource]}</small>
+                      </span>
                       <div className="color-input">
                         <input
                           type="color"
                           aria-label="选择颜色"
-                          value={COLOR_HEX_PATTERN.test(color.colorHex) ? color.colorHex : '#000000'}
-                          onChange={(event) => updateColor(color.key, { colorHex: event.target.value.toUpperCase() })}
+                          value={COLOR_HEX_PATTERN.test(color.colorHex) ? color.colorHex : DEFAULT_COLOR_HEX}
+                          onClick={() => updateColor(color.key, { colorHexSource: 'picker' })}
+                          onChange={(event) => updateColor(color.key, { colorHex: event.target.value.toUpperCase(), colorHexSource: 'picker' })}
                         />
                         <input
                           className="mono"
                           aria-label="色值"
                           value={color.colorHex}
-                          onChange={(event) => updateColor(color.key, { colorHex: event.target.value })}
+                          onChange={(event) => updateColor(color.key, { colorHex: event.target.value, colorHexSource: 'input' })}
                           pattern="#[0-9a-fA-F]{6}"
                           title="格式为 #RRGGBB"
                           required
                         />
                       </div>
+                      {color.colorHexSource !== 'auto' && <button type="button" className="link-button color-auto-reset" title="恢复后，上传或更换缩略图时重新取色" onClick={() => updateColor(color.key, { colorHexSource: 'auto' })}>恢复自动</button>}
                     </div>
                   </div>
                   <ColorImagePicker
@@ -469,6 +515,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                     imageUrl={color.imageRemoved ? null : color.imageUrl}
                     file={color.newImage}
                     disabled={saving}
+                    extracting={extractingKeys.has(color.key)}
                     onChange={(file) => handleColorImageChange(color.key, file)}
                     onRemove={() => updateColor(color.key, { newImage: null, imageRemoved: true })}
                   />
@@ -511,7 +558,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
           <button type="button" className="button" onClick={onClose} disabled={saving}>
             取消
           </button>
-          <button type="submit" className="button primary" disabled={saving}>
+          <button type="submit" className="button primary" disabled={saving || extractingKeys.size > 0}>
             {saving ? '保存中…' : <><Icon name="check" /> 保存货品</>}
           </button>
         </footer>
