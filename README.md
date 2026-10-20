@@ -34,11 +34,14 @@ pnpm run dev
 ```bash
 pnpm run typecheck
 pnpm test
+pnpm run test:ui
 pnpm run build
 pnpm run start
 ```
 
 `build` 会先执行类型检查，再构建主进程、预加载脚本和渲染进程。`start` 使用生产构建启动应用。
+
+`test:ui` 构建后使用 Electron 隔离窗口验证分页、滚动加载和不同窗口尺寸。测试使用临时数据库，截图和结果保存在命令输出的临时目录中。
 
 应用仅允许一个实例运行。再次启动时，次要进程会退出，主实例会恢复并聚焦已有窗口；渲染页面加载失败时，应用会销毁不可用窗口并以失败状态退出。
 

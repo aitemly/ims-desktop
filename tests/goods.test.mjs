@@ -427,7 +427,7 @@ test('color thumbnails appear in the form and both views; plain colors keep thei
 })
 
 test('preload and IPC expose the goods API and mutation results', async () => {
-  assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:create', 'goods:update', 'goods:remove'])
+  assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:list-page', 'goods:create', 'goods:update', 'goods:remove'])
   assert.deepEqual([...exposed.keys()], ['runtime', 'goodsApi'])
   const api = exposed.get('goodsApi')
   const created = await api.create(input('BRIDGE'))
@@ -437,8 +437,89 @@ test('preload and IPC expose the goods API and mutation results', async () => {
   assert.equal(created.goods.colors[0].code, 'BRIDGE-01')
   assert.equal(Object.hasOwn(created.goods, 'skus'), false)
   assert.ok((await api.list()).some((goods) => goods.id === created.goods.id))
+  const page = await api.listPage({ page: 1, pageSize: 20, keyword: 'BRIDGE' })
+  assert.deepEqual(page.items, [created.goods])
+  assert.equal(page.total, 1)
   await api.remove(created.goods.id)
   assert.ok(!(await api.list()).some((goods) => goods.id === created.goods.id))
+})
+
+test('paged queries have stable ordering, complete colors, global totals and recover after deleting the last page', async () => {
+  const created = []
+  try {
+    for (let index = 0; index < 7; index++) {
+      const result = await call('create', input(`PAGING-${index}`, {
+        image: index === 0 ? uploadImage() : { kind: 'keep' },
+        colors: [
+          { code: `PAGING-${index}-A`, colorName: '红色', colorHex: '#FF0000', stock: index },
+          { code: `PAGING-${index}-B`, colorName: '绿色', colorHex: '#00FF00', stock: 2 }
+        ]
+      }))
+      assert.equal(result.ok, true)
+      created.push(result.goods)
+    }
+    const database = databaseModule.getDatabase()
+    for (const goods of created) {
+      database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run('2026-10-20T00:00:00.000Z', goods.id)
+    }
+    const pages = [1, 2, 3].map((page) => call('list-page', { page, pageSize: 3, keyword: ' paging- ' }))
+    assert.deepEqual(pages.map((page) => page.items.length), [3, 3, 1])
+    assert.ok(pages.every((page) => page.total === 7 && page.pageSize === 3))
+    assert.deepEqual(pages.flatMap((page) => page.items.map((goods) => goods.id)), created.map((goods) => goods.id).reverse())
+    assert.deepEqual(pages[0].items[0].colors, created.at(-1).colors)
+    assert.equal(pages[0].items[0].stock, created.at(-1).stock)
+
+    const allGoods = await call('list')
+    assert.deepEqual(pages[0].overview, {
+      total: allGoods.length,
+      images: allGoods.filter((goods) => goods.imageUrl).length,
+      colors: allGoods.reduce((sum, goods) => sum + goods.colors.length, 0),
+      stock: allGoods.reduce((sum, goods) => sum + goods.stock, 0)
+    })
+    await call('remove', created[0].id)
+    const clamped = call('list-page', { page: 3, pageSize: 3, keyword: 'PAGING-' })
+    assert.equal(clamped.page, 2)
+    assert.equal(clamped.total, 6)
+    assert.equal(clamped.items.length, 3)
+  } finally {
+    for (const goods of created) await call('remove', goods.id)
+  }
+})
+
+test('paged search matches names and color codes across pages and treats wildcard characters literally', async () => {
+  const result = await call('create', input('SEARCH-%_\\', {
+    name: '分页搜索名称',
+    colors: [
+      { code: 'MATCH-ONE', colorName: '红色', colorHex: '#FF0000' },
+      { code: 'MATCH-TWO', colorName: '绿色', colorHex: '#00FF00' }
+    ]
+  }))
+  assert.equal(result.ok, true)
+  try {
+    for (const keyword of ['分页搜索名称', 'match-', '%_\\']) {
+      const page = call('list-page', { page: 1, pageSize: 1, keyword })
+      assert.equal(page.total, 1)
+      assert.deepEqual(page.items, [result.goods])
+    }
+    const empty = call('list-page', { page: 50, pageSize: 20, keyword: 'nonexistent-paging-search' })
+    assert.equal(empty.total, 0)
+    assert.equal(empty.page, 1)
+    assert.deepEqual(empty.items, [])
+    assert.ok(empty.overview.total > 0)
+  } finally {
+    await call('remove', result.goods.id)
+  }
+})
+
+test('paged queries validate IPC input and bound page size', () => {
+  for (const query of [
+    null, {}, { page: 0, pageSize: 20 }, { page: 1.5, pageSize: 20 },
+    { page: Infinity, pageSize: 20 }, { page: '1', pageSize: 20 },
+    { page: 1, pageSize: 0 }, { page: 1, pageSize: 101 }, { page: 1, pageSize: 2.5 },
+    { page: 1, pageSize: 20, keyword: 123 }
+  ]) {
+    assert.throws(() => call('list-page', query))
+  }
 })
 
 test('new color drafts copy current defaults, start with zero stock, and keep independent values', () => {

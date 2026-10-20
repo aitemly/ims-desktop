@@ -12,6 +12,7 @@ const runtime: RuntimeBridge = {
 
 const goodsApi: GoodsBridge = {
   list: () => ipcRenderer.invoke(GOODS_CHANNELS.list),
+  listPage: (query) => ipcRenderer.invoke(GOODS_CHANNELS.listPage, query),
   create: (input) => ipcRenderer.invoke(GOODS_CHANNELS.create, input),
   update: (id, input) => ipcRenderer.invoke(GOODS_CHANNELS.update, id, input),
   remove: (id) => ipcRenderer.invoke(GOODS_CHANNELS.remove, id)

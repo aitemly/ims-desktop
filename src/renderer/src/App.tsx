@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_DISPLAY_NAME } from '../../shared/app-info'
-import type { Goods } from '../../shared/goods'
+import type { Goods, GoodsPage } from '../../shared/goods'
 import { GoodsForm } from './components/GoodsForm'
 import { GoodsGrid } from './components/GoodsGrid'
 import { GoodsTable } from './components/GoodsTable'
@@ -9,52 +9,95 @@ import { Icon } from './components/Icon'
 type ViewMode = 'table' | 'grid'
 type Editing = { goods: Goods | null } | null
 
-function matchesKeyword(goods: Goods, keyword: string): boolean {
-  return (
-    goods.articleNumber.toLowerCase().includes(keyword) ||
-    goods.name.toLowerCase().includes(keyword) ||
-    goods.colors.some((color) => color.code.toLowerCase().includes(keyword))
-  )
+interface CatalogQuery {
+  keyword: string
+  viewMode: ViewMode
+  page: number
+  pageSize: number
+  revision: number
 }
 
-function App() {
-  const [goods, setGoods] = useState<Goods[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [keyword, setKeyword] = useState('')
-  const [viewMode, setViewMode] = useState<ViewMode>('table')
-  const [editing, setEditing] = useState<Editing>(null)
+const GRID_PAGE_SIZE = 24
 
-  const reload = useCallback(async () => {
-    try {
-      setGoods(await window.goodsApi.list())
-      setError(null)
-    } catch (cause) {
-      console.error('Failed to load goods:', cause)
-      setError('加载货品失败')
-    } finally {
-      setLoading(false)
-    }
+function App() {
+  const [query, setQuery] = useState<CatalogQuery>({ keyword: '', viewMode: 'table', page: 1, pageSize: 20, revision: 0 })
+  const [data, setData] = useState<(GoodsPage & { query: CatalogQuery }) | null>(null)
+  const [failure, setFailure] = useState<{ query: CatalogQuery; message: string } | null>(null)
+  const [mutationError, setMutationError] = useState<string | null>(null)
+  const [editing, setEditing] = useState<Editing>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const loadMoreRef = useRef<HTMLDivElement>(null)
+  const { keyword, viewMode, pageSize } = query
+  const goods = data?.items ?? []
+  const total = data?.total ?? 0
+  const overview = data?.overview ?? { total: 0, stock: 0, colors: 0, images: 0 }
+  const loading = data?.query !== query && failure?.query !== query
+  const loadError = failure?.query === query ? failure.message : null
+  const error = mutationError ?? loadError
+  const page = data?.page ?? 1
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
+  const hasMore = data !== null && data.page * data.pageSize < total
+
+  const reload = useCallback(() => {
+    setMutationError(null)
+    setQuery((current) => ({ ...current, page: current.viewMode === 'grid' ? 1 : current.page, revision: current.revision + 1 }))
   }, [])
 
   useEffect(() => {
-    void reload()
-  }, [reload])
+    let cancelled = false
+    void window.goodsApi.listPage({
+      page: query.page,
+      pageSize: query.viewMode === 'grid' ? GRID_PAGE_SIZE : query.pageSize,
+      keyword: query.keyword
+    }).then((result) => {
+      if (cancelled) return
+      setData((previous) => {
+        const append = query.viewMode === 'grid' && query.page > 1 && previous !== null &&
+          previous.query.viewMode === 'grid' && previous.query.keyword === query.keyword &&
+          previous.query.revision === query.revision && previous.page + 1 === result.page
+        return { ...result, items: append ? [...previous.items, ...result.items] : result.items, query }
+      })
+    }).catch((cause: unknown) => {
+      if (cancelled) return
+      console.error('Failed to load goods:', cause)
+      setFailure({ query, message: query.viewMode === 'grid' && query.page > 1 ? '加载更多货品失败' : '加载货品失败' })
+    })
+    return () => { cancelled = true }
+  }, [query])
 
-  const visibleGoods = useMemo(() => {
-    const normalized = keyword.trim().toLowerCase()
-    return normalized ? goods.filter((goods) => matchesKeyword(goods, normalized)) : goods
-  }, [goods, keyword])
+  useEffect(() => {
+    contentRef.current?.scrollTo({ top: 0 })
+  }, [keyword, viewMode, pageSize, viewMode === 'table' ? query.page : 1, query.revision])
 
-  const overview = useMemo(
-    () => ({
-      stock: goods.reduce((total, goods) => total + goods.stock, 0),
-      colors: goods.reduce((total, goods) => total + goods.colors.length, 0),
-      images: goods.filter((goods) => goods.imageUrl).length
-    }),
-    [goods]
-  )
-  const overviewUnavailable = loading || (error !== null && goods.length === 0)
+  useEffect(() => {
+    if (viewMode !== 'grid' || loading || loadError || !hasMore || !loadMoreRef.current) return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setQuery((current) => current === data?.query ? { ...current, page: data.page + 1 } : current)
+      }
+    }, { root: contentRef.current, rootMargin: '0px 0px 200px 0px' })
+    observer.observe(loadMoreRef.current)
+    return () => observer.disconnect()
+  }, [viewMode, loading, loadError, hasMore, data])
+
+  function setKeyword(keyword: string) {
+    setQuery((current) => ({ ...current, keyword, page: 1 }))
+  }
+
+  function setViewMode(viewMode: ViewMode) {
+    setQuery((current) => current.viewMode === viewMode ? current : { ...current, viewMode, page: 1 })
+  }
+
+  function retry() {
+    if (mutationError) {
+      reload()
+      return
+    }
+    setMutationError(null)
+    setQuery((current) => ({ ...current }))
+  }
+
+  const overviewUnavailable = data === null
 
   async function handleDelete(goods: Goods) {
     if (!window.confirm(`确定删除货品「${goods.articleNumber}（${goods.name}）」及其全部颜色吗？`)) {
@@ -62,15 +105,15 @@ function App() {
     }
     try {
       await window.goodsApi.remove(goods.id)
-      await reload()
+      reload()
     } catch (cause) {
       console.error('Failed to delete goods:', cause)
-      setError('删除货品失败')
+      setMutationError('删除货品失败')
     }
   }
 
   function renderContent() {
-    if (loading) {
+    if (loading && (viewMode === 'table' || query.page === 1)) {
       return (
         <div className="empty-state" role="status">
           <span className="loading-spinner" />
@@ -78,7 +121,7 @@ function App() {
         </div>
       )
     }
-    if (error && goods.length === 0) {
+    if (loadError && (viewMode === 'table' || query.page === 1)) {
       return (
         <div className="empty-state">
           <span className="empty-icon">
@@ -86,13 +129,13 @@ function App() {
           </span>
           <h2>暂时无法加载货品</h2>
           <p>请重试以获取你的货品信息。</p>
-          <button type="button" className="button" onClick={() => void reload()}>
+          <button type="button" className="button" onClick={retry}>
             重新加载
           </button>
         </div>
       )
     }
-    if (goods.length === 0) {
+    if (overview.total === 0) {
       return (
         <div className="empty-state">
           <span className="empty-icon">
@@ -106,7 +149,7 @@ function App() {
         </div>
       )
     }
-    if (visibleGoods.length === 0) {
+    if (total === 0) {
       return (
         <div className="empty-state">
           <span className="empty-icon">
@@ -122,11 +165,22 @@ function App() {
     }
 
     const viewProps = {
-      goods: visibleGoods,
+      goods,
       onEdit: (goods: Goods) => setEditing({ goods }),
       onDelete: (goods: Goods) => void handleDelete(goods)
     }
-    return viewMode === 'table' ? <GoodsTable {...viewProps} /> : <GoodsGrid {...viewProps} />
+    return viewMode === 'table' ? (
+      <GoodsTable key={`${keyword}:${page}:${pageSize}`} {...viewProps} />
+    ) : (
+      <>
+        <GoodsGrid {...viewProps} />
+        <div ref={loadMoreRef} className="grid-load-more" role="status">
+          {loading ? <><span className="loading-spinner" />正在加载更多货品…</> : loadError ? (
+            <button type="button" className="button" onClick={retry}>重新加载更多</button>
+          ) : hasMore ? '向下滚动加载更多' : '已加载全部货品'}
+        </div>
+      </>
+    )
   }
 
   return (
@@ -157,7 +211,7 @@ function App() {
             <article className="overview-card">
               <div>
                 <p>货品总数</p>
-                <strong>{overviewUnavailable ? '—' : goods.length.toLocaleString('zh-CN')}<span>件货品</span></strong>
+                <strong>{overviewUnavailable ? '—' : overview.total.toLocaleString('zh-CN')}<span>件货品</span></strong>
                 <small>你的全部货品档案</small>
               </div>
               <span className="stat-icon green"><Icon name="box" /></span>
@@ -182,7 +236,7 @@ function App() {
               <div>
                 <p>已配置主图</p>
                 <strong>{overviewUnavailable ? '—' : overview.images.toLocaleString('zh-CN')}<span>件货品</span></strong>
-                <small>{goods.length > 0 ? `还有 ${goods.length - overview.images} 件货品待完善主图` : '用图片展示货品的细节'}</small>
+                <small>{overview.total > 0 ? `还有 ${overview.total - overview.images} 件货品待完善主图` : '用图片展示货品的细节'}</small>
               </div>
               <span className="stat-icon amber"><Icon name="image" /></span>
             </article>
@@ -191,7 +245,7 @@ function App() {
           {error && (
             <p className="banner-error" role="alert">
               <Icon name="alert" />{error}
-              <button type="button" className="link-button" onClick={() => void reload()}>重试</button>
+              <button type="button" className="link-button" onClick={retry}>重试</button>
             </p>
           )}
 
@@ -199,7 +253,7 @@ function App() {
             <div className="catalog-heading">
               <div>
                 <h2 id="catalog-title">货品目录</h2>
-                <span className="count-badge">{goods.length}</span>
+                <span className="count-badge">{overview.total}</span>
               </div>
               <span className="catalog-hint">所有货品，尽在一处</span>
             </div>
@@ -234,14 +288,40 @@ function App() {
                 </button>
               </div>
             </div>
-            <div className={`catalog-content ${viewMode === 'grid' ? 'grid-content' : ''}`} aria-busy={loading}>
+            <div
+              ref={contentRef}
+              className={`catalog-content ${viewMode === 'grid' ? 'grid-content' : ''}`}
+              aria-busy={loading}
+              role="region"
+              aria-label={viewMode === 'table' ? '货品列表数据' : '货品卡片数据'}
+              tabIndex={0}
+            >
               {renderContent()}
             </div>
             <footer className="catalog-footer">
               <span role="status">
-                {loading ? '正在加载…' : error ? '货品数据加载异常' : `共 ${goods.length} 件货品${keyword.trim() ? ` · 找到 ${visibleGoods.length} 件` : ''}`}
+                {loading ? '正在加载…' : loadError ? '货品数据加载异常' : (
+                  `共 ${overview.total} 件货品${keyword.trim() ? ` · 找到 ${total} 件` : ''}` +
+                  (total > 0 ? viewMode === 'table' ? ` · 第 ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} 件` : ` · 已加载 ${goods.length} 件` : '')
+                )}
               </span>
-              <span><Icon name="check" /> 数据保存在本机</span>
+              {viewMode === 'table' ? (
+                <nav className="pagination" aria-label="货品列表分页">
+                  <label className="page-size">
+                    每页
+                    <select
+                      aria-label="每页条数"
+                      value={pageSize}
+                      onChange={(event) => setQuery((current) => ({ ...current, pageSize: Number(event.target.value), page: 1 }))}
+                    >
+                      {[20, 50, 100].map((size) => <option key={size} value={size}>{size} 条</option>)}
+                    </select>
+                  </label>
+                  <button type="button" className="button page-button" disabled={loading || !!loadError || page <= 1} onClick={() => setQuery((current) => ({ ...current, page: page - 1 }))}>上一页</button>
+                  <span aria-live="polite">第 {total === 0 ? 0 : page} / {total === 0 ? 0 : pageCount} 页</span>
+                  <button type="button" className="button page-button" disabled={loading || !!loadError || page >= pageCount} onClick={() => setQuery((current) => ({ ...current, page: page + 1 }))}>下一页</button>
+                </nav>
+              ) : <span><Icon name="check" /> 数据保存在本机</span>}
             </footer>
           </section>
           <p className="workspace-note">{APP_DISPLAY_NAME} <span>·</span> 简单管理，专注货品</p>
@@ -255,7 +335,8 @@ function App() {
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null)
-            void reload()
+            setMutationError(null)
+            setQuery((current) => ({ ...current, page: 1, revision: current.revision + 1 }))
           }}
         />
       )}

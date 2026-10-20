@@ -9,6 +9,8 @@ import {
   type GoodsImageChange,
   type GoodsInput,
   type GoodsMutationResult,
+  type GoodsOverview,
+  type GoodsPage,
   type Color,
   type ColorInput
 } from '../shared/goods'
@@ -92,6 +94,51 @@ function listGoods(database: DatabaseSync): Goods[] {
   }
 
   return goodsRows.map((row) => toGoods(row, colorsByGoods.get(row.id) ?? []))
+}
+
+function listGoodsPage(database: DatabaseSync, value: unknown): GoodsPage {
+  const query = value as Partial<{ page: unknown; pageSize: unknown; keyword: unknown }> | null
+  const requestedPage = requireId(query?.page, '页码')
+  const pageSize = requireId(query?.pageSize, '每页条数')
+  if (pageSize > 100) {
+    throw new GoodsValidationError('每页最多加载 100 件货品')
+  }
+  if (query?.keyword !== undefined && typeof query.keyword !== 'string') {
+    throw new GoodsValidationError('搜索关键词无效')
+  }
+  const keyword = ((query?.keyword as string | undefined) ?? '').trim().toLowerCase()
+  // instr treats %, _ and backslashes as literal search text, just like the search input.
+  const where = keyword ? `WHERE instr(lower(name), ?) > 0 OR instr(lower(article_number), ?) > 0
+    OR EXISTS (SELECT 1 FROM goods_colors WHERE goods_id = goods.id AND instr(lower(code), ?) > 0)` : ''
+  const parameters = keyword ? [keyword, keyword, keyword] : []
+  const { total } = database.prepare(`SELECT COUNT(*) AS total FROM goods ${where}`)
+    .get(...parameters) as { total: number }
+  const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / pageSize)))
+  const rows = database.prepare(
+    `SELECT ${GOODS_COLUMNS} FROM goods ${where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`
+  ).all(...parameters, pageSize, (page - 1) * pageSize) as unknown as GoodsRow[]
+  const colorsByGoods = new Map<number, Color[]>()
+  if (rows.length > 0) {
+    const colorRows = database.prepare(
+      `SELECT ${COLOR_COLUMNS} FROM goods_colors WHERE goods_id IN (${rows.map(() => '?').join(',')})
+       ORDER BY goods_id, sort_order`
+    ).all(...rows.map((row) => row.id)) as unknown as ColorRow[]
+    for (const row of colorRows) {
+      const colors = colorsByGoods.get(row.goods_id) ?? []
+      colors.push(toColor(row))
+      colorsByGoods.set(row.goods_id, colors)
+    }
+  }
+  const overview = database.prepare(`
+    SELECT COUNT(*) AS total, COUNT(image_file) AS images,
+      (SELECT COUNT(*) FROM goods_colors) AS colors,
+      (SELECT COALESCE(SUM(stock), 0) FROM goods_colors) AS stock
+    FROM goods
+  `).get() as unknown as GoodsOverview
+  return {
+    items: rows.map((row) => toGoods(row, colorsByGoods.get(row.id) ?? [])),
+    total, page, pageSize, overview: { ...overview }
+  }
 }
 
 function getGoods(database: DatabaseSync, id: number): Goods {
@@ -422,6 +469,7 @@ async function toMutationResult(work: () => Promise<Goods>): Promise<GoodsMutati
 
 export function registerGoodsHandlers(): void {
   ipcMain.handle(GOODS_CHANNELS.list, () => listGoods(getDatabase()))
+  ipcMain.handle(GOODS_CHANNELS.listPage, (_event, query: unknown) => listGoodsPage(getDatabase(), query))
   ipcMain.handle(GOODS_CHANNELS.create, (_event, input: unknown) =>
     toMutationResult(() => createGoods(normalizeInput(input)))
   )

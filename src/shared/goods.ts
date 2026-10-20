@@ -49,8 +49,30 @@ export type GoodsMutationResult =
   | { ok: true; goods: Goods }
   | { ok: false; message: string }
 
+export interface GoodsPageQuery {
+  page: number
+  pageSize: number
+  keyword?: string
+}
+
+export interface GoodsOverview {
+  total: number
+  stock: number
+  colors: number
+  images: number
+}
+
+export interface GoodsPage {
+  items: Goods[]
+  total: number
+  page: number
+  pageSize: number
+  overview: GoodsOverview
+}
+
 export interface GoodsBridge {
   list(): Promise<Goods[]>
+  listPage(query: GoodsPageQuery): Promise<GoodsPage>
   create(input: GoodsInput): Promise<GoodsMutationResult>
   update(id: number, input: GoodsInput): Promise<GoodsMutationResult>
   remove(id: number): Promise<void>
@@ -58,6 +80,7 @@ export interface GoodsBridge {
 
 export const GOODS_CHANNELS = {
   list: 'goods:list',
+  listPage: 'goods:list-page',
   create: 'goods:create',
   update: 'goods:update',
   remove: 'goods:remove'
