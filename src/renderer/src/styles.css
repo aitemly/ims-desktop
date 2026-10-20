@@ -502,6 +502,7 @@ button, input, select, a {
 
 .catalog-heading > div {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 9px;
 }
@@ -804,6 +805,68 @@ input::placeholder {
 }
 
 /* 列表 */
+
+.goods-selection-status {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goods-table.selectable {
+  user-select: none;
+}
+
+.goods-table > tbody > tr.selected > td,
+.goods-table > tbody > tr.selected:hover > td {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+.goods-table > tbody > tr.selected > td:first-child {
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.goods-context-menu {
+  position: fixed;
+  z-index: 100;
+  min-width: 210px;
+  max-width: calc(100vw - 16px);
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: 0 8px 28px #0003;
+}
+
+.goods-context-menu p {
+  margin: 0;
+  padding: 7px 10px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.goods-context-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--danger);
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.goods-context-menu button:hover,
+.goods-context-menu button:focus-visible {
+  background: var(--danger-bg);
+}
 
 .goods-table {
   width: 100%;

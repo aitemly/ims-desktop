@@ -31,6 +31,9 @@ function App() {
   const [editing, setEditing] = useState<Editing>(null)
   const [stockEditing, setStockEditing] = useState<Goods | null>(null)
   const [transfer, setTransfer] = useState<'import' | 'export' | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [selectedCount, setSelectedCount] = useState(0)
+  const deletingRef = useRef(false)
   const [toast, setToast] = useState<{ id: number; message: string; undoable: boolean } | null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const loadMoreRef = useRef<HTMLDivElement>(null)
@@ -44,6 +47,7 @@ function App() {
   const page = data?.page ?? 1
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const hasMore = data !== null && data.page * data.pageSize < total
+  const selectionHint = deleting ? '正在删除…' : selectedCount > 0 ? `已选择 ${selectedCount} 件货品 · 右键进行批量操作 · Esc 取消选择` : '拖动选择多行 · ⌘A / Ctrl+A 全选当前页 · 右键进行批量操作'
 
   const reload = useCallback(() => {
     setMutationError(null)
@@ -117,6 +121,7 @@ function App() {
   }, [toast])
 
   const handleUndo = useCallback(async () => {
+    if (deletingRef.current) return
     try {
       const result = await window.goodsApi.undo()
       if (result.ok) {
@@ -144,18 +149,26 @@ function App() {
     return () => document.removeEventListener('keydown', handleKeydown)
   }, [editing, stockEditing, transfer, handleUndo])
 
-  async function handleDelete(goods: Goods) {
-    const label = `「${goods.articleNumber}${goods.name ? `（${goods.name}）` : ''}」`
-    if (!window.confirm(`确定删除货品${label}及其全部颜色吗？`)) {
+  async function handleDeleteMany(items: Goods[]) {
+    if (deletingRef.current || items.length === 0) return
+    const goods = items[0]
+    const label = items.length === 1 ? `货品「${goods.articleNumber}${goods.name ? `（${goods.name}）` : ''}」` : `所选 ${items.length} 件货品`
+    if (!window.confirm(`确定删除${label}及其全部颜色吗？`)) {
       return
     }
+    deletingRef.current = true
+    setDeleting(true)
     try {
-      await window.goodsApi.remove(goods.id)
+      if (items.length === 1) await window.goodsApi.remove(goods.id)
+      else await window.goodsApi.removeMany(items.map((item) => item.id))
       reload()
-      showToast(`已删除货品${label}`, true)
+      showToast(`已删除${label}`, true)
     } catch (cause) {
       console.error('Failed to delete goods:', cause)
       setMutationError('删除货品失败')
+    } finally {
+      deletingRef.current = false
+      setDeleting(false)
     }
   }
 
@@ -215,10 +228,10 @@ function App() {
       goods,
       onEdit: (goods: Goods) => setEditing({ goods }),
       onManageStock: (goods: Goods) => setStockEditing(goods),
-      onDelete: (goods: Goods) => void handleDelete(goods)
+      onDelete: (goods: Goods) => void handleDeleteMany([goods])
     }
     return viewMode === 'table' ? (
-      <GoodsTable key={`${keyword}:${page}:${pageSize}`} {...viewProps} />
+      <GoodsTable key={`${keyword}:${page}:${pageSize}`} {...viewProps} onDeleteMany={handleDeleteMany} deleting={deleting} onSelectionCountChange={setSelectedCount} />
     ) : (
       <>
         <GoodsGrid {...viewProps} />
@@ -307,7 +320,9 @@ function App() {
                 <h2 id="catalog-title">货品目录</h2>
                 <span className="count-badge">{overview.total}</span>
               </div>
-              <span className="catalog-hint">所有货品，尽在一处</span>
+              {viewMode === 'table' && !loading && !loadError && goods.length > 0 ? (
+                <span className="goods-selection-status" role="status" title={selectionHint}>{selectionHint}</span>
+              ) : <span className="catalog-hint">所有货品，尽在一处</span>}
             </div>
             <div className="catalog-toolbar">
               <label className="search-field">

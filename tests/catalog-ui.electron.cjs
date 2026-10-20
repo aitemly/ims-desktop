@@ -68,6 +68,44 @@ async function idle() {
   await waitFor(() => document.querySelector('.catalog-content')?.getAttribute('aria-busy') === 'false', 'catalog idle')
 }
 
+async function rowPoint(index) {
+  const point = await evaluate((index) => {
+    const row = document.querySelectorAll('[data-goods-id]')[index]
+    const content = document.querySelector('.catalog-content')
+    const bounds = content.getBoundingClientRect()
+    const initial = row.getBoundingClientRect()
+    const header = document.querySelector('.goods-table > thead th').getBoundingClientRect()
+    if (initial.bottom > bounds.bottom) content.scrollTop += initial.bottom - bounds.bottom + 4
+    if (initial.top < header.bottom) content.scrollTop -= header.bottom - initial.top + 4
+    const box = row.querySelector('.cell-article').getBoundingClientRect()
+    return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }
+  }, index)
+  await delay(40)
+  return point
+}
+
+async function mouse(type, point, button = 'left', modifiers = []) {
+  window.webContents.sendInputEvent({ type, ...point, button, clickCount: 1, modifiers })
+  await delay(40)
+}
+
+async function shortcut(keyCode, modifiers = ['meta']) {
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+  await delay(40)
+}
+
+async function selectedCount() {
+  return evaluate(() => document.querySelectorAll('[data-goods-id][aria-selected="true"]').length)
+}
+
+async function contextMenu(index) {
+  const point = await rowPoint(index)
+  await mouse('mouseDown', point, 'right')
+  await mouse('mouseUp', point, 'right')
+  await waitFor(() => !!document.querySelector('[role="menu"]'), 'goods context menu')
+}
+
 async function scrollToBottom() {
   await evaluate(() => {
     const content = document.querySelector('.catalog-content')
@@ -102,6 +140,7 @@ async function geometry() {
     return {
       footer: box('.catalog-footer'), content: box('.catalog-content'),
       header: document.querySelector('.goods-table') ? box('.goods-table > thead th') : null,
+      selection: document.querySelector('.goods-selection-status') ? box('.goods-selection-status') : null,
       scrollTop: content.scrollTop, scrollHeight: content.scrollHeight,
       viewport: { width: innerWidth, height: innerHeight },
       documentHeight: document.documentElement.scrollHeight,
@@ -213,6 +252,8 @@ async function main() {
     assert.ok(after.scrollTop > 0)
     assert.equal(after.documentScroll, 0)
     assert.ok(Math.abs(after.header.top - after.content.top) <= 1)
+    assert.deepEqual(after.header, before.header, 'table header must not shift when scrolling starts')
+    assert.deepEqual(after.selection, before.selection, 'selection hint must stay outside the scrolling data area')
     assert.deepEqual(after.footer, before.footer)
     assert.ok(after.footer.bottom <= after.viewport.height)
     await screenshot('list-scrolled')
@@ -227,6 +268,134 @@ async function main() {
     await click('上一页')
     await idle()
     assert.equal(await evaluate(() => document.querySelector('.cell-article').textContent), 'UI-0101')
+  })
+
+  await check('mouse dragging selects rows in both directions; row controls keep their behavior', async () => {
+    window.setContentSize(1440, 1000)
+    await delay(80)
+    const first = await rowPoint(0)
+    const third = await rowPoint(2)
+    await mouse('mouseDown', first)
+    await mouse('mouseMove', third)
+    await mouse('mouseUp', third)
+    assert.equal(await selectedCount(), 3)
+    assert.equal(await evaluate(() => String(window.getSelection())), '')
+    await screenshot('list-multiselect')
+    await mouse('mouseDown', third)
+    await mouse('mouseMove', first)
+    await mouse('mouseUp', first)
+    assert.equal(await selectedCount(), 3)
+    const fourth = await rowPoint(3)
+    await mouse('mouseDown', fourth, 'left', ['meta'])
+    await mouse('mouseUp', fourth, 'left', ['meta'])
+    assert.equal(await selectedCount(), 4)
+    await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
+    assert.equal(await evaluate(() => document.querySelectorAll('.color-detail-row').length), 1)
+    assert.equal(await selectedCount(), 4)
+    await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
+  })
+
+  await check('right-click preserves selected rows, targets an unselected row, and keeps the menu on screen', async () => {
+    await contextMenu(1)
+    assert.equal(await selectedCount(), 4)
+    assert.match(await evaluate(() => document.querySelector('[role="menu"]').textContent), /删除所选货品（4）/)
+    await screenshot('list-context-menu')
+    await contextMenu(4)
+    assert.equal(await selectedCount(), 1)
+    assert.equal(await evaluate(() => document.querySelector('[aria-selected="true"] .cell-article').textContent), 'UI-0097')
+    await evaluate(() => document.querySelector('[data-goods-id]').dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: innerWidth - 1, clientY: innerHeight - 1
+    })))
+    const bounds = await evaluate(() => {
+      const rect = document.querySelector('[role="menu"]').getBoundingClientRect()
+      return { right: rect.right, bottom: rect.bottom, width: innerWidth, height: innerHeight }
+    })
+    assert.ok(bounds.right <= bounds.width - 7 && bounds.bottom <= bounds.height - 7)
+    await shortcut('Escape', [])
+    assert.equal(await evaluate(() => !!document.querySelector('[role="menu"]')), false)
+    await contextMenu(0)
+    await evaluate(() => document.querySelector('.catalog-content').dispatchEvent(new Event('scroll')))
+    await waitFor(() => !document.querySelector('[role="menu"]'), 'menu closes on scroll')
+  })
+
+  await check('dragging beyond the viewport scrolls to select offscreen rows and stops on release', async () => {
+    const first = await rowPoint(0)
+    const outside = await evaluate(() => {
+      const box = document.querySelector('.catalog-content').getBoundingClientRect()
+      return { x: Math.round(box.left + 180), y: Math.round(box.bottom + 10) }
+    })
+    await mouse('mouseDown', first)
+    await mouse('mouseMove', outside)
+    await waitFor(() => document.querySelectorAll('[data-goods-id][aria-selected="true"]').length === 10, 'drag autoscroll selects whole page')
+    await mouse('mouseUp', outside)
+    const scroll = (await geometry()).scrollTop
+    assert.ok(scroll > 0)
+    await delay(80)
+    assert.ok(Math.abs((await geometry()).scrollTop - scroll) <= 2, 'scrolling should stop after release')
+    await shortcut('Escape', [])
+  })
+
+  await check('select-all stays on the current page and leaves search and modal shortcuts alone', async () => {
+    await evaluate(() => document.querySelector('.catalog-content').focus())
+    await shortcut('A')
+    assert.equal(await selectedCount(), 10)
+    await shortcut('Escape', [])
+    await shortcut('A', ['control'])
+    assert.equal(await selectedCount(), 10)
+    await click('下一页')
+    await idle()
+    assert.equal(await selectedCount(), 0)
+    await evaluate(() => document.querySelector('.catalog-content').focus())
+    await shortcut('A')
+    assert.equal(await selectedCount(), 10)
+    await click('上一页')
+    await idle()
+    const allowed = await evaluate(() => {
+      const input = document.querySelector('.search-input')
+      input.focus()
+      return input.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true }))
+    })
+    assert.equal(allowed, true)
+    assert.equal(await selectedCount(), 0)
+    await click('新增货品')
+    await waitFor(() => !!document.querySelector('dialog[open]'), 'goods modal opened')
+    const modalAllowed = await evaluate(() => document.querySelector('dialog[open]').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true })
+    ))
+    assert.equal(modalAllowed, true)
+    assert.equal(await selectedCount(), 0)
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    await search('UI-0101')
+    await idle()
+    assert.equal(await selectedCount(), 0)
+    await search('')
+    await idle()
+  })
+
+  await check('context-menu bulk deletion can be canceled, confirmed, and undone as one operation', async () => {
+    await evaluate(() => document.querySelector('.catalog-content').focus())
+    await shortcut('A')
+    await contextMenu(0)
+    await evaluate(() => {
+      window.confirm = (message) => { window.__deleteConfirmation = message; return false }
+      document.querySelector('[role="menuitem"]').click()
+    })
+    assert.equal(await selectedCount(), 10)
+    assert.match(await evaluate(() => window.__deleteConfirmation), /10 件货品及其全部颜色/)
+    assert.equal((await handlers.get('goods:list')(null)).length, 101)
+    await contextMenu(0)
+    await evaluate(() => { window.confirm = () => true; document.querySelector('[role="menuitem"]').click() })
+    await waitFor(() => document.querySelector('.catalog-footer').textContent.includes('共 91 件货品'), 'bulk delete refresh')
+    assert.equal((await handlers.get('goods:list')(null)).length, 91)
+    assert.equal(await selectedCount(), 0)
+    await evaluate(() => document.querySelector('.catalog-content').focus())
+    await shortcut('Z')
+    await waitFor(() => document.querySelector('.catalog-footer').textContent.includes('共 101 件货品'), 'bulk undo refresh')
+    await idle()
+    assert.equal((await handlers.get('goods:list')(null)).length, 101)
+    assert.equal(await evaluate(() => document.querySelector('.cell-article').textContent), 'UI-0101')
+    window.setContentSize(1000, 700)
+    await delay(80)
   })
 
   await check('page sizes 5, 20, 50 and 100 work, including the partial last page', async () => {

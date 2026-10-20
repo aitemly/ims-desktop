@@ -86,6 +86,7 @@ export interface GoodsBridge {
   update(id: number, input: GoodsInput): Promise<GoodsMutationResult>
   updateStock(id: number, stocks: ColorStockInput[]): Promise<GoodsMutationResult>
   remove(id: number): Promise<void>
+  removeMany(ids: number[]): Promise<void>
   undo(): Promise<GoodsUndoResult>
 }
 
@@ -96,6 +97,7 @@ export const GOODS_CHANNELS = {
   update: 'goods:update',
   updateStock: 'goods:update-stock',
   remove: 'goods:remove',
+  removeMany: 'goods:remove-many',
   undo: 'goods:undo'
 } as const
 

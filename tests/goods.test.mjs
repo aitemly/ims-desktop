@@ -433,7 +433,7 @@ test('color thumbnails appear in the form and both views; plain colors keep thei
 })
 
 test('preload and IPC expose the goods API and mutation results', async () => {
-  assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:list-page', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:undo'])
+  assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:list-page', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:remove-many', 'goods:undo'])
   assert.deepEqual([...exposed.keys()], ['runtime', 'goodsApi', 'goodsTransferApi'])
   const api = exposed.get('goodsApi')
   const created = await api.create(input('BRIDGE'))
@@ -448,6 +448,63 @@ test('preload and IPC expose the goods API and mutation results', async () => {
   assert.equal(page.total, 1)
   await api.remove(created.goods.id)
   assert.ok(!(await api.list()).some((goods) => goods.id === created.goods.id))
+})
+
+test('batch deletion validates all IDs and restores the entire selection and images with one undo', async () => {
+  const api = exposed.get('goodsApi')
+  const items = []
+  for (let i = 0; i < 3; i++) {
+    const result = await api.create(input(`BULK-DELETE-${i}`, {
+      image: uploadImage(),
+      colors: [{ code: `BULK-DELETE-${i}-01`, colorName: '绿色', colorHex: '#28876C', stock: i + 1, image: uploadImage() }]
+    }))
+    assert.equal(result.ok, true)
+    items.push(result.goods)
+  }
+  for (const ids of [null, [], [items[0].id, -1], [items[0].id, '2'], Array(101).fill(items[0].id)]) {
+    await assert.rejects(async () => api.removeMany(ids))
+    assert.deepEqual((await api.list()).filter((item) => items.some(({ id }) => id === item.id)), [...items].reverse())
+  }
+  await api.removeMany([items[0].id, items[1].id, items[0].id, 999999])
+  assert.ok((await api.list()).some(({ id }) => id === items[2].id))
+  for (const item of items.slice(0, 2)) {
+    assert.ok(!(await api.list()).some(({ id }) => id === item.id))
+    await assert.rejects(access(imageFilePath(item.imageUrl)))
+    await assert.rejects(access(imageFilePath(item.colors[0].imageUrl)))
+  }
+  // Repeated removal is a no-op and must not create a second undo entry.
+  await api.removeMany(items.slice(0, 2).map(({ id }) => id))
+  const undone = await api.undo()
+  assert.equal(undone.ok, true)
+  assert.match(undone.summary, /2 件货品/)
+  for (const item of items) {
+    assert.deepEqual((await api.list()).find(({ id }) => id === item.id), item)
+    await access(imageFilePath(item.imageUrl))
+    await access(imageFilePath(item.colors[0].imageUrl))
+  }
+  await api.removeMany(items.map(({ id }) => id))
+})
+
+test('batch deletion and undo roll back the entire batch on a database error or restore conflict', async () => {
+  const first = (await call('create', input('BULK-ATOMIC-1'))).goods
+  const second = (await call('create', input('BULK-ATOMIC-2'))).goods
+  const database = databaseModule.getDatabase()
+  database.exec(`CREATE TRIGGER fail_batch_delete BEFORE DELETE ON goods WHEN OLD.id = ${second.id}
+    BEGIN SELECT RAISE(ABORT, 'simulated deletion failure'); END`)
+  try {
+    await assert.rejects(call('remove-many', [first.id, second.id]), /simulated deletion failure/)
+    for (const item of [first, second]) assert.deepEqual((await call('list')).find(({ id }) => id === item.id), item)
+  } finally {
+    database.exec('DROP TRIGGER fail_batch_delete')
+  }
+  await call('remove-many', [first.id, second.id])
+  const replacement = (await call('create', input('BULK-ATOMIC-2'))).goods
+  const conflict = await call('undo')
+  assert.equal(conflict.ok, false)
+  assert.match(conflict.message, /货号已被使用/)
+  assert.ok(!(await call('list')).some(({ id }) => id === first.id), 'first restored item must roll back if the second conflicts')
+  assert.deepEqual((await call('list')).find(({ id }) => id === replacement.id), replacement)
+  await call('remove', replacement.id)
 })
 
 test('batch import is atomic, insert-only and rechecks conflicts at confirmation', async () => {
