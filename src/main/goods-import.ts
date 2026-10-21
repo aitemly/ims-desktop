@@ -1,13 +1,18 @@
 import ExcelJS from 'exceljs'
-import type { GoodsInput } from '../shared/goods'
-import { IMPORT_FIELDS, exportValue, type ImportIssue, type ImportPreview, type ImportRow } from '../shared/goods-transfer'
+import { GOODS_IMAGE_EXTENSIONS, GOODS_IMAGE_MAX_BYTES, DEFAULT_COLOR_HEX, type GoodsInput, type GoodsImageChange } from '../shared/goods'
+import { IMPORT_FIELDS, IMPORT_IMAGE_MAX_TOTAL_BYTES, isImportImageField, exportValue, type ImportIssue, type ImportPreview, type ImportRow } from '../shared/goods-transfer'
+import { colorNameFromHex } from '../shared/color-names'
+import { createImportImageInspector, validateImportArchive, type ImportImageInspector, type ImportImageInspection } from './goods-import-images'
 import { getDatabase } from './database'
 import { listGoods, previewGoodsBatch, validateGoodsBatch } from './goods'
 
 export const IMPORT_HEADERS = IMPORT_FIELDS.map((field) => field.label)
 const NUMERIC_FIELDS = new Set(['unitPrice', 'volume', 'weight', 'colorStock', 'colorUnitPrice', 'colorVolume', 'colorWeight'])
+const ARTICLE_INDEX = IMPORT_FIELDS.findIndex((field) => field.key === 'articleNumber')
+const CODE_INDEX = IMPORT_FIELDS.findIndex((field) => field.key === 'code')
 
-export async function parseImport(buffer: Buffer): Promise<{ inputs: GoodsInput[]; baseline: string; preview: Omit<ImportPreview, 'token' | 'fileName'> }> {
+export async function parseImport(buffer: Buffer, inspectorFactory: () => ImportImageInspector = createImportImageInspector): Promise<{ inputs: GoodsInput[]; baseline: string; preview: Omit<ImportPreview, 'token' | 'fileName'> }> {
+  validateImportArchive(buffer)
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.load(Uint8Array.from(buffer).buffer)
   const sheet = workbook.getWorksheet('货品数据') ?? workbook.worksheets[0]
@@ -24,12 +29,46 @@ export async function parseImport(buffer: Buffer): Promise<{ inputs: GoodsInput[
     if (!headers.has(label)) throw new Error(`缺少必填列：${label}，请下载导入模板`)
   }
   const issues: ImportIssue[] = []
+  const pictures = new Map<string, { image: Extract<GoodsImageChange, { kind: 'replace' }>; inspection: ImportImageInspection }>()
+  const inspections = new Map<number, { image: Extract<GoodsImageChange, { kind: 'replace' }>; inspection: ImportImageInspection }>()
+  let imageBytes = 0
+  const inspector = inspectorFactory()
+  try {
+    for (const picture of sheet.getImages()) {
+      const row = Math.floor(picture.range.tl.row) + 1
+      const column = Math.floor(picture.range.tl.col) + 1
+      try {
+        if (!Number.isFinite(row) || !Number.isFinite(column) || row < 2 || row > sheet.rowCount || !sheet.getRow(row).hasValues) throw new Error('图片左上角必须放在有货号和颜色编码的数据行内')
+        const field = IMPORT_FIELDS.find((field) => isImportImageField(field.key) && headers.get(field.label) === column)
+        if (!field || sheet.getCell(row, column).isMerged) throw new Error('图片左上角必须位于「货品主图」或「颜色缩略图」列，图片单元格不能合并')
+        const key = `${row}:${field.key}`
+        if (pictures.has(key)) throw new Error(`${field.label}同一单元格只能放一张图片`)
+        const id = Number(picture.imageId)
+        let loaded = inspections.get(id)
+        if (!loaded) {
+          const media = workbook.getImage(id)
+          const extension = media?.extension?.toLowerCase()
+          if (!(GOODS_IMAGE_EXTENSIONS as readonly string[]).includes(extension)) throw new Error(`${field.label}格式不支持，请使用 PNG、JPG、WebP 或 GIF`)
+          const data = media.buffer ? Buffer.from(media.buffer) : media.base64 ? Buffer.from(media.base64.replace(/^data:[^,]*,/, ''), 'base64') : Buffer.alloc(0)
+          if (data.length === 0 || data.length > GOODS_IMAGE_MAX_BYTES) throw new Error(`${field.label}不能为空，且单张不能超过 10 MB`)
+          imageBytes += data.length
+          if (imageBytes > IMPORT_IMAGE_MAX_TOTAL_BYTES) throw new Error('每批图片总大小不能超过 80 MB')
+          loaded = { image: { kind: 'replace', extension, data }, inspection: await inspector.inspect(data, extension) }
+          inspections.set(id, loaded)
+        }
+        pictures.set(key, loaded)
+      } catch (error) {
+        issues.push({ row: Number.isFinite(row) ? row : 0, message: `第 ${column} 列：${error instanceof Error ? error.message : '图片无效，请重新插入图片'}` })
+      }
+    }
+  } finally { inspector.close() }
   let rows: ImportRow[] = []
   const current = listGoods(getDatabase())
   const byArticle = new Map(current.map((goods) => [goods.articleNumber, goods]))
   const codeOwners = new Map(current.flatMap((goods) => goods.colors.map((color) => [color.code, goods.articleNumber] as const)))
-  const groups = new Map<string, { input: GoodsInput; row: number }>()
+  const groups = new Map<string, { input: GoodsInput; row: number; imageRow?: number; thumbnail?: string }>()
   const codes = new Set<string>()
+  const rowNumbers = new Map<string, number>()
   for (let rowNumber = 2; rowNumber <= sheet.rowCount; rowNumber++) {
     const row = sheet.getRow(rowNumber)
     if (!row.hasValues) continue
@@ -44,6 +83,10 @@ export async function parseImport(buffer: Buffer): Promise<{ inputs: GoodsInput[
       for (const field of IMPORT_FIELDS) {
         const column = headers.get(field.label)
         const raw = column ? row.getCell(column).value : null
+        if (isImportImageField(field.key)) {
+          if (raw !== null && (typeof raw !== 'string' || raw.trim() !== '')) throw new Error(`${field.label}请插入浮动图片，不支持路径、链接、公式或单元格图片`)
+          continue
+        }
         // Formula caches, hyperlinks and rich text must not silently become imported identifiers or values.
         if (raw !== null && typeof raw !== 'string' && typeof raw !== 'number') throw new Error(`${field.label}必须为文字或数值，不支持公式`)
         const text = typeof raw === 'string' ? raw.trim() : raw
@@ -60,10 +103,23 @@ export async function parseImport(buffer: Buffer): Promise<{ inputs: GoodsInput[
         } else values[field.key] = text ?? ''
       }
       const input: GoodsInput = {
-        articleNumber: String(values.articleNumber), name: String(values.name), image: { kind: 'keep' },
+        articleNumber: String(values.articleNumber), name: String(values.name), image: pictures.get(`${rowNumber}:imageUrl`)?.image ?? { kind: 'keep' },
         unitPrice: Number(values.unitPrice), volume: Number(values.volume), weight: Number(values.weight),
-        colors: [{ code: String(values.code), colorName: String(values.colorName), colorHex: String(values.colorHex),
+        colors: [{ code: String(values.code), colorName: String(values.colorName), colorHex: String(values.colorHex), image: pictures.get(`${rowNumber}:colorImageUrl`)?.image,
           stock: Number(values.colorStock), unitPrice: Number(values.colorUnitPrice), volume: Number(values.colorVolume), weight: Number(values.colorWeight) }]
+      }
+      const color = input.colors[0]
+      const explicit = (label: string) => {
+        const column = headers.get(label)
+        const value = column ? row.getCell(column).value : null
+        return value !== null && String(value).trim() !== ''
+      }
+      const picture = pictures.get(`${rowNumber}:colorImageUrl`)
+      if (picture) {
+        color.colorHexSource = explicit('颜色色值') ? 'input' : existingColor?.colorHexSource ?? 'auto'
+        color.colorNameSource = explicit('颜色名称') ? 'input' : existingColor?.colorNameSource ?? 'auto'
+        if (color.colorHexSource === 'auto') color.colorHex = picture.inspection.hex ?? (existingColor?.colorHex ?? DEFAULT_COLOR_HEX)
+        if (color.colorNameSource === 'auto') color.colorName = colorNameFromHex(color.colorHex) ?? color.colorName
       }
       const [checked] = validateGoodsBatch([input])
       const owner = codeOwners.get(checked.colors[0].code)
@@ -75,9 +131,15 @@ export async function parseImport(buffer: Buffer): Promise<{ inputs: GoodsInput[
         if (['name', 'unitPrice', 'volume', 'weight'].some((key) => previous.input[key as keyof GoodsInput] !== input[key as keyof GoodsInput])) {
           throw new Error(`同一货号的货品名称、单价、体积和重量必须一致（与第 ${previous.row} 行冲突）`)
         }
+        if (checked.image.kind === 'replace') {
+          if (previous.input.image.kind === 'replace' && !Buffer.from(previous.input.image.data).equals(checked.image.data)) throw new Error(`同一货号的货品主图必须一致（与第 ${previous.imageRow} 行冲突）`)
+          previous.input.image = checked.image
+          previous.imageRow ??= rowNumber
+          previous.thumbnail = pictures.get(`${rowNumber}:imageUrl`)?.inspection.thumbnail
+        }
         previous.input.colors.push(checked.colors[0])
-      } else groups.set(input.articleNumber, { input: checked, row: rowNumber })
-      rows.push({ row: rowNumber, action: 'invalid', values: IMPORT_FIELDS.map((field) => values[field.key]), changes: [] })
+      } else groups.set(input.articleNumber, { input: checked, row: rowNumber, imageRow: checked.image.kind === 'replace' ? rowNumber : undefined, thumbnail: pictures.get(`${rowNumber}:imageUrl`)?.inspection.thumbnail })
+      rowNumbers.set(JSON.stringify([checked.articleNumber, checked.colors[0].code]), rowNumber)
     } catch (error) {
       issues.push({ row: rowNumber, message: error instanceof Error ? error.message : '数据无效' })
     }
@@ -88,8 +150,20 @@ export async function parseImport(buffer: Buffer): Promise<{ inputs: GoodsInput[
   if (inputs.length > 0) {
     try {
       const plan = previewGoodsBatch(inputs)
-      const rowNumbers = new Map(rows.map((row) => [JSON.stringify([row.values[0], row.values[5]]), row.row]))
-      rows = plan.rows.map((row) => ({ ...row, row: rowNumbers.get(JSON.stringify([row.values[0], row.values[5]]))! })).sort((a, b) => a.row - b.row)
+      let previewBytes = 0
+      rows = plan.rows.map((row) => {
+        const number = rowNumbers.get(JSON.stringify([row.values[ARTICLE_INDEX], row.values[CODE_INDEX]]))!
+        const thumbnails = { imageUrl: groups.get(String(row.values[ARTICLE_INDEX]))?.thumbnail, colorImageUrl: pictures.get(`${number}:colorImageUrl`)?.inspection.thumbnail }
+        const values = row.values.map((value, index) => {
+          const key = IMPORT_FIELDS[index].key
+          if (!isImportImageField(key) || value !== '待导入图片') return value
+          const thumbnail = thumbnails[key as keyof typeof thumbnails] ?? ''
+          previewBytes += thumbnail.length
+          if (previewBytes > 16 * 1024 * 1024) throw new Error('图片预览总大小超出限制，请拆分文件')
+          return thumbnail
+        })
+        return { ...row, row: number, values, changes: row.changes.map((change) => ({ ...change, after: values[IMPORT_FIELDS.findIndex((field) => field.key === change.field)] })) }
+      }).sort((a, b) => a.row - b.row)
       summary = plan.summary
       baseline = plan.baseline
     } catch (error) {
@@ -110,11 +184,14 @@ export async function importTemplateWorkbook(): Promise<Buffer> {
   instructions.getColumn(1).width = 115
   for (const text of [
     '在「货品数据」工作表填写，一行代表一种颜色；同一货号的多种颜色分行填写。',
-    '必填：货号、颜色编码；新增颜色还需填写颜色色值（#RRGGBB）。货号和颜色编码按文本填写以保留前导零。',
+    '必填：货号、颜色编码；新增颜色填写颜色色值（#RRGGBB）或提供颜色缩略图自动提色。货号和颜色编码按文本填写以保留前导零。',
     '同一货号的货品名称、单价、体积、重量必须一致；颜色编码在全库内唯一。',
     '匹配已有记录时，空白字段或未提供的列保留原值；填写 0 可将数值更新为零。新增货品数值、颜色库存留空默认为 0，新增颜色单价、体积、重量留空继承货品值。',
     '单价为元（最多 2 位小数）；体积为 cm³、重量为 g（最多 6 位小数）；库存为非负整数。',
-    '按货号＋颜色编码匹配并更新；未匹配到的货品或颜色会新增。预览显示原值与新值，无变化的数据不写入。保留其他颜色及现有图片，图片不通过 Excel 导入。',
+    '图片：插入浮动图片，将左上角放在对应数据行的「货品主图」或「颜色缩略图」列内，每格一张。暂不支持置于单元格的图片、图片公式、路径和链接。',
+    '同货号主图只需一行放图；多行放图时内容必须一致。空白图片保留原图，相同内容跳过；不能通过导入删除图片。支持 PNG、JPG、WebP、GIF，单张不超过 10 MB、4000 万像素，每批图片总大小不超过 80 MB。',
+    '显式色值和名称优先；未填写且来源为自动时，随颜色图提取中央主色、匹配名称，手动来源保留。导出的图片是缩略图，回导不恢复原始分辨率。',
+    '按货号＋颜色编码匹配更新，保留其他颜色；预览显示图片及原值与新值，无变化的数据不写入。',
     '不支持公式。每次最多 10000 行、20 MB，整批校验通过并确认后才写入。'
   ]) instructions.addRow([text])
   return Buffer.from(await workbook.xlsx.writeBuffer())

@@ -19,9 +19,9 @@ import {
   type GoodsUndoResult
 } from '../shared/goods'
 import { getDatabase } from './database'
-import { deleteGoodsImage, goodsImageUrl, restoreGoodsImage, saveGoodsImage, trashGoodsImage } from './goods-images'
+import { deleteGoodsImage, goodsImageFileName, goodsImageUrl, restoreGoodsImage, saveGoodsImage, trashGoodsImage } from './goods-images'
 import { planGoodsImport } from './goods-import-plan'
-import type { ImportResult } from '../shared/goods-transfer'
+import { IMPORT_IMAGE_MAX_TOTAL_BYTES, type ImportResult } from '../shared/goods-transfer'
 
 interface GoodsRow {
   id: number
@@ -144,10 +144,16 @@ function listGoodsPage(database: DatabaseSync, value: unknown): GoodsPage {
       (SELECT COUNT(*) FROM goods_colors) AS colors,
       (SELECT COALESCE(SUM(stock), 0) FROM goods_colors) AS stock
     FROM goods
-  `).get() as unknown as GoodsOverview
+  `).get() as unknown as Omit<GoodsOverview, 'totalValueCents'>
+  // Individual prices and stocks are valid integers, but their products and
+  // catalog sum can exceed both JavaScript's safe range and SQLite's int64.
+  const valuation = database.prepare('SELECT unit_price_cents, stock FROM goods_colors')
+  valuation.setReadBigInts(true)
+  let totalValueCents = 0n
+  for (const row of valuation.iterate()) totalValueCents += (row.unit_price_cents as bigint) * (row.stock as bigint)
   return {
     items: rows.map((row) => toGoods(row, colorsByGoods.get(row.id) ?? [])),
-    total, page, pageSize, overview: { ...overview }
+    total, page, pageSize, overview: { ...overview, totalValueCents: totalValueCents.toString() }
   }
 }
 
@@ -306,16 +312,21 @@ function normalizeInput(value: unknown): GoodsInput {
   }
 }
 
-// Excel updates only text/numbers; identifiers, existing images and color IDs stay intact.
+// Import matches identifiers itself; blank pictures preserve existing images.
 export function validateGoodsBatch(values: unknown[]): GoodsInput[] {
   if (values.length === 0 || values.length > 10000) throw new GoodsValidationError('每批需包含 1–10000 件货品')
   const articles = new Set<string>()
   const codes = new Set<string>()
+  let imageBytes = 0
   return values.map((value) => {
     const input = normalizeInput(value)
-    if (input.image.kind !== 'keep' || input.colors.some((color) => color.id !== undefined || color.image?.kind !== 'keep')) {
-      throw new GoodsValidationError('Excel 导入仅支持文字和数值信息')
+    if (input.image.kind === 'remove' || input.colors.some((color) => color.id !== undefined || color.image?.kind === 'remove')) {
+      throw new GoodsValidationError('Excel 导入不支持删除图片或指定颜色记录 ID')
     }
+    for (const image of [input.image, ...input.colors.map((color) => color.image)]) {
+      if (image?.kind === 'replace') imageBytes += image.data.byteLength
+    }
+    if (imageBytes > IMPORT_IMAGE_MAX_TOTAL_BYTES) throw new GoodsValidationError('每批图片总大小不能超过 80 MB')
     if (articles.has(input.articleNumber)) throw new GoodsValidationError(`货号重复：${input.articleNumber}`)
     articles.add(input.articleNumber)
     for (const color of input.colors) {
@@ -330,39 +341,57 @@ export function previewGoodsBatch(values: unknown[]) {
   return planGoodsImport(validateGoodsBatch(values), listGoods(getDatabase()))
 }
 
-export function importGoodsBatch(values: unknown[], expectedBaseline?: string): ImportResult {
+export async function importGoodsBatch(values: unknown[], expectedBaseline?: string): Promise<ImportResult> {
   const database = getDatabase()
-  return inTransaction(database, () => {
-    const plan = previewGoodsBatch(values)
-    if (expectedBaseline !== undefined && plan.baseline !== expectedBaseline) {
-      throw new GoodsValidationError('相关货品在预览后发生变化，请重新选择文件并核对变化后导入')
-    }
-    const now = new Date().toISOString()
-    const insert = database.prepare(`INSERT INTO goods
-      (name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at)
-      VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`)
-    const updateGoods = database.prepare('UPDATE goods SET name = ?, unit_price_cents = ?, volume = ?, weight = ?, updated_at = ? WHERE id = ?')
-    const updateColor = database.prepare('UPDATE goods_colors SET color_name = ?, color_name_source = ?, color_hex = ?, color_hex_source = ?, stock = ?, unit_price_cents = ?, volume = ?, weight = ? WHERE id = ?')
-    const insertColor = database.prepare(`INSERT INTO goods_colors (goods_id, code, color_name, color_name_source, color_hex, color_hex_source, sort_order, stock, unit_price_cents, volume, weight)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    for (const { input, existing, goodsChanged, colors } of plan.items) {
-      if (!existing) {
-        const result = insert.run(input.name, input.articleNumber, Math.round(input.unitPrice * 100), input.volume, input.weight, now, now)
-        insertColors(database, Number(result.lastInsertRowid), input.colors.map((color) => ({ ...color, imageFile: null })))
-        continue
+  const plan = previewGoodsBatch(values)
+  const baseline = expectedBaseline ?? plan.baseline
+  if (plan.baseline !== baseline) throw new GoodsValidationError('相关货品在预览后发生变化，请重新选择文件并核对变化后导入')
+  const staged: Awaited<ReturnType<typeof stageImages>>[] = []
+  const obsolete: string[] = []
+  try {
+    for (const item of plan.items) staged.push(await stageImages({ ...item.input, colors: item.colors.map((color) => color.input) }))
+    const result = inTransaction(database, () => {
+      // Staging yields to other mutations. Recheck the entire snapshot inside the transaction.
+      if (previewGoodsBatch(values).baseline !== baseline) {
+        throw new GoodsValidationError('相关货品在预览后发生变化，请重新选择文件并核对变化后导入')
       }
-      if (!goodsChanged && colors.every((color) => !color.changed)) continue
-      if (goodsChanged) updateGoods.run(input.name, Math.round(input.unitPrice * 100), input.volume, input.weight, now, existing.id)
-      else database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(now, existing.id)
-      let sortOrder = (database.prepare('SELECT COALESCE(MAX(sort_order), -1) AS last FROM goods_colors WHERE goods_id = ?').get(existing.id) as { last: number }).last
-      for (const { input: color, existing: previous, changed } of colors) {
-        if (!changed) continue
-        if (previous) updateColor.run(color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight, previous.id)
-        else insertColor.run(existing.id, color.code, color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, ++sortOrder, color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight)
+      const now = new Date().toISOString()
+      const insert = database.prepare(`INSERT INTO goods
+        (name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      const updateGoods = database.prepare('UPDATE goods SET name = ?, unit_price_cents = ?, volume = ?, weight = ?, updated_at = ?, image_file = ? WHERE id = ?')
+      const updateColor = database.prepare('UPDATE goods_colors SET color_name = ?, color_name_source = ?, color_hex = ?, color_hex_source = ?, stock = ?, unit_price_cents = ?, volume = ?, weight = ?, image_file = ? WHERE id = ?')
+      const insertColor = database.prepare(`INSERT INTO goods_colors (goods_id, code, color_name, color_name_source, color_hex, color_hex_source, sort_order, stock, unit_price_cents, volume, weight, image_file)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      for (const [index, { input, existing, goodsChanged, colors }] of plan.items.entries()) {
+        const images = staged[index]
+        if (!existing) {
+          const result = insert.run(input.name, input.articleNumber, images.main, Math.round(input.unitPrice * 100), input.volume, input.weight, now, now)
+          insertColors(database, Number(result.lastInsertRowid), colors.map(({ input: color }, i) => ({ ...color, imageFile: images.colors[i] })))
+          continue
+        }
+        if (!goodsChanged && colors.every((color) => !color.changed)) continue
+        const mainFile = input.image.kind === 'replace' ? images.main : existing.imageUrl ? goodsImageFileName(existing.imageUrl) : null
+        if (input.image.kind === 'replace' && existing.imageUrl) obsolete.push(goodsImageFileName(existing.imageUrl))
+        if (goodsChanged) updateGoods.run(input.name, Math.round(input.unitPrice * 100), input.volume, input.weight, now, mainFile, existing.id)
+        else database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(now, existing.id)
+        let sortOrder = (database.prepare('SELECT COALESCE(MAX(sort_order), -1) AS last FROM goods_colors WHERE goods_id = ?').get(existing.id) as { last: number }).last
+        for (const [i, { input: color, existing: previous, changed }] of colors.entries()) {
+          if (!changed) continue
+          const imageFile = color.image?.kind === 'replace' ? images.colors[i] : previous?.imageUrl ? goodsImageFileName(previous.imageUrl) : null
+          if (color.image?.kind === 'replace' && previous?.imageUrl) obsolete.push(goodsImageFileName(previous.imageUrl))
+          if (previous) updateColor.run(color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight, imageFile, previous.id)
+          else insertColor.run(existing.id, color.code, color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, ++sortOrder, color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight, imageFile)
+        }
       }
-    }
-    return { ...plan.summary, goodsCount: plan.summary.createdGoodsCount + plan.summary.updatedGoodsCount, colorCount: plan.summary.createdColorCount + plan.summary.updatedColorCount }
-  })
+      return { ...plan.summary, goodsCount: plan.summary.createdGoodsCount + plan.summary.updatedGoodsCount, colorCount: plan.summary.createdColorCount + plan.summary.updatedColorCount }
+    })
+    await deleteImages(obsolete)
+    return result
+  } catch (error) {
+    await deleteImages(staged.flatMap((images) => images.files))
+    throw error
+  }
 }
 
 function normalizeStocks(value: unknown): ColorStockInput[] {

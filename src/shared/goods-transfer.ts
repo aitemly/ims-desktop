@@ -99,5 +99,10 @@ export function exportValue(goods: Goods, color: Color | undefined, field: Expor
 }
 
 export const IMPORT_FIELDS = EXPORT_FIELDS.filter((field) =>
-  !['imageUrl', 'colorImageUrl', 'stock', 'colorCount', 'createdAt', 'updatedAt'].includes(field.key)
+  !['stock', 'colorCount', 'createdAt', 'updatedAt'].includes(field.key)
 )
+
+export const IMPORT_IMAGE_MAX_TOTAL_BYTES = 80 * 1024 * 1024
+export function isImportImageField(key: string): boolean {
+  return key === 'imageUrl' || key === 'colorImageUrl'
+}
