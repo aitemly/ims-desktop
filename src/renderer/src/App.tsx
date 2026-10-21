@@ -246,7 +246,7 @@ function App() {
       onDelete: (goods: Goods) => void handleDeleteMany([goods])
     }
     return viewMode === 'table' ? (
-      <GoodsTable key={`${keyword}:${page}:${pageSize}`} {...viewProps} onDeleteMany={handleDeleteMany} deleting={deleting} onSelectionCountChange={setSelectedCount} sort={query.sort} onSortChange={setSort} />
+      <GoodsTable key={`${keyword}:${page}:${pageSize}:${query.sort?.field ?? ''}:${query.sort?.order ?? ''}`} {...viewProps} onDeleteMany={handleDeleteMany} deleting={deleting} onSelectionCountChange={setSelectedCount} sort={query.sort} onSortChange={setSort} />
     ) : (
       <>
         <GoodsGrid {...viewProps} />
