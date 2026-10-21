@@ -1,5 +1,10 @@
 import type { Color, Goods, GoodsInput } from '../shared/goods'
-import { IMPORT_FIELDS, exportValue, type ImportChange, type ImportRow, type ImportSummary } from '../shared/goods-transfer'
+import { IMPORT_FIELDS, isImportImageField, exportValue, type ImportChange, type ImportRow, type ImportSummary } from '../shared/goods-transfer'
+import { unchangedGoodsImage } from './goods-images'
+
+function imageValue(image: GoodsInput['image'] | undefined, previous: string | null | undefined): string {
+  return image?.kind === 'replace' ? '待导入图片' : previous ?? ''
+}
 
 export interface GoodsImportPlan {
   items: { input: GoodsInput; existing?: Goods; goodsChanged: boolean; colors: { input: GoodsInput['colors'][number]; existing?: Color; changed: boolean }[] }[]
@@ -15,17 +20,21 @@ export function planGoodsImport(inputs: GoodsInput[], current: Goods[]): GoodsIm
   const rows: ImportRow[] = []
   const items = inputs.map((input) => {
     const existing = byArticle.get(input.articleNumber)
+    input = { ...input, image: unchangedGoodsImage(input.image, existing?.imageUrl) ? { kind: 'keep' } : input.image }
     const colorsByCode = new Map(existing?.colors.map((color) => [color.code, color]))
-    const goodsChanged = !existing || input.name !== existing.name || input.unitPrice !== existing.unitPrice || input.volume !== existing.volume || input.weight !== existing.weight
+    const goodsChanged = !existing || input.image.kind !== 'keep' || input.name !== existing.name || input.unitPrice !== existing.unitPrice || input.volume !== existing.volume || input.weight !== existing.weight
     const colors = input.colors.map((color) => {
       const owner = codeOwners.get(color.code)
       if (owner && owner !== input.articleNumber) throw new Error(`颜色编码已被其他货品使用：${color.code}（所属货号：${owner}）`)
       const previous = colorsByCode.get(color.code)
+      color = { ...color, image: unchangedGoodsImage(color.image, previous?.imageUrl) ? { kind: 'keep' } : color.image }
       const colorHexSource = color.colorHexSource ?? (previous?.colorHex === color.colorHex ? previous.colorHexSource : 'input')
       const colorNameSource = color.colorNameSource ?? (previous?.colorName === color.colorName ? previous.colorNameSource : color.colorName ? 'input' : 'auto')
-      const changed = !previous || color.colorName !== previous.colorName || color.colorHex !== previous.colorHex || color.stock !== previous.stock ||
+      const changed = !previous || color.image?.kind !== 'keep' || color.colorName !== previous.colorName || color.colorHex !== previous.colorHex || color.stock !== previous.stock ||
         color.unitPrice !== previous.unitPrice || color.volume !== previous.volume || color.weight !== previous.weight || colorHexSource !== previous.colorHexSource || colorNameSource !== previous.colorNameSource
       const values = IMPORT_FIELDS.map((field) => {
+        if (field.key === 'imageUrl') return imageValue(input.image, existing?.imageUrl)
+        if (field.key === 'colorImageUrl') return imageValue(color.image, previous?.imageUrl)
         if (field.key === 'code') return color.code
         if (field.key === 'colorName') return color.colorName
         if (field.key === 'colorHex') return color.colorHex
@@ -38,6 +47,7 @@ export function planGoodsImport(inputs: GoodsInput[], current: Goods[]): GoodsIm
       const changes: ImportChange[] = []
       IMPORT_FIELDS.forEach((field, index) => {
         const before = !existing || field.dimension === 'color' && !previous ? null : exportValue(existing, previous, field.key)
+        if (isImportImageField(field.key) && !before && values[index] === '') return
         if (before !== values[index]) changes.push({ field: field.key, before, after: values[index] })
       })
       const action = !existing ? 'create-goods' : !previous ? 'create-color' : goodsChanged || changed ? 'update' : 'unchanged'

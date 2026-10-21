@@ -2259,16 +2259,22 @@ input::placeholder {
 .pdf-export-text input:disabled { opacity: .5; }
 .pdf-watermark-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
 .pdf-export-settings .transfer-hint { margin: 8px 0 0; font-size: 11px; }
-.import-body { flex: 1; min-height: 0; overflow: auto; padding: 24px 26px; display: flex; flex-direction: column; gap: 16px; }
-.import-instructions { border: 1px solid var(--border); border-radius: 8px; padding: 18px; }
-.import-instructions .button { margin: 3px 8px 0 0; }
+.import-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 26px; display: flex; flex-direction: column; gap: 10px; }
+.import-body > :not(.import-table-wrap) { flex-shrink: 0; }
+.import-instructions { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; }
+.import-instructions summary { font-size: 12px; font-weight: 600; cursor: pointer; }
+.import-body.has-preview .import-instructions { max-height: 40%; overflow: auto; }
+.import-file-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.import-preview-hint { margin: 0; }
 .import-issues { color: var(--danger); background: var(--surface-raised); border: 1px solid var(--border); border-radius: 8px; padding: 12px 12px 12px 30px; margin: 0; font-size: 12px; line-height: 1.7; max-height: 150px; overflow: auto; flex-shrink: 0; }
-.import-table-wrap { overflow: auto; max-height: 340px; min-height: 100px; border: 1px solid var(--border); border-radius: 8px; }
+.import-table-wrap { overflow: auto; flex: 1; min-height: 160px; border: 1px solid var(--border); border-radius: 8px; }
 .transfer-import-table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
 .transfer-import-table th, .transfer-import-table td { padding: 10px 12px; min-width: 130px; max-width: 260px; overflow-wrap: anywhere; text-align: left; border-bottom: 1px solid var(--border); }
 .transfer-import-table th { position: sticky; top: 0; background: var(--surface-raised); white-space: nowrap; }
 .transfer-import-table td.import-changed { background: var(--accent-soft); }
 .import-old-value { color: var(--text-muted); text-decoration: line-through; }
+.import-image-change { display: flex; align-items: center; gap: 8px; }
+.import-image-preview { width: 64px; height: 64px; object-fit: contain; border-radius: 4px; background: var(--surface-raised); }
 .import-change-arrow { color: var(--text-muted); }
 .import-action { white-space: nowrap; font-weight: 600; color: var(--accent); }
 .import-action.unchanged { color: var(--text-muted); font-weight: 400; }

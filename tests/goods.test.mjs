@@ -334,11 +334,11 @@ test('Excel imports preserve automatic provenance for untouched hex values and m
   ] }))).goods
   const same = input('SOURCE-IMPORT', { colors: [{ code: 'SOURCE-IMPORT-01', colorName: '', colorHex: '#0055FF', stock: 2 }] })
   assert.equal(previewGoodsBatch([same]).summary.unchangedRowCount, 1)
-  assert.equal(importGoodsBatch([same]).goodsCount, 0)
+  assert.equal((await importGoodsBatch([same])).goodsCount, 0)
   const stockChanged = { ...same, colors: [{ ...same.colors[0], stock: 3 }] }
-  importGoodsBatch([stockChanged])
+  await importGoodsBatch([stockChanged])
   assert.equal((await call('list')).find((goods) => goods.id === original.id).colors[0].colorHexSource, 'auto')
-  importGoodsBatch([{ ...stockChanged, colors: [{ ...stockChanged.colors[0], colorHex: '#FF0000' }] }])
+  await importGoodsBatch([{ ...stockChanged, colors: [{ ...stockChanged.colors[0], colorHex: '#FF0000' }] }])
   assert.equal((await call('list')).find((goods) => goods.id === original.id).colors[0].colorHexSource, 'input')
   await call('remove', original.id)
 })
@@ -370,10 +370,10 @@ test('automatic color names persist through updates, imports and undo; explicit 
     code: 'AUTO-NAME-01', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', colorHexSource: 'auto', stock: 2
   }] }))).goods
   const value = input('AUTO-NAME', { colors: original.colors.map(({ id, colorNameSource, ...color }) => color) })
-  importGoodsBatch([{ ...value, colors: [{ ...value.colors[0], stock: 3 }] }])
+  await importGoodsBatch([{ ...value, colors: [{ ...value.colors[0], stock: 3 }] }])
   const current = (await call('list')).find((goods) => goods.id === original.id)
   assert.equal(current.colors[0].colorNameSource, 'auto')
-  assert.equal(importGoodsBatch([{ ...value, colors: [{ ...value.colors[0], stock: 3 }] }]).goodsCount, 0)
+  assert.equal((await importGoodsBatch([{ ...value, colors: [{ ...value.colors[0], stock: 3 }] }])).goodsCount, 0)
   await call('remove', current.id)
   assert.equal((await call('undo')).ok, true)
   assert.deepEqual((await call('list')).find((goods) => goods.id === current.id), current)
@@ -641,18 +641,18 @@ test('batch import is atomic and rechecks previewed records at confirmation', as
   const checked = validateGoodsBatch([first, second])
   const preview = previewGoodsBatch(checked)
   const conflict = await call('create', second)
-  assert.throws(() => importGoodsBatch(checked, preview.baseline), /预览后发生变化/)
+  await assert.rejects(() => importGoodsBatch(checked, preview.baseline), /预览后发生变化/)
   assert.equal((await call('list')).some((item) => item.articleNumber === first.articleNumber), false)
   await call('remove', conflict.goods.id)
-  assert.throws(() => importGoodsBatch([first, { ...second, colors: [{ ...first.colors[0] }] }]), /颜色编码重复/)
+  await assert.rejects(() => importGoodsBatch([first, { ...second, colors: [{ ...first.colors[0] }] }]), /颜色编码重复/)
   assert.equal((await call('list')).some((item) => item.articleNumber === first.articleNumber), false)
   // Fail during the second INSERT, after the first goods has already been written.
   databaseModule.getDatabase().exec(`CREATE TRIGGER fail_batch BEFORE INSERT ON goods WHEN NEW.article_number = 'BATCH-002' BEGIN SELECT RAISE(ABORT, 'simulated storage failure'); END`)
   try {
-    assert.throws(() => importGoodsBatch([first, second]), /simulated storage failure/)
+    await assert.rejects(() => importGoodsBatch([first, second]), /simulated storage failure/)
     assert.equal((await call('list')).some((item) => item.articleNumber === first.articleNumber), false)
   } finally { databaseModule.getDatabase().exec('DROP TRIGGER fail_batch') }
-  assert.deepEqual(importGoodsBatch([first, second]), { goodsCount: 2, colorCount: 2, createdGoodsCount: 2, updatedGoodsCount: 0, createdColorCount: 2, updatedColorCount: 0, unchangedRowCount: 0 })
+  assert.deepEqual((await importGoodsBatch([first, second])), { goodsCount: 2, colorCount: 2, createdGoodsCount: 2, updatedGoodsCount: 0, createdColorCount: 2, updatedColorCount: 0, unchangedRowCount: 0 })
   const records = (await call('list')).filter((item) => item.articleNumber.startsWith('BATCH-'))
   assert.equal(records.length, 2)
   assert.equal(records[0].colors[0].unitPrice, 19.99)
@@ -667,9 +667,10 @@ test('Excel template preserves identifiers and import validates grouped colors, 
   await workbook.xlsx.load(await importTemplateWorkbook())
   const sheet = workbook.getWorksheet('货品数据')
   assert.equal(sheet.getColumn(1).numFmt, '@')
-  const row = ['001234', '导入货品', 12.34, 0.123456, 3.5, '00001', '红色', '#FF0000', 8, null, null, null]
+  assert.deepEqual(sheet.getRow(1).values.slice(1), ['货号', '货品名称', '货品主图', '货品单价（元）', '货品体积（cm³）', '货品重量（g）', '颜色编码', '颜色名称', '颜色色值', '颜色缩略图', '颜色库存', '颜色单价（元）', '颜色体积（cm³）', '颜色重量（g）'])
+  const row = ['001234', '导入货品', null, 12.34, 0.123456, 3.5, '00001', '红色', '#FF0000', null, 8, null, null, null]
   sheet.addRow(row)
-  sheet.addRow([...row.slice(0, 5), '00002', '蓝色', '#0000FF', 5, 9.99, 2, 3])
+  sheet.addRow([...row.slice(0, 6), '00002', '蓝色', '#0000FF', null, 5, 9.99, 2, 3])
   let parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
   assert.deepEqual(parsed.preview.issues, [])
   assert.equal(parsed.inputs.length, 1)
@@ -677,7 +678,7 @@ test('Excel template preserves identifiers and import validates grouped colors, 
   assert.equal(parsed.inputs[0].colors[0].code, '00001')
   assert.equal(parsed.inputs[0].colors[0].unitPrice, 12.34)
   assert.equal(parsed.inputs[0].colors[1].unitPrice, 9.99)
-  assert.deepEqual(importGoodsBatch(parsed.inputs), { goodsCount: 1, colorCount: 2, createdGoodsCount: 1, updatedGoodsCount: 0, createdColorCount: 2, updatedColorCount: 0, unchangedRowCount: 0 })
+  assert.deepEqual((await importGoodsBatch(parsed.inputs)), { goodsCount: 1, colorCount: 2, createdGoodsCount: 1, updatedGoodsCount: 0, createdColorCount: 2, updatedColorCount: 0, unchangedRowCount: 0 })
   const saved = (await call('list')).find((item) => item.articleNumber === '001234')
   assert.equal(saved.stock, 13)
   parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
@@ -685,18 +686,18 @@ test('Excel template preserves identifiers and import validates grouped colors, 
   assert.deepEqual(parsed.preview.rows.map((row) => row.action), ['unchanged', 'unchanged'])
   assert.equal(parsed.preview.summary.unchangedRowCount, 2)
   await call('remove', saved.id)
-  sheet.getCell('C3').value = 13
+  sheet.getCell('D3').value = 13
   parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
   assert.match(parsed.preview.issues[0].message, /必须一致/)
-  sheet.getCell('C3').value = 12.34
-  sheet.getCell('I3').value = 1.5
+  sheet.getCell('D3').value = 12.34
+  sheet.getCell('K3').value = 1.5
   parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
   assert.match(parsed.preview.issues[0].message, /库存/)
-  sheet.getCell('I3').value = 5
-  sheet.getCell('F3').value = '00001'
+  sheet.getCell('K3').value = 5
+  sheet.getCell('G3').value = '00001'
   parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
   assert.match(parsed.preview.issues[0].message, /颜色编码重复/)
-  sheet.getCell('F3').value = { formula: '1+1', result: 2 }
+  sheet.getCell('G3').value = { formula: '1+1', result: 2 }
   parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
   assert.match(parsed.preview.issues[0].message, /不支持公式/)
 })
@@ -726,7 +727,7 @@ test('import upserts matched colors in place, appends new colors, preserves imag
   const database = databaseModule.getDatabase()
   database.exec(`CREATE TRIGGER forbid_untouched_colors BEFORE UPDATE ON goods_colors WHEN OLD.id IN (${b.id}, ${c.id}) BEGIN SELECT RAISE(ABORT, 'untouched color was updated'); END`)
   try {
-    assert.deepEqual(importGoodsBatch(values, preview.baseline), { ...preview.summary, goodsCount: 2, colorCount: 3 })
+    assert.deepEqual((await importGoodsBatch(values, preview.baseline)), { ...preview.summary, goodsCount: 2, colorCount: 3 })
     const updated = (await call('list')).find((goods) => goods.id === original.id)
     assert.equal(updated.createdAt, original.createdAt)
     assert.equal(updated.imageUrl, original.imageUrl)
@@ -742,7 +743,7 @@ test('import upserts matched colors in place, appends new colors, preserves imag
     const beforeRepeat = (await call('list')).filter((goods) => goods.articleNumber.startsWith('UPSERT'))
     database.exec(`CREATE TRIGGER forbid_noop_goods BEFORE UPDATE ON goods WHEN OLD.article_number LIKE 'UPSERT%' BEGIN SELECT RAISE(ABORT, 'unchanged goods was updated'); END`)
     try {
-      assert.deepEqual(importGoodsBatch(values), { goodsCount: 0, colorCount: 0, createdGoodsCount: 0, updatedGoodsCount: 0, createdColorCount: 0, updatedColorCount: 0, unchangedRowCount: 4 })
+      assert.deepEqual((await importGoodsBatch(values)), { goodsCount: 0, colorCount: 0, createdGoodsCount: 0, updatedGoodsCount: 0, createdColorCount: 0, updatedColorCount: 0, unchangedRowCount: 4 })
       assert.deepEqual((await call('list')).filter((goods) => goods.articleNumber.startsWith('UPSERT')), beforeRepeat)
     } finally { database.exec('DROP TRIGGER forbid_noop_goods') }
   } finally {
@@ -767,13 +768,13 @@ test('import previews goods attribute changes and rolls back mixed updates and c
   const database = databaseModule.getDatabase()
   database.exec(`CREATE TRIGGER fail_import_update BEFORE INSERT ON goods WHEN NEW.article_number = 'IMPORT-FAIL' BEGIN SELECT RAISE(ABORT, 'mixed import failure'); END`)
   try {
-    assert.throws(() => importGoodsBatch(values), /mixed import failure/)
+    await assert.rejects(() => importGoodsBatch(values), /mixed import failure/)
     assert.deepEqual((await call('list')).find((goods) => goods.id === original.id), original)
     assert.equal((await call('list')).some((goods) => goods.articleNumber === 'IMPORT-FAIL'), false)
   } finally { database.exec('DROP TRIGGER fail_import_update') }
   const other = (await call('create', input('IMPORT-OTHER'))).goods
   assert.throws(() => previewGoodsBatch([input('IMPORT-UPDATE', { colors: [{ code: other.colors[0].code, colorName: '', colorHex: '#FFFFFF' }] })]), /已被其他货品使用/)
-  assert.throws(() => importGoodsBatch([input('IMPORT-UPDATE', { colors: [
+  await assert.rejects(() => importGoodsBatch([input('IMPORT-UPDATE', { colors: [
     { code: 'IMPORT-UPDATE-MAX', colorName: '', colorHex: '#FFFFFF', stock: Number.MAX_SAFE_INTEGER }
   ] })]), /总库存/)
   await call('remove', original.id)
@@ -801,7 +802,7 @@ test('partial Excel updates preserve blank or omitted fields, accept explicit ze
   assert.deepEqual(parsed.preview.rows.map((row) => row.row), [4, 5])
   assert.deepEqual(parsed.preview.rows[0].changes, [{ field: 'colorStock', before: 9, after: 0 }])
   assert.equal(parsed.preview.rows[1].action, 'unchanged')
-  assert.equal(importGoodsBatch(parsed.inputs, parsed.baseline).colorCount, 1)
+  assert.equal((await importGoodsBatch(parsed.inputs, parsed.baseline)).colorCount, 1)
   const updated = (await call('list')).find((goods) => goods.id === original.id)
   assert.deepEqual(updated, { ...original, stock: 4, updatedAt: updated.updatedAt, colors: [{ ...original.colors[0], stock: 0 }, original.colors[1]] })
   // A new color cannot omit its color value even in a partial update workbook.
@@ -809,6 +810,185 @@ test('partial Excel updates preserve blank or omitted fields, accept explicit ze
   const invalid = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
   assert.match(invalid.preview.issues[0].message, /色值/)
   await call('remove', original.id)
+})
+
+// Decoder pixels are covered by the real Electron suite; these fixtures isolate parsing and storage.
+function importInspector(hex = '#FF0000') {
+  return () => ({ async inspect() { return { thumbnail: `data:image/png;base64,${Buffer.from(uploadImage().data).toString('base64')}`, hex } }, close() {} })
+}
+
+test('Excel image import groups main pictures, previews thumbnails, generates automatic colors and skips identical reimports', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.load(await importTemplateWorkbook())
+  const sheet = workbook.getWorksheet('货品数据')
+  sheet.addRow(['IMAGE-IMPORT', '', null, 0, 0, 0, 'IMAGE-IMPORT-A'])
+  sheet.addRow(['IMAGE-IMPORT', '', null, 0, 0, 0, 'IMAGE-IMPORT-B', '指定蓝', '#0000FF'])
+  const id = workbook.addImage({ buffer: Buffer.from(uploadImage().data), extension: 'png' })
+  for (const [col, row] of [[2, 2], [9, 1], [9, 2]]) sheet.addImage(id, { tl: { col: col + 0.1, row: row + 0.1 }, ext: { width: 50, height: 40 } })
+  const bytes = Buffer.from(await workbook.xlsx.writeBuffer())
+  const before = (await readdir(join(directory, 'goods-images'))).sort()
+  const parsed = await parseImport(bytes, importInspector())
+  assert.deepEqual(parsed.preview.issues, [])
+  assert.deepEqual(parsed.preview.rows.map((row) => row.row), [2, 3])
+  assert.ok(parsed.preview.rows[0].values[2].startsWith('data:image/png'))
+  assert.equal(parsed.inputs[0].image.kind, 'replace', 'main picture can be supplied only on a later color row')
+  assert.equal(parsed.inputs[0].colors[0].colorHexSource, 'auto')
+  assert.equal(parsed.inputs[0].colors[0].colorName, '红色')
+  assert.equal(parsed.inputs[0].colors[1].colorHex, '#0000FF')
+  assert.equal(parsed.inputs[0].colors[1].colorName, '指定蓝')
+  assert.deepEqual((await readdir(join(directory, 'goods-images'))).sort(), before, 'preview must not save pictures')
+  await importGoodsBatch(parsed.inputs, parsed.baseline)
+  const saved = (await call('list')).find((goods) => goods.articleNumber === 'IMAGE-IMPORT')
+  assert.ok(saved.imageUrl)
+  assert.ok(saved.colors.every((color) => color.imageUrl))
+  assert.equal(saved.colors[0].colorNameSource, 'auto')
+  const again = await parseImport(bytes, importInspector())
+  assert.deepEqual(again.preview.issues, [])
+  assert.equal(again.preview.summary.unchangedRowCount, 2)
+  assert.equal((await importGoodsBatch(again.inputs, again.baseline)).goodsCount, 0)
+  assert.deepEqual((await call('list')).find((goods) => goods.id === saved.id), saved)
+  await call('remove', saved.id)
+})
+
+test('Excel image import rejects conflicting, ambiguous, misplaced, invalid and oversized pictures and image links', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  async function preview(setup, inspector = importInspector()) {
+    const workbook = new ExcelJS.Workbook()
+    const sheet = workbook.addWorksheet('货品数据')
+    sheet.addRow(['货号', '颜色编码', '颜色色值', '货品主图', '颜色缩略图'])
+    sheet.addRow(['IMAGE-INVALID', 'IMAGE-INVALID-A', '#FF0000'])
+    sheet.addRow(['IMAGE-INVALID', 'IMAGE-INVALID-B', '#FF0000'])
+    const add = (col, row, data = uploadImage().data, extension = 'png') => sheet.addImage(workbook.addImage({ buffer: Buffer.from(data), extension }), { tl: { col, row }, ext: { width: 20, height: 20 } })
+    setup(sheet, add)
+    return parseImport(Buffer.from(await workbook.xlsx.writeBuffer()), inspector)
+  }
+  let parsed = await preview((sheet, add) => { add(3.1, 1.1); add(3.1, 2.1, new Uint8Array([1, 2])) })
+  assert.match(parsed.preview.issues[0].message, /主图必须一致/)
+  parsed = await preview((sheet, add) => { add(4.1, 1.1); add(4.2, 1.2) })
+  assert.match(parsed.preview.issues[0].message, /只能放一张/)
+  parsed = await preview((sheet, add) => add(2.1, 1.1))
+  assert.match(parsed.preview.issues[0].message, /图片左上角/)
+  parsed = await preview((sheet, add) => add(4.1, 5.1))
+  assert.equal(parsed.preview.issues[0].row, 6)
+  parsed = await preview((sheet, add) => { sheet.mergeCells('D2:E2'); add(3.1, 1.1) })
+  assert.match(parsed.preview.issues[0].message, /不能合并/)
+  parsed = await preview((sheet, add) => add(4.1, 1.1, new Uint8Array(10 * 1024 * 1024 + 1)))
+  assert.match(parsed.preview.issues[0].message, /单张不能超过/)
+  parsed = await preview((sheet, add) => add(4.1, 1.1, new Uint8Array([1]), 'svg'))
+  assert.match(parsed.preview.issues[0].message, /格式不支持/)
+  let closed = false
+  parsed = await preview((sheet, add) => add(4.1, 1.1), () => ({ async inspect() { throw new Error('图片损坏') }, close() { closed = true } }))
+  assert.match(parsed.preview.issues[0].message, /图片损坏/)
+  assert.equal(closed, true)
+  for (const value of ['https://example.com/image.png', { formula: 'IMAGE("https://example.com/image.png")' }]) {
+    parsed = await preview((sheet) => { sheet.getCell('E2').value = value })
+    assert.match(parsed.preview.issues[0].message, /不支持路径、链接、公式/)
+  }
+})
+
+test('picture-only batch updates clean replaced files, preserve omitted colors, and roll back all staged pictures on failure', async () => {
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const value = input('PICTURE-UPDATE', { image: uploadImage(), colors: [
+    { code: 'PICTURE-UPDATE-A', colorName: '绿色', colorHex: '#28876C', image: uploadImage() },
+    { code: 'PICTURE-UPDATE-B', colorName: '绿色', colorHex: '#28876C', image: uploadImage() }
+  ] })
+  const original = (await call('create', value)).goods
+  const replacement = { ...uploadImage(), data: new Uint8Array([...uploadImage().data, 0]) }
+  const update = { ...value, image: replacement, colors: [{ ...value.colors[0], image: replacement }] }
+  const files = (await readdir(join(directory, 'goods-images'))).sort()
+  const plan = previewGoodsBatch([update])
+  assert.equal(plan.summary.updatedColorCount, 1)
+  assert.deepEqual(plan.rows[0].changes.map((change) => change.field), ['imageUrl', 'colorImageUrl'])
+  const database = databaseModule.getDatabase()
+  const pending = importGoodsBatch([update], plan.baseline)
+  database.prepare('UPDATE goods SET name = ? WHERE id = ?').run('暂存图片期间发生修改', original.id)
+  await assert.rejects(pending, /预览后发生变化/)
+  assert.deepEqual((await readdir(join(directory, 'goods-images'))).sort(), files)
+  database.prepare('UPDATE goods SET name = ? WHERE id = ?').run(original.name, original.id)
+  database.exec(`CREATE TRIGGER fail_picture_import BEFORE INSERT ON goods WHEN NEW.article_number = 'PICTURE-FAIL' BEGIN SELECT RAISE(ABORT, 'picture batch failure'); END`)
+  try {
+    await assert.rejects(importGoodsBatch([update, input('PICTURE-FAIL', { image: replacement })]), /picture batch failure/)
+    assert.deepEqual((await readdir(join(directory, 'goods-images'))).sort(), files)
+    assert.deepEqual((await call('list')).find((goods) => goods.id === original.id), original)
+  } finally { database.exec('DROP TRIGGER fail_picture_import') }
+  await importGoodsBatch([update], plan.baseline)
+  const saved = (await call('list')).find((goods) => goods.id === original.id)
+  assert.notEqual(saved.imageUrl, original.imageUrl)
+  assert.notEqual(saved.colors[0].imageUrl, original.colors[0].imageUrl)
+  assert.equal(saved.colors[0].id, original.colors[0].id)
+  assert.deepEqual(saved.colors[1], original.colors[1])
+  await assert.rejects(access(imageFilePath(original.imageUrl)))
+  await assert.rejects(access(imageFilePath(original.colors[0].imageUrl)))
+  const stableFiles = (await readdir(join(directory, 'goods-images'))).sort()
+  assert.equal((await importGoodsBatch([update])).goodsCount, 0)
+  assert.deepEqual((await readdir(join(directory, 'goods-images'))).sort(), stableFiles)
+  await assert.rejects(importGoodsBatch([update], plan.baseline), /预览后发生变化/)
+  await call('remove', saved.id)
+})
+
+test('Excel image updates preserve manual sources and update only automatic values unless explicitly filled', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const original = (await call('create', input('PICTURE-SOURCES', { colors: [
+    { code: 'PICTURE-SOURCES-A', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', colorHexSource: 'auto' },
+    { code: 'PICTURE-SOURCES-B', colorName: '指定名称', colorNameSource: 'input', colorHex: '#123456', colorHexSource: 'picker' }
+  ] }))).goods
+  const workbook = new ExcelJS.Workbook()
+  const sheet = workbook.addWorksheet('货品数据')
+  sheet.addRow(['货号', '颜色编码', '颜色缩略图', '颜色色值', '颜色名称'])
+  sheet.addRow(['PICTURE-SOURCES', 'PICTURE-SOURCES-A'])
+  sheet.addRow(['PICTURE-SOURCES', 'PICTURE-SOURCES-B'])
+  const id = workbook.addImage({ buffer: Buffer.from(uploadImage().data), extension: 'png' })
+  for (const row of [1.1, 2.1]) sheet.addImage(id, { tl: { col: 2.1, row }, ext: { width: 20, height: 20 } })
+  let parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()), importInspector('#0000FF'))
+  assert.deepEqual(parsed.preview.issues, [])
+  assert.equal(parsed.inputs[0].colors[0].colorHex, '#0000FF')
+  assert.equal(parsed.inputs[0].colors[0].colorName, '蓝色')
+  assert.equal(parsed.inputs[0].colors[1].colorHex, '#123456')
+  assert.equal(parsed.inputs[0].colors[1].colorName, '指定名称')
+  assert.equal(parsed.inputs[0].colors[1].colorHexSource, 'picker')
+  sheet.getCell('D2').value = '#00FF00'
+  sheet.getCell('E2').value = '明确名称'
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()), importInspector('#0000FF'))
+  assert.equal(parsed.inputs[0].colors[0].colorHex, '#00FF00')
+  assert.equal(parsed.inputs[0].colors[0].colorHexSource, 'input')
+  assert.equal(parsed.inputs[0].colors[0].colorName, '明确名称')
+  sheet.getCell('D2').value = null
+  sheet.getCell('E2').value = null
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()), importInspector(null))
+  assert.equal(parsed.inputs[0].colors[0].colorHex, original.colors[0].colorHex, 'transparent image keeps the current automatic color')
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()), () => ({
+    async inspect() { return { thumbnail: `data:image/png;base64,${'A'.repeat(16 * 1024 * 1024)}`, hex: '#000000' } }, close() {}
+  }))
+  assert.match(parsed.preview.issues.at(-1).message, /图片预览总大小/)
+  await call('remove', original.id)
+})
+
+test('image import rejects unsupported cell-image archives and excessive expanded workbook or batch image size', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { validateImportArchive } = await server.ssrLoadModule('/src/main/goods-import-images.ts')
+  const { validateGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  assert.throws(() => validateImportArchive(Buffer.from('bad file')), /无效/)
+  assert.throws(() => validateImportArchive(Buffer.alloc(20 * 1024 * 1024 + 1)), /20 MB/)
+  const workbook = new ExcelJS.Workbook()
+  workbook.addWorksheet('货品数据').addRow(['货号', '颜色编码'])
+  const bytes = Buffer.from(await workbook.xlsx.writeBuffer())
+  const signature = Buffer.from([0x50, 0x4b, 0x01, 0x02])
+  const offset = bytes.indexOf(signature)
+  const excessive = Buffer.from(bytes)
+  excessive.writeUInt32LE(129 * 1024 * 1024, offset + 24)
+  assert.throws(() => validateImportArchive(excessive), /128 MB/)
+  const cellImage = Buffer.from(bytes)
+  const nameLength = cellImage.readUInt16LE(offset + 28)
+  const name = 'xl/richData/' + 'x'.repeat(nameLength - 12)
+  cellImage.write(name.padEnd(nameLength, 'x'), offset + 46, nameLength)
+  assert.throws(() => validateImportArchive(cellImage), /置于单元格/)
+  const image = { kind: 'replace', extension: 'png', data: new Uint8Array(10 * 1024 * 1024) }
+  assert.throws(() => validateGoodsBatch(Array.from({ length: 9 }, (_, i) => input(`IMAGE-BUDGET-${i}`, { image }))), /80 MB/)
 })
 
 test('Excel exports selected fields with numeric cells, literal formula text and portable images', async () => {

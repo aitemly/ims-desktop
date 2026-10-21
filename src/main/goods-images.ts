@@ -1,10 +1,11 @@
 import { app, net, protocol } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { GOODS_IMAGE_EXTENSIONS } from '../shared/goods'
+import type { GoodsImageChange } from '../shared/goods'
 
 const SCHEME = 'ims-image'
 const FILE_NAME_PATTERN = new RegExp(`^[0-9a-f-]{36}\\.(${GOODS_IMAGE_EXTENSIONS.join('|')})$`)
@@ -47,6 +48,26 @@ export function handleGoodsImageProtocol(): void {
 
 export function goodsImageUrl(fileName: string): string {
   return `${SCHEME}://local/${fileName}`
+}
+
+export function goodsImageFileName(url: string): string {
+  const fileName = new URL(url).pathname.slice(1)
+  if (!url.startsWith(`${SCHEME}://local/`) || !FILE_NAME_PATTERN.test(fileName)) throw new Error('图片地址无效')
+  return fileName
+}
+
+// Compare content, not generated filenames: importing the same image is a no-op.
+export function unchangedGoodsImage(image: GoodsImageChange | undefined, url: string | null | undefined): boolean {
+  if (!image || image.kind === 'keep') return true
+  if (image.kind === 'remove') return !url
+  if (!url) return false
+  const file = goodsImageFileName(url)
+  for (const directory of [imagesDirectory(), legacyImagesDirectory()]) {
+    try { return readFileSync(join(directory, file)).equals(image.data) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  return false
 }
 
 export async function saveGoodsImage(extension: string, data: Uint8Array): Promise<string> {

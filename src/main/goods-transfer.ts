@@ -27,6 +27,8 @@ function remember(owner: number, value: Omit<Extract<Snapshot, { kind: 'export' 
   }
   const token = randomUUID()
   snapshots.set(token, { ...value, owner, expires: Date.now() + 15 * 60 * 1000 })
+  // Image batches hold binary data; release expired snapshots even if no new preview is opened.
+  setTimeout(() => snapshots.delete(token), 15 * 60 * 1000).unref()
   return token
 }
 
@@ -191,12 +193,12 @@ export function registerGoodsTransferHandlers(): void {
     const token = parsed.preview.issues.length === 0 ? remember(event.sender.id, { kind: 'import', inputs: parsed.inputs, baseline: parsed.baseline }) : null
     return { ...parsed.preview, fileName: basename(path), token }
   }))
-  ipcMain.handle(TRANSFER_CHANNELS.confirmImport, (event, token: string) => result(() => {
+  ipcMain.handle(TRANSFER_CHANNELS.confirmImport, (event, token: string) => result(async () => {
     const snapshot = recall(token, event.sender.id, 'import')
     if (snapshot.kind !== 'import' || pendingImports.has(token)) throw new Error('该批次正在导入或已完成，请重新预览')
     pendingImports.add(token)
     try {
-      const imported = importGoodsBatch(snapshot.inputs, snapshot.baseline)
+      const imported = await importGoodsBatch(snapshot.inputs, snapshot.baseline)
       snapshots.delete(token)
       return imported
     } finally { pendingImports.delete(token) }
