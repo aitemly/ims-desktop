@@ -1368,12 +1368,6 @@ input::placeholder {
   font-weight: 600;
 }
 
-.form-image-note {
-  color: var(--text-muted);
-  font-size: 10px;
-  line-height: 1.8;
-}
-
 .form-image-picker {
   position: relative;
   padding: 0;
@@ -1437,6 +1431,56 @@ input::placeholder {
 .field > span {
   color: var(--text-muted);
   font-size: 11px;
+  min-height: 18px;
+  line-height: 18px;
+}
+
+.field-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 18px;
+  line-height: 18px;
+}
+
+.field-help {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 18px;
+  border-radius: 3px;
+  color: var(--text-muted);
+  cursor: help;
+}
+
+.field-help .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.field-help:hover, .field-help:focus-visible {
+  color: var(--accent);
+  outline: 2px solid var(--accent-soft);
+}
+
+.field-help-tooltip {
+  position: fixed;
+  z-index: 20;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--dialog-shadow);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.8;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .field input {
@@ -1570,54 +1614,68 @@ input::placeholder {
 
 .color-editor-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, .85fr) 134px;
-  align-items: center;
-  gap: 8px;
-}
-
-.color-editor-row input:not([type='color']) {
-  height: 34px;
-  padding: 0 8px;
-  font-size: 11px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
 }
 
 .color-input {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 6px;
-}
-
-.color-value-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.color-source { font-size: 10px; font-weight: 400; color: var(--text-muted); }
-.color-source.auto { color: var(--accent); }
-
-.color-input input[type='color'] {
-  flex: none;
-  width: 30px;
-  height: 34px;
-  padding: 3px;
+  height: 38px;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   background: var(--surface);
+}
+
+.color-source { font-size: 10px; font-weight: 400; color: var(--text-muted); }
+.color-source.auto { color: var(--accent); }
+
+.color-input:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.color-input input:not([type='color']) {
+  flex: 1;
+  width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+}
+
+.color-input input:focus {
+  box-shadow: none;
+}
+
+.color-input input[type='color'] {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
   cursor: pointer;
 }
+
+.color-input input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
+.color-input input[type='color']::-webkit-color-swatch { border: 0; border-radius: 3px; }
 
 .color-image-picker {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
-  padding: 12px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 7px;
-  background: var(--surface-raised);
 }
 
 .color-image-preview {
   flex: none;
   padding: 0;
-  border: 0;
+  border: 1px dashed var(--border-strong);
   border-radius: 7px;
   background: transparent;
 }
@@ -1633,6 +1691,8 @@ input::placeholder {
 
 .color-image-description {
   min-width: 0;
+  display: grid;
+  gap: 4px;
 }
 
 .color-image-description > strong {
@@ -1648,7 +1708,6 @@ input::placeholder {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 4px;
 }
 
 .dialog-footer {
@@ -2096,12 +2155,8 @@ input::placeholder {
     height: 100px;
   }
 
-  .form-image-note, .form-image-actions {
+  .form-image-actions {
     grid-column: 2;
-  }
-
-  .form-image-note {
-    align-self: center;
   }
 
   .form-image-picker .picker-hint.always {
@@ -2111,11 +2166,7 @@ input::placeholder {
 
   .color-editor-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 8px;
-  }
-
-  .color-editor-row > .field:last-child {
-    grid-column: 1 / -1;
+    gap: 12px;
   }
 
   .attribute-fields {

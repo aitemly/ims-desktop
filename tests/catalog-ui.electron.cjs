@@ -838,6 +838,7 @@ async function main() {
     await delay(80)
   })
 
+
   const ExcelJS = require('exceljs')
 
   await check('export selects across pages, restricts fields, previews before saving and preserves snapshots after cancel', async () => {
@@ -1505,6 +1506,120 @@ async function main() {
     await click('批量导入')
     await screenshot('import-narrow')
     await evaluate(() => document.querySelector('[aria-label="关闭导入弹窗"]').click())
+  })
+
+  await check('goods and color forms align fields, put images first and show delayed accessible help', async () => {
+    window.setContentSize(1440, 1000)
+    await delay(80)
+    await click('列表')
+    await idle()
+    await search('')
+    await idle()
+    await newColorForm('FORM-LAYOUT-UI')
+    await delay(350)
+    async function assertLayout(columns) {
+      const layout = await evaluate(() => {
+        const rect = (node) => {
+          const { left, top, right, bottom, width, height } = node.getBoundingClientRect()
+          return { left, top, right, bottom, width, height }
+        }
+        const item = document.querySelector('.color-editor-item')
+        const grid = item.querySelector('.color-editor-row')
+        const fields = [...grid.querySelectorAll(':scope > .field')]
+        return {
+          basic: [...document.querySelectorAll('.basic-fields > .field > input')].map(rect),
+          color: fields.map((field) => rect(field.querySelector(':scope > input, :scope > .color-input'))),
+          image: rect(item.querySelector('.color-image-picker')),
+          grid: rect(grid),
+          columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+          helpParagraphs: document.querySelectorAll('.goods-dialog .form-help, .goods-dialog .form-image-note').length,
+          hexWidth: grid.querySelector('[aria-label="色值"]').getBoundingClientRect().width,
+          overflow: document.querySelector('.dialog-body').scrollWidth > document.querySelector('.dialog-body').clientWidth,
+          compactImage: item.querySelector('.color-image-picker').getBoundingClientRect().height
+        }
+      })
+      assert.equal(layout.basic.length, 4)
+      assert.equal(layout.color.length, 6)
+      assert.equal(layout.columns, columns)
+      for (const fields of [layout.basic, layout.color]) {
+        assert.ok(fields.every((field) => Math.abs(field.width - fields[0].width) < 1), JSON.stringify(layout))
+        assert.ok(fields.every((field) => field.height === 38), JSON.stringify(layout))
+      }
+      assert.ok(layout.image.bottom <= layout.grid.top, JSON.stringify(layout))
+      assert.ok(layout.color.every((field, i) => Math.abs(field.top - layout.color[Math.floor(i / columns) * columns].top) < 1), JSON.stringify(layout))
+      assert.equal(layout.helpParagraphs, 0)
+      assert.equal(layout.overflow, false)
+      assert.ok(layout.compactImage <= 80 && layout.hexWidth > 65, JSON.stringify(layout))
+    }
+    await assertLayout(3)
+    await evaluate(() => { document.querySelector('.dialog-body').scrollTop = 0 })
+    await screenshot('form-aligned-new')
+    // A short hover does not open help; a sustained hover does.
+    const point = await evaluate(() => {
+      const hint = document.querySelector('[aria-label="箱规（cm）说明"]')
+      hint.scrollIntoView({ block: 'center' })
+      const box = hint.getBoundingClientRect()
+      return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }
+    })
+    await mouse('mouseMove', { x: 20, y: 20 })
+    await mouse('mouseMove', point)
+    await delay(100)
+    assert.equal(await evaluate(() => !!document.querySelector('[role="tooltip"]')), false)
+    await waitFor(() => document.querySelector('[role="tooltip"]')?.textContent.includes('批量装货'), 'delayed packaging help')
+    assert.equal(await evaluate(() => document.querySelector('[role="tooltip"]').closest('dialog') === document.querySelector('.goods-dialog')), true)
+    await screenshot('form-delayed-help')
+    await shortcut('Escape', [])
+    assert.equal(await evaluate(() => !!document.querySelector('[role="tooltip"]')), false)
+    assert.equal(await evaluate(() => !!document.querySelector('.goods-dialog[open]')), true)
+    // Focus events require a visible Electron window.
+    window.setContentSize(390, 700)
+    window.show()
+    window.focus()
+    await delay(80)
+    await assertLayout(2)
+    await evaluate(() => {
+      const hint = document.querySelector('[aria-label="色值说明"]')
+      hint.scrollIntoView({ block: 'center' })
+      hint.focus({ preventScroll: true })
+    })
+    await waitFor(() => !!document.querySelector('[role="tooltip"]'), 'focused color help')
+    const tooltip = await evaluate(() => {
+      const hint = document.querySelector('[aria-label="色值说明"]')
+      const tooltip = document.querySelector('[role="tooltip"]')
+      const { left, top, right, bottom } = tooltip.getBoundingClientRect()
+      return { left, top, right, bottom, width: innerWidth, height: innerHeight, described: hint.getAttribute('aria-describedby') === tooltip.id,
+        visible: !!document.elementFromPoint(left + 12, top + 12)?.closest('[role="tooltip"]') }
+    })
+    assert.equal(tooltip.described && tooltip.visible, true)
+    assert.ok(tooltip.left >= 0 && tooltip.top >= 0 && tooltip.right <= tooltip.width && tooltip.bottom <= tooltip.height, JSON.stringify(tooltip))
+    await screenshot('form-narrow-help')
+    await shortcut('Escape', [])
+    await evaluate(() => { document.activeElement.blur(); document.querySelector('.color-editor-item').scrollIntoView({ block: 'start' }) })
+    await screenshot('form-aligned-colors-narrow')
+    await uploadColorImage('#C81020')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#C81020', 'layout form image extracted')
+    window.setContentSize(1440, 1000)
+    await delay(80)
+    await assertLayout(3)
+    await screenshot('form-image-first')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'layout goods saved')
+    await idle()
+    await search('FORM-LAYOUT-UI')
+    await idle()
+    await evaluate(() => [...document.querySelectorAll('.col-actions button')].find((button) => button.textContent.includes('编辑')).click())
+    await waitFor(() => !!document.querySelector('.goods-dialog[open]'), 'layout goods edited')
+    await assertLayout(3)
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色编码"]').readOnly), true)
+    await evaluate(() => { document.querySelector('.dialog-body').scrollTop = 0 })
+    await screenshot('form-aligned-edit')
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'FORM-LAYOUT-UI')
+    await handlers.get('goods:remove')(null, saved.id)
+    await search('')
+    await idle()
+    window.setContentSize(1000, 700)
+    await delay(80)
   })
 
   assert.deepEqual(rendererErrors, [])

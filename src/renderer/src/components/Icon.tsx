@@ -15,10 +15,12 @@ type IconName =
   | 'edit'
   | 'trash'
   | 'alert'
+  | 'help'
   | 'upload'
   | 'download'
 
 const paths: Record<IconName, string> = {
+  help: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9.1 9a3 3 0 0 1 5.8 1c0 2-3 2-3 4M12 17h.01',
   money: 'M3 5h18v14H3zM7 9h.01M17 15h.01M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
   upload: 'M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6',
   download: 'M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5',

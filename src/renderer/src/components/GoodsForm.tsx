@@ -12,6 +12,7 @@ import {
 import { GoodsThumb } from './GoodsVisuals'
 import { Icon } from './Icon'
 import { ColorImagePicker } from './ColorImagePicker'
+import { FieldHelp } from './FieldHelp'
 import { attributeDraft, createColorDraft, withCartonSize, withColorHex, type AttributeDraft, type ColorDraft } from './goods-drafts'
 import { extractCenterColor } from './dominant-color'
 
@@ -33,15 +34,16 @@ const CLIPBOARD_MIME_EXTENSIONS: Record<string, string> = {
 interface AttributeField {
   key: 'cartonSize' | 'volume' | 'capacity' | 'weight'
   label: string
+  help: string
   step?: string
   max?: number
   readOnly?: boolean
 }
 const ATTRIBUTE_FIELDS: readonly AttributeField[] = [
-  { key: 'cartonSize', label: '箱规（长*宽*高，cm）' },
-  { key: 'volume', label: '体积（m³，自动计算）', readOnly: true },
-  { key: 'capacity', label: '容量（个/箱）', step: '1', max: Number.MAX_SAFE_INTEGER },
-  { key: 'weight', label: '重量（g）', step: '0.0001', max: Number.MAX_SAFE_INTEGER }
+  { key: 'cartonSize', label: '箱规（cm）', help: '批量装货的包装箱尺寸，按长*宽*高填写，例如 75*44*74。尺寸单位为 cm，最多 4 位小数。' },
+  { key: 'volume', label: '体积（m³）', help: '由箱规自动换算为立方米，最多保留 4 位小数，无需填写。', readOnly: true },
+  { key: 'capacity', label: '容量（个/箱）', help: '一箱可装的货品个数，填写非负整数；0 表示未设置。', step: '1', max: Number.MAX_SAFE_INTEGER },
+  { key: 'weight', label: '重量（g）', help: '重量单位为 g，最多保留 4 位小数。新增颜色会默认填入此重量。', step: '0.0001', max: Number.MAX_SAFE_INTEGER }
 ]
 
 function fileExtension(file: File): string {
@@ -369,7 +371,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
 
         <div className="dialog-body">
           <section className="form-image">
-            <h3 className="form-section-title">货品主图</h3>
+            <h3 className="form-section-title field-heading">货品主图<FieldHelp label="货品主图">{`支持 PNG、JPG、WebP、GIF，不超过 ${GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB；可直接粘贴（⌘V）剪贴板中的图片。`}</FieldHelp></h3>
             <button
               type="button"
               className="form-image-picker"
@@ -382,10 +384,6 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                 {displayedImage ? '更换图片' : '点击上传图片'}
               </span>
             </button>
-            <p className="form-image-note">
-              支持 PNG、JPG、WebP、GIF，不超过 {GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB<br />
-              也可以直接粘贴（⌘V）剪贴板中的图片
-            </p>
             {displayedImage && (
               <div className="form-image-actions">
                 <button type="button" className="link-button danger" onClick={handleRemoveImage}>
@@ -406,7 +404,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
             <h3 className="form-section-title">基本信息</h3>
             <div className="basic-fields">
               <label className="field">
-                <span>{goods ? '货号（创建后不可修改）' : '货号（唯一）'}</span>
+                <span className="field-heading">货号<FieldHelp label="货号">{goods ? '货号是货品的唯一标识，创建后不可修改。' : '货号必填且唯一。填写后可添加颜色，颜色编码按货号自动生成。'}</FieldHelp></span>
                 <input
                   className="mono"
                   placeholder="例如：BG-2026-001"
@@ -418,7 +416,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                 />
               </label>
               <label className="field">
-                <span>货品名称（选填）</span>
+                <span className="field-heading">货品名称<FieldHelp label="货品名称">选填，用于描述货品。</FieldHelp></span>
                 <input
                   value={name}
                   onChange={(event) => setName(event.target.value)}
@@ -426,15 +424,12 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                   maxLength={200}
                 />
               </label>
-            </div>
-
-            <div className="attribute-fields">
               <label className="field">
-                <span>货品库存（自动汇总）</span>
+                <span className="field-heading">货品库存<FieldHelp label="货品库存">各颜色库存之和，自动汇总，无需填写。</FieldHelp></span>
                 <input type="number" value={stock} readOnly aria-label="货品库存" />
               </label>
               <label className="field">
-                <span>单价（元）</span>
+                <span className="field-heading">单价（元）<FieldHelp label="货品单价">新增颜色会默认填入此单价，之后可在颜色中单独修改。</FieldHelp></span>
                 <input
                   type="number" min="0" max={Number.MAX_SAFE_INTEGER / 100} step="0.01"
                   value={attributes.unitPrice}
@@ -445,11 +440,10 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
             </div>
             <section className="packaging-section" aria-label="货品包装属性">
               <h3 className="form-section-title">包装属性</h3>
-              <p className="form-help">箱规为批量装货的包装箱尺寸；容量为每箱个数，0 表示未设置。</p>
               <div className="attribute-fields">
-                {ATTRIBUTE_FIELDS.map(({ key, label, step, max, readOnly }) => (
+                {ATTRIBUTE_FIELDS.map(({ key, label, help, step, max, readOnly }) => (
                   <label key={key} className="field">
-                    <span>{label}</span>
+                    <span className="field-heading">{label}<FieldHelp label={label}>{help}</FieldHelp></span>
                     <input
                       type={key === 'cartonSize' ? 'text' : 'number'}
                       min={key === 'cartonSize' ? undefined : 0}
@@ -468,9 +462,9 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                   </label>
                 ))}
                 <label className="field">
-                  <span>所需箱数（自动计算）</span>
+                  <span className="field-heading">所需箱数（箱）<FieldHelp label="所需箱数">各颜色总库存合计 ÷ 容量，向上取整；容量未设置时显示「—」。</FieldHelp></span>
                   <input
-                    aria-label="所需箱数" title="各颜色总库存合计 ÷ 容量，向上取整"
+                    aria-label="所需箱数"
                     value={cartonsForStock(stock, Number(attributes.capacity)) ?? '—'} readOnly
                   />
                 </label>
@@ -479,7 +473,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
 
             <div className="color-editor">
               <div className="color-editor-header">
-                <span>颜色 <span className="muted">({colors.length})</span></span>
+                <span className="field-heading">颜色 <span className="muted">({colors.length})</span><FieldHelp label="添加颜色">先填写货号。颜色编码按「货号-序号」自动生成；新颜色默认使用货品单价和重量，库存为 0。</FieldHelp></span>
                 <button
                   type="button"
                   className="link-button"
@@ -494,8 +488,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                   <Icon name="plus" /> 添加颜色
                 </button>
               </div>
-              <p className="form-help">添加颜色前需先填写货号，颜色编码按「货号-序号」自动生成，新增颜色可修改；新增颜色自动填入当前货品单价和重量，库存默认为 0。</p>
-              {colors.length === 0 && <p className="color-editor-empty">先填写货品默认属性，再添加第一种颜色。</p>}
+              {colors.length === 0 && <p className="color-editor-empty">点击「添加颜色」开始。</p>}
               {colors.map((color, index) => (
                 <div key={color.key} className="color-editor-item" data-color-key={color.key}>
                   <div className="color-item-heading">
@@ -527,9 +520,18 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                       </button>
                     </div>
                   </div>
+                  <ColorImagePicker
+                    name={color.colorName || `颜色 ${index + 1}`}
+                    imageUrl={color.imageRemoved ? null : color.imageUrl}
+                    file={color.newImage}
+                    disabled={saving}
+                    extracting={extractingKeys.has(color.key)}
+                    onChange={(file) => handleColorImageChange(color.key, file)}
+                    onRemove={() => updateColor(color.key, { newImage: null, imageRemoved: true })}
+                  />
                   <div className="color-editor-row">
                     <label className="field">
-                      <span>颜色编码{goods && color.id !== undefined ? '（不可修改）' : ''}</span>
+                      <span className="field-heading">颜色编码<FieldHelp label="颜色编码">{goods && color.id !== undefined ? '颜色编码创建后不可修改。' : '按「货号-序号」自动生成，新增时可修改，编码在全库内唯一。'}</FieldHelp></span>
                       <input
                         className="mono"
                         aria-label="颜色编码"
@@ -542,7 +544,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                       />
                     </label>
                     <label className="field">
-                      <span>颜色名称（选填）<small className="color-source" aria-label="颜色名称来源">{color.colorNameSource === 'auto' ? ' · 自动命名' : ' · 手动输入'}</small></span>
+                      <span className="field-heading">颜色名称<small className="color-source" aria-label="颜色名称来源">{color.colorNameSource === 'auto' ? '自动命名' : '手动输入'}</small><FieldHelp label="颜色名称">选填，默认按色值自动匹配；手动修改后保留你的命名。可通过右上角恢复图标重新启用自动匹配。</FieldHelp></span>
                       <input
                         aria-label="颜色名称"
                         placeholder="颜色名称"
@@ -552,9 +554,10 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                       />
                     </label>
                     <div className="field">
-                      <span className="color-value-heading">
+                      <span className="field-heading color-value-heading">
                         {color.newImage || (color.imageUrl && !color.imageRemoved) ? '备用色值' : '色值'}
                         <small className={`color-source ${color.colorHexSource}`} aria-label="色值来源">{COLOR_SOURCE_LABELS[color.colorHexSource]}</small>
+                        <FieldHelp label="色值">格式为 #RRGGBB。自动模式从图片宽、高各中间 50% 的区域提取主色并随图更新；点击色块或输入编码后固定色值。有图时作为备用色值。</FieldHelp>
                       </span>
                       <div className="color-input">
                         <input
@@ -575,19 +578,8 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                         />
                       </div>
                     </div>
-                  </div>
-                  <ColorImagePicker
-                    name={color.colorName || `颜色 ${index + 1}`}
-                    imageUrl={color.imageRemoved ? null : color.imageUrl}
-                    file={color.newImage}
-                    disabled={saving}
-                    extracting={extractingKeys.has(color.key)}
-                    onChange={(file) => handleColorImageChange(color.key, file)}
-                    onRemove={() => updateColor(color.key, { newImage: null, imageRemoved: true })}
-                  />
-                  <div className="attribute-fields">
                     <label className="field">
-                      <span>库存</span>
+                      <span className="field-heading">库存<FieldHelp label="颜色库存">该颜色的库存数量，填写非负整数。</FieldHelp></span>
                       <input
                         type="number"
                         min="0"
