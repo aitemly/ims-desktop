@@ -5,6 +5,8 @@ import { up as addGoodsAttributes } from './003-add-product-attributes'
 import { up as renameGoods } from './004-rename-goods'
 import { up as renameColors } from './005-rename-colors'
 import { up as addColorImages } from './006-add-color-images'
+import { up as addColorHexSource } from './007-add-color-hex-source'
+import { up as addColorNameSource } from './008-add-color-name-source'
 
 interface Migration {
   version: number
@@ -42,6 +44,16 @@ const migrations: Migration[] = [
     version: 6,
     name: 'add-color-images',
     up: addColorImages
+  },
+  {
+    version: 7,
+    name: 'add-color-hex-source',
+    up: addColorHexSource
+  },
+  {
+    version: 8,
+    name: 'add-color-name-source',
+    up: addColorNameSource
   }
 ]
 

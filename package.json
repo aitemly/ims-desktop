@@ -1,7 +1,8 @@
 {
   "name": "ims-local",
+  "author": "shuangliang.fu <ssisoo@live.cn>",
   "productName": "货品管理",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "private": true,
   "packageManager": "pnpm@12.14.0",
   "description": "本地货品、颜色与库存管理工具",
@@ -11,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
     "test:ui": "pnpm run build && electron tests/catalog-ui.electron.cjs",
+    "test:pdf": "electron tests/pdf-layout.electron.cjs",
     "build": "pnpm run typecheck && electron-vite build",
     "start": "electron-vite preview",
     "dist:mac": "pnpm run build && electron-builder --mac",
@@ -18,6 +20,8 @@
     "dist:linux": "pnpm run build && electron-builder --linux"
   },
   "dependencies": {
+    "@lostelk/nearest-color": "1.0.4",
+    "exceljs": "4.4.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

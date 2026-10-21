@@ -1,5 +1,6 @@
 // 生成 100 条随机货品（每条 3-10 个颜色，含主图），写入应用真实数据库：
-//   ~/Library/Application Support/IMS Local/ims-local.db
+//   macOS: ~/Library/Application Support/IMS Local/ims-local.db
+//   Windows: %APPDATA%/IMS Local/ims-local.db
 // 用法：node scripts/seed-goods.mjs
 // 复用应用自身的校验、入库与图片保存逻辑（通过 vite SSR 加载 src/main 模块，electron 模块打桩）。
 import { createServer } from 'vite'
@@ -7,7 +8,9 @@ import { deflateSync } from 'node:zlib'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const USER_DATA = join(homedir(), 'Library', 'Application Support', 'IMS Local')
+const USER_DATA = process.platform === 'win32'
+  ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'IMS Local')
+  : join(homedir(), 'Library', 'Application Support', 'IMS Local')
 const GOODS_COUNT = 100
 
 // ---------- 可复现随机数 ----------

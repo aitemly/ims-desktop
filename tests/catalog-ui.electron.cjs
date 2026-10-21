@@ -1,10 +1,12 @@
 // Run with `pnpm test:ui`. Uses an isolated database and the real preload/IPC bridge.
 const assert = require('node:assert/strict')
+const { randomFillSync } = require('node:crypto')
 const { mkdtempSync } = require('node:fs')
-const { mkdtemp, writeFile, rm } = require('node:fs/promises')
+const { access, mkdtemp, readFile, writeFile, rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
-const { app, BrowserWindow, ipcMain, net, protocol } = require('electron')
+const { fileURLToPath } = require('node:url')
+const { app, BrowserWindow, ipcMain, net, protocol, nativeImage, session } = require('electron')
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'ims-image', privileges: { standard: true, secure: true } }])
 app.disableHardwareAcceleration()
@@ -28,6 +30,9 @@ const requests = []
 const handlers = new Map()
 const results = []
 const rendererErrors = []
+let savePath = null
+let openPath = null
+let saveDialogCalls = 0
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 
 function evaluate(fn, ...args) {
@@ -51,6 +56,14 @@ async function click(text) {
   }, text)
 }
 
+async function restoreAutomaticColor() {
+  await evaluate(() => {
+    const button = document.querySelector('.color-auto-reset')
+    if (!button || button.disabled) throw new Error('Automatic color reset unavailable')
+    button.click()
+  })
+}
+
 async function search(keyword) {
   await evaluate((keyword) => {
     const input = document.querySelector('.search-input')
@@ -59,8 +72,87 @@ async function search(keyword) {
   }, keyword)
 }
 
+async function setInput(selector, value) {
+  await evaluate((selector, value) => {
+    const input = document.querySelector(selector)
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }, selector, value)
+}
+
+async function uploadColorImage(center, { paste = false, transparent = false } = {}) {
+  await evaluate(async (center, paste, transparent) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 120; canvas.height = 80
+    const context = canvas.getContext('2d')
+    context.fillStyle = '#FFFFFF'; context.fillRect(0, 0, 120, 80)
+    if (transparent) context.clearRect(30, 20, 60, 40)
+    else {
+      context.fillStyle = center; context.fillRect(30, 20, 60, 40)
+      context.fillStyle = '#00FF00'; context.fillRect(75, 20, 15, 40)
+    }
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/png'))
+    const file = new File([blob], 'center.png', { type: 'image/png' })
+    const transfer = new DataTransfer()
+    transfer.items.add(file)
+    const item = document.querySelector('.color-editor-item')
+    if (paste) item.querySelector('[aria-label="颜色名称"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true }))
+    else {
+      const input = item.querySelector('input[type="file"]')
+      input.files = transfer.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+  }, center, paste, transparent)
+}
+
+async function newColorForm(articleNumber) {
+  await click('新增货品')
+  await waitFor(() => !!document.querySelector('.goods-dialog[open]'), 'goods form open')
+  await setInput('input[placeholder="例如：BG-2026-001"]', articleNumber)
+  await click('添加颜色')
+  await waitFor(() => !!document.querySelector('.color-editor-item'), 'new color added')
+}
+
 async function idle() {
   await waitFor(() => document.querySelector('.catalog-content')?.getAttribute('aria-busy') === 'false', 'catalog idle')
+}
+
+async function rowPoint(index) {
+  const point = await evaluate((index) => {
+    const row = document.querySelectorAll('[data-goods-id]')[index]
+    const content = document.querySelector('.catalog-content')
+    const bounds = content.getBoundingClientRect()
+    const initial = row.getBoundingClientRect()
+    const header = document.querySelector('.goods-table > thead th').getBoundingClientRect()
+    if (initial.bottom > bounds.bottom) content.scrollTop += initial.bottom - bounds.bottom + 4
+    if (initial.top < header.bottom) content.scrollTop -= header.bottom - initial.top + 4
+    const box = row.querySelector('.cell-article').getBoundingClientRect()
+    return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }
+  }, index)
+  await delay(40)
+  return point
+}
+
+async function mouse(type, point, button = 'left', modifiers = []) {
+  window.webContents.sendInputEvent({ type, ...point, button, clickCount: 1, modifiers })
+  await delay(40)
+}
+
+async function shortcut(keyCode, modifiers = ['meta']) {
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+  await delay(40)
+}
+
+async function selectedCount() {
+  return evaluate(() => document.querySelectorAll('[data-goods-id][aria-selected="true"]').length)
+}
+
+async function contextMenu(index) {
+  const point = await rowPoint(index)
+  await mouse('mouseDown', point, 'right')
+  await mouse('mouseUp', point, 'right')
+  await waitFor(() => !!document.querySelector('[role="menu"]'), 'goods context menu')
 }
 
 async function scrollToBottom() {
@@ -74,6 +166,11 @@ async function screenshot(name) {
   await evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
   const capture = await window.webContents.capturePage()
   await writeFile(join(artifacts, `${name}.png`), capture.toPNG())
+}
+
+async function waitForExportPreview() {
+  await waitFor(() => document.querySelector('iframe')?.dataset.ready === 'true', 'preview iframe loaded')
+  await delay(200)
 }
 
 async function check(name, run) {
@@ -92,6 +189,7 @@ async function geometry() {
     return {
       footer: box('.catalog-footer'), content: box('.catalog-content'),
       header: document.querySelector('.goods-table') ? box('.goods-table > thead th') : null,
+      selection: document.querySelector('.goods-selection-status') ? box('.goods-selection-status') : null,
       scrollTop: content.scrollTop, scrollHeight: content.scrollHeight,
       viewport: { width: innerWidth, height: innerHeight },
       documentHeight: document.documentElement.scrollHeight,
@@ -105,7 +203,17 @@ async function main() {
   await app.whenReady()
 
   globalThis.__imsCatalogUiTest = {
-    app, net, protocol,
+    app, net, BrowserWindow, nativeImage,
+    protocol: {
+      handle(scheme, handler) {
+        protocol.handle(scheme, handler)
+        session.fromPartition('ims-catalog-ui').protocol.handle(scheme, handler)
+      }
+    },
+    dialog: {
+      async showSaveDialog() { saveDialogCalls++; return { canceled: !savePath, filePath: savePath } },
+      async showOpenDialog() { return { canceled: !openPath, filePaths: openPath ? [openPath] : [] } }
+    },
     ipcMain: {
       handle(name, handler) {
         handlers.set(name, handler)
@@ -137,7 +245,7 @@ async function main() {
       resolveId(id) { return id === 'electron' ? '\0catalog-ui-electron' : null },
       load(id) {
         if (id !== '\0catalog-ui-electron') return null
-        return 'export const { app, ipcMain, net, protocol } = globalThis.__imsCatalogUiTest;'
+        return 'export const { app, ipcMain, net, protocol, BrowserWindow, nativeImage, dialog } = globalThis.__imsCatalogUiTest;'
       }
     }]
   })
@@ -145,15 +253,23 @@ async function main() {
   databaseModule.initializeDatabase()
   const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
   goodsModule.registerGoodsHandlers()
+  const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
+  transferModule.registerGoodsTransferHandlers()
+  const imageModule = await server.ssrLoadModule('/src/main/goods-images.ts')
+  imageModule.handleGoodsImageProtocol()
+  const sampleImage = nativeImage.createFromBitmap(Buffer.from([0, 0, 255, 255]), { width: 1, height: 1 }).toPNG()
+  assert.equal(nativeImage.createFromBuffer(sampleImage).isEmpty(), false)
 
   for (let index = 1; index <= 101; index++) {
     const code = String(index).padStart(4, '0')
     const created = await handlers.get('goods:create')(null, {
-      name: `测试货品 ${code}`, articleNumber: `UI-${code}`, image: { kind: 'keep' },
+      name: `测试货品 ${code}`, articleNumber: `UI-${code}`,
+      image: index === 42 ? { kind: 'replace', extension: 'png', data: new Uint8Array(sampleImage) } : { kind: 'keep' },
       unitPrice: 19.99, volume: 0.001234, weight: 0.125,
       colors: ['红色', '绿色', '蓝色'].map((colorName, color) => ({
         code: `COLOR-${code}-${color}`, colorName,
-        colorHex: ['#FF0000', '#00FF00', '#0000FF'][color], stock: index + color
+        colorHex: ['#FF0000', '#00FF00', '#0000FF'][color], stock: index + color,
+        image: index === 42 ? { kind: 'replace', extension: 'png', data: new Uint8Array(sampleImage) } : { kind: 'keep' }
       }))
     })
     assert.equal(created.ok, true)
@@ -192,6 +308,8 @@ async function main() {
     assert.ok(after.scrollTop > 0)
     assert.equal(after.documentScroll, 0)
     assert.ok(Math.abs(after.header.top - after.content.top) <= 1)
+    assert.deepEqual(after.header, before.header, 'table header must not shift when scrolling starts')
+    assert.deepEqual(after.selection, before.selection, 'selection hint must stay outside the scrolling data area')
     assert.deepEqual(after.footer, before.footer)
     assert.ok(after.footer.bottom <= after.viewport.height)
     await screenshot('list-scrolled')
@@ -206,6 +324,206 @@ async function main() {
     await click('上一页')
     await idle()
     assert.equal(await evaluate(() => document.querySelector('.cell-article').textContent), 'UI-0101')
+  })
+
+  await check('real clicks open main, summary and expanded color images without changing row selection', async () => {
+    await search('UI-0042')
+    await idle()
+    const row = await rowPoint(0)
+    await mouse('mouseDown', row)
+    await mouse('mouseUp', row)
+    assert.equal(await selectedCount(), 1)
+
+    for (const selector of ['.col-image img.zoomable', '.swatch-row img.zoomable', '.color-table img.zoomable']) {
+      if (selector.startsWith('.color-table')) {
+        await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
+      }
+      await waitFor(() => {
+        const images = [...document.querySelectorAll('.goods-table img.zoomable')]
+        return images.length > 0 && images.every((image) => image.complete && image.naturalWidth > 0)
+      }, 'thumbnail images loaded')
+      const target = await evaluate((selector) => {
+        const image = document.querySelector(selector)
+        image.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        const box = image.getBoundingClientRect()
+        return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2), src: image.src }
+      }, selector)
+      const point = { x: target.x, y: target.y }
+      await mouse('mouseMove', point)
+      await mouse('mouseDown', point)
+      await mouse('mouseUp', point)
+      await waitFor(() => !!document.querySelector('.image-viewer-overlay'), `image viewer opens for ${selector}`)
+      assert.equal(await evaluate(() => document.querySelector('.image-viewer-stage img').src), target.src)
+      assert.equal(await selectedCount(), 1)
+      assert.equal(await evaluate(() => !!document.querySelector('.color-detail-row')), selector.startsWith('.color-table'))
+      await evaluate(() => document.querySelector('[aria-label="放大"]').click())
+      assert.equal(await evaluate(() => document.querySelector('.image-viewer-scale').textContent), '125%')
+      await screenshot(selector.startsWith('.color-table') ? 'list-color-image-viewer' : selector.startsWith('.col-image') ? 'list-main-image-viewer' : 'list-summary-image-viewer')
+      await shortcut('Escape', [])
+      assert.equal(await evaluate(() => !!document.querySelector('.image-viewer-overlay')), false)
+    }
+    await search('')
+    await idle()
+  })
+
+  await check('mouse dragging selects rows in both directions; row controls keep their behavior', async () => {
+    window.setContentSize(1440, 1000)
+    await delay(80)
+    const first = await rowPoint(0)
+    const third = await rowPoint(2)
+    await mouse('mouseDown', first)
+    await mouse('mouseMove', third)
+    await mouse('mouseUp', third)
+    assert.equal(await selectedCount(), 3)
+    assert.equal(await evaluate(() => String(window.getSelection())), '')
+    await screenshot('list-multiselect')
+    await mouse('mouseDown', third)
+    await mouse('mouseMove', first)
+    await mouse('mouseUp', first)
+    assert.equal(await selectedCount(), 3)
+    const fourth = await rowPoint(3)
+    await mouse('mouseDown', fourth, 'left', ['meta'])
+    await mouse('mouseUp', fourth, 'left', ['meta'])
+    assert.equal(await selectedCount(), 4)
+    await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
+    assert.equal(await evaluate(() => document.querySelectorAll('.color-detail-row').length), 1)
+    assert.equal(await selectedCount(), 4)
+    await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
+  })
+
+  await check('right-click preserves selected rows, targets an unselected row, and keeps the menu on screen', async () => {
+    await contextMenu(1)
+    assert.equal(await selectedCount(), 4)
+    assert.match(await evaluate(() => document.querySelector('[role="menu"]').textContent), /删除所选货品（4）/)
+    await screenshot('list-context-menu')
+    await contextMenu(4)
+    assert.equal(await selectedCount(), 1)
+    assert.equal(await evaluate(() => document.querySelector('[aria-selected="true"] .cell-article').textContent), 'UI-0097')
+    await evaluate(() => document.querySelector('[data-goods-id]').dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: innerWidth - 1, clientY: innerHeight - 1
+    })))
+    const bounds = await evaluate(() => {
+      const rect = document.querySelector('[role="menu"]').getBoundingClientRect()
+      return { right: rect.right, bottom: rect.bottom, width: innerWidth, height: innerHeight }
+    })
+    assert.ok(bounds.right <= bounds.width - 7 && bounds.bottom <= bounds.height - 7)
+    await shortcut('Escape', [])
+    assert.equal(await evaluate(() => !!document.querySelector('[role="menu"]')), false)
+    await contextMenu(0)
+    await evaluate(() => document.querySelector('.catalog-content').dispatchEvent(new Event('scroll')))
+    await waitFor(() => !document.querySelector('[role="menu"]'), 'menu closes on scroll')
+  })
+
+  await check('expanded color details select their goods and drag across rows without a container focus ring', async () => {
+    await rowPoint(0)
+    await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
+    await waitFor(() => !!document.querySelector('.color-detail-row'), 'expanded color details')
+    const second = await rowPoint(1)
+    const detail = await evaluate(() => {
+      const box = document.querySelector('.color-detail-row .color-table tbody td').getBoundingClientRect()
+      return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }
+    })
+    await mouse('mouseDown', detail)
+    await mouse('mouseUp', detail)
+    assert.equal(await selectedCount(), 1)
+    assert.equal(await evaluate(() => document.querySelector('[aria-selected="true"] .cell-article').textContent), 'UI-0101')
+    assert.equal(await evaluate(() => document.activeElement === document.querySelector('.goods-table')), true)
+    assert.equal(await evaluate(() => getComputedStyle(document.querySelector('.goods-table')).outlineStyle), 'none')
+    await screenshot('list-selection-expanded')
+    await mouse('mouseDown', detail)
+    await mouse('mouseMove', second)
+    await mouse('mouseUp', second)
+    assert.equal(await selectedCount(), 2)
+    await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
+    const collapsed = await rowPoint(1)
+    await mouse('mouseDown', collapsed)
+    await mouse('mouseUp', collapsed)
+    assert.equal(await selectedCount(), 1)
+    assert.equal(await evaluate(() => getComputedStyle(document.querySelector('.goods-table')).outlineStyle), 'none')
+    await shortcut('Escape', [])
+    await evaluate(() => document.querySelector('.segmented button:last-child').focus())
+    await shortcut('Tab', [])
+    assert.equal(await evaluate(() => document.activeElement === document.querySelector('.catalog-content')), true)
+  })
+
+  await check('dragging beyond the viewport scrolls to select offscreen rows and stops on release', async () => {
+    const first = await rowPoint(0)
+    const outside = await evaluate(() => {
+      const box = document.querySelector('.catalog-content').getBoundingClientRect()
+      return { x: Math.round(box.left + 180), y: Math.round(box.bottom + 10) }
+    })
+    await mouse('mouseDown', first)
+    await mouse('mouseMove', outside)
+    await waitFor(() => document.querySelectorAll('[data-goods-id][aria-selected="true"]').length === 10, 'drag autoscroll selects whole page')
+    await mouse('mouseUp', outside)
+    const scroll = (await geometry()).scrollTop
+    assert.ok(scroll > 0)
+    await delay(80)
+    assert.ok(Math.abs((await geometry()).scrollTop - scroll) <= 2, 'scrolling should stop after release')
+    await shortcut('Escape', [])
+  })
+
+  await check('select-all stays on the current page and leaves search and modal shortcuts alone', async () => {
+    await evaluate(() => document.querySelector('.catalog-content').focus())
+    await shortcut('A')
+    assert.equal(await selectedCount(), 10)
+    await shortcut('Escape', [])
+    await shortcut('A', ['control'])
+    assert.equal(await selectedCount(), 10)
+    await click('下一页')
+    await idle()
+    assert.equal(await selectedCount(), 0)
+    await evaluate(() => document.querySelector('.catalog-content').focus())
+    await shortcut('A')
+    assert.equal(await selectedCount(), 10)
+    await click('上一页')
+    await idle()
+    const allowed = await evaluate(() => {
+      const input = document.querySelector('.search-input')
+      input.focus()
+      return input.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true }))
+    })
+    assert.equal(allowed, true)
+    assert.equal(await selectedCount(), 0)
+    await click('新增货品')
+    await waitFor(() => !!document.querySelector('dialog[open]'), 'goods modal opened')
+    const modalAllowed = await evaluate(() => document.querySelector('dialog[open]').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true })
+    ))
+    assert.equal(modalAllowed, true)
+    assert.equal(await selectedCount(), 0)
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    await search('UI-0101')
+    await idle()
+    assert.equal(await selectedCount(), 0)
+    await search('')
+    await idle()
+  })
+
+  await check('context-menu bulk deletion can be canceled, confirmed, and undone as one operation', async () => {
+    await evaluate(() => document.querySelector('.catalog-content').focus())
+    await shortcut('A')
+    await contextMenu(0)
+    await evaluate(() => {
+      window.confirm = (message) => { window.__deleteConfirmation = message; return false }
+      document.querySelector('[role="menuitem"]').click()
+    })
+    assert.equal(await selectedCount(), 10)
+    assert.match(await evaluate(() => window.__deleteConfirmation), /10 件货品及其全部颜色/)
+    assert.equal((await handlers.get('goods:list')(null)).length, 101)
+    await contextMenu(0)
+    await evaluate(() => { window.confirm = () => true; document.querySelector('[role="menuitem"]').click() })
+    await waitFor(() => document.querySelector('.catalog-footer').textContent.includes('共 91 件货品'), 'bulk delete refresh')
+    assert.equal((await handlers.get('goods:list')(null)).length, 91)
+    assert.equal(await selectedCount(), 0)
+    await evaluate(() => document.querySelector('.catalog-content').focus())
+    await shortcut('Z')
+    await waitFor(() => document.querySelector('.catalog-footer').textContent.includes('共 101 件货品'), 'bulk undo refresh')
+    await idle()
+    assert.equal((await handlers.get('goods:list')(null)).length, 101)
+    assert.equal(await evaluate(() => document.querySelector('.cell-article').textContent), 'UI-0101')
+    window.setContentSize(1000, 700)
+    await delay(80)
   })
 
   await check('page sizes 5, 20, 50 and 100 work, including the partial last page', async () => {
@@ -351,6 +669,495 @@ async function main() {
       await click('列表')
       await idle()
     }
+  })
+
+  window.setContentSize(1000, 700)
+  await delay(80)
+  const ExcelJS = require('exceljs')
+
+  await check('export selects across pages, restricts fields, previews before saving and preserves snapshots after cancel', async () => {
+    await search('')
+    await idle()
+    await click('批量导出')
+    await waitFor(() => document.querySelector('.transfer-goods-list input'), 'export goods loaded')
+    assert.match(await evaluate(() => document.querySelector('.transfer-section h3').textContent), /已选 100 \/ 100 件/)
+    await screenshot('export-selection')
+    await click('清空选择')
+    await evaluate(() => document.querySelector('.transfer-goods-list input').click())
+    await click('全选字段')
+    await click('清空字段')
+    for (const field of ['货号', '货品名称', '货品总库存']) {
+      await evaluate((field) => [...document.querySelectorAll('.transfer-fields label')].find((label) => label.textContent === field).click(), field)
+    }
+    const selectedArticle = await evaluate(() => document.querySelector('.transfer-goods-list strong').textContent)
+    const goods = (await handlers.get('goods:list')(null)).find((item) => item.articleNumber === selectedArticle)
+    const before = saveDialogCalls
+    await click('预览导出数据')
+    await waitFor(() => !!document.querySelector('iframe[title="导出数据预览"]'), 'Excel preview')
+    await waitForExportPreview()
+    assert.equal(saveDialogCalls, before)
+    await screenshot('export-excel-preview')
+    await handlers.get('goods:update-stock')(null, goods.id, goods.colors.map((color) => ({ id: color.id, stock: color.stock + 100 })))
+    savePath = null
+    await click('确认导出 Excel')
+    await waitFor(() => document.querySelector('.transfer-dialog .primary')?.disabled === false, 'save canceled')
+    assert.ok(await evaluate(() => !!document.querySelector('iframe')))
+    savePath = join(artifacts, 'selected-goods.xlsx')
+    await click('确认导出 Excel')
+    await waitFor(() => !document.querySelector('.transfer-dialog'), 'Excel saved')
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.readFile(savePath)
+    const sheet = workbook.worksheets[0]
+    assert.equal(sheet.rowCount, 2)
+    assert.equal(sheet.columnCount, 3)
+    assert.equal(sheet.getCell('A2').value, selectedArticle)
+    assert.equal(sheet.getCell('C2').value, goods.stock)
+  })
+
+  await check('card export creates a PDF from the color preview with embedded images and no local URLs', async () => {
+    const goods = (await handlers.get('goods:list')(null)).find((item) => item.articleNumber === 'UI-0042')
+    const webp = await evaluate(() => {
+      const canvas = document.createElement('canvas'); canvas.width = 8; canvas.height = 8
+      const context = canvas.getContext('2d'); context.fillStyle = '#0055FF'; context.fillRect(0, 0, 8, 8)
+      return canvas.toDataURL('image/webp').split(',')[1]
+    })
+    const updated = await handlers.get('goods:update')(null, goods.id, {
+      ...goods, image: { kind: 'keep' }, colors: goods.colors.map((color, index) => ({ ...color,
+        image: index === 1 ? { kind: 'replace', extension: 'gif', data: new Uint8Array(Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')) }
+          : index === 2 ? { kind: 'replace', extension: 'webp', data: new Uint8Array(Buffer.from(webp, 'base64')) } : { kind: 'keep' }
+      }))
+    })
+    assert.equal(updated.ok, true)
+    await search('UI-0042')
+    await idle()
+    await click('卡片')
+    await idle()
+    await click('批量导出')
+    await waitFor(() => document.querySelector('.transfer-goods-list input'), 'color export loaded')
+    await evaluate(() => document.querySelector('input[name="dimension"][value="color"]').click())
+    await click('预览导出数据')
+    await waitFor(() => !!document.querySelector('iframe'), 'PDF preview')
+    await waitForExportPreview()
+    const html = await evaluate(() => document.querySelector('iframe').srcdoc)
+    assert.match(html, /data:image\/png;base64/)
+    assert.equal((html.match(/data:image\/png;base64/g) ?? []).length, 3, 'PNG, GIF and WebP all become embedded images')
+    assert.doesNotMatch(html, /ims-image:\/\//)
+    assert.match(html, /共 3 条记录/)
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="页眉公司名称"]').value), '遠成箱包')
+    assert.equal(await evaluate(() => document.querySelector('.pdf-watermark-toggle input').checked), true)
+    await setInput('[aria-label="页眉公司名称"]', '遠成箱包 · 企业样本')
+    await setInput('[aria-label="水印文字"]', '内部资料 & 请勿外传')
+    await waitForExportPreview()
+    assert.match(await evaluate(() => document.querySelector('iframe').srcdoc), /<!--pdf-company-start-->遠成箱包 · 企业样本<!--pdf-company-end-->/)
+    assert.match(await evaluate(() => document.querySelector('iframe').srcdoc), /内部资料 &amp; 请勿外传/)
+    await evaluate(() => document.querySelector('.pdf-watermark-toggle input').click())
+    await waitForExportPreview()
+    assert.doesNotMatch(await evaluate(() => document.querySelector('iframe').srcdoc), /<div class="pdf-watermark"/)
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="水印文字"]').disabled), true)
+    await evaluate(() => document.querySelector('.pdf-watermark-toggle input').click())
+    await setInput('[aria-label="水印文字"]', ' ')
+    await waitForExportPreview()
+    assert.equal(await evaluate(() => document.querySelector('.transfer-dialog .primary').disabled), true)
+    await setInput('[aria-label="水印文字"]', '内部资料 & 请勿外传')
+    await waitForExportPreview()
+    // Trimming an edit can leave identical preview HTML; the save action must remain ready.
+    await setInput('[aria-label="页眉公司名称"]', '遠成箱包 · 企业样本 ')
+    assert.equal(await evaluate(() => document.querySelector('.transfer-dialog .primary').disabled), false)
+    await screenshot('export-pdf-preview')
+    savePath = null
+    await click('确认导出 PDF')
+    await waitFor(() => document.querySelector('.transfer-dialog .primary')?.disabled === false, 'PDF save canceled')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="水印文字"]').value), '内部资料 & 请勿外传')
+    let printOptions
+    app.once('browser-window-created', (_event, created) => {
+      const print = created.webContents.printToPDF.bind(created.webContents)
+      created.webContents.printToPDF = async (options) => { printOptions = options; return print(options) }
+    })
+    savePath = join(artifacts, 'selected-colors.pdf')
+    await click('确认导出 PDF')
+    await waitFor(() => !document.querySelector('.transfer-dialog'), 'PDF saved')
+    const pdf = await readFile(savePath)
+    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+    assert.ok(pdf.length > 3000)
+    assert.equal(printOptions.displayHeaderFooter, true)
+    assert.match(printOptions.headerTemplate, /遠成箱包 · 企业样本/)
+    assert.match(printOptions.footerTemplate, /导出时间：/)
+    assert.match(printOptions.footerTemplate, /class="pageNumber"/)
+    assert.match(printOptions.footerTemplate, /class="totalPages"/)
+    // Create a longer document as a regression check for pagination and final records.
+    const all = await handlers.get('goods:list')(null)
+    const prepared = await transferModule.prepareExportDocument({ goodsIds: all.slice(0, 12).map((item) => item.id), dimension: 'color', format: 'pdf',
+      fields: ['articleNumber', 'name', 'code', 'colorName', 'colorHex', 'colorImageUrl', 'colorStock', 'colorUnitPrice', 'colorVolume', 'colorWeight'] })
+    await writeFile(join(artifacts, 'multipage-colors.pdf'), await transferModule.printDocumentPdf(prepared.html))
+    assert.match(prepared.html, /共 36 条记录/)
+  })
+
+  await check('PDF export handles HTML larger than the navigation URL limit and removes temporary files', async () => {
+    const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+    const pixels = randomFillSync(Buffer.alloc(320 * 320 * 4))
+    for (let index = 3; index < pixels.length; index += 4) pixels[index] = 255
+    const image = 'data:image/png;base64,' + nativeImage.createFromBitmap(pixels, { width: 320, height: 320 }).toPNG().toString('base64')
+    const html = documentHtml({
+      title: '大批量货品导出回归', format: 'pdf', fields: ['articleNumber', 'name', 'imageUrl', 'unitPrice'],
+      rows: Array.from({ length: 8 }, (_, index) => [`LARGE-${String(index + 1).padStart(3, '0')}`, `带图货品 ${index + 1}`, image, 19.99])
+    })
+    assert.ok(Buffer.byteLength(html) > 2 * 1024 * 1024)
+    let printWindow
+    let loadedUrl
+    app.once('browser-window-created', (_event, created) => {
+      printWindow = created
+      created.webContents.once('did-finish-load', () => { loadedUrl = created.webContents.getURL() })
+    })
+    let pdf
+    try { pdf = await transferModule.printDocumentPdf(html) } catch (error) {
+      throw new Error(`Large PDF export failed: ${error.code} (${error.errno})`)
+    }
+    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+    assert.match(loadedUrl, /^file:/)
+    assert.equal(printWindow.isDestroyed(), true)
+    await assert.rejects(access(fileURLToPath(loadedUrl)), { code: 'ENOENT' })
+    await writeFile(join(artifacts, 'large-image-goods.pdf'), pdf)
+    console.log(`INFO large PDF: ${Buffer.byteLength(html)} bytes of HTML, ${pdf.length} bytes of PDF`)
+  })
+
+  await check('PDF export closes its window and removes temporary files when printing fails', async () => {
+    let printWindow
+    let loadedUrl
+    app.once('browser-window-created', (_event, created) => {
+      printWindow = created
+      created.webContents.once('did-finish-load', () => { loadedUrl = created.webContents.getURL() })
+      created.webContents.printToPDF = async () => { throw new Error('Injected PDF failure') }
+    })
+    await assert.rejects(transferModule.printDocumentPdf('<!doctype html><html><body>失败清理测试</body></html>'), /Injected PDF failure/)
+    assert.equal(printWindow.isDestroyed(), true)
+    assert.match(loadedUrl, /^file:/)
+    await assert.rejects(access(fileURLToPath(loadedUrl)), { code: 'ENOENT' })
+  })
+
+  await check('import downloads a template, previews without writes, rejects invalid files and imports a batch once', async () => {
+    await click('批量导入')
+    savePath = join(artifacts, 'import-template.xlsx')
+    await click('下载 Excel 模板')
+    await waitFor(() => document.querySelector('.transfer-summary')?.textContent.includes('模板已保存'), 'template saved')
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.readFile(savePath)
+    const sheet = workbook.getWorksheet('货品数据')
+    sheet.addRow(['000TEST', '批量导入测试', 8.88, 0.001234, 0.125, '000TEST-01', '红色', '#FF0000', 5])
+    sheet.addRow(['000TEST', '批量导入测试', 8.88, 0.001234, 0.125, '000TEST-02', '蓝色', '#0000FF', -1])
+    openPath = join(artifacts, 'import-test.xlsx')
+    await workbook.xlsx.writeFile(openPath)
+    await click('选择 Excel 文件')
+    await waitFor(() => !!document.querySelector('.import-issues'), 'import validation errors')
+    assert.equal(await evaluate(() => document.querySelector('.transfer-dialog .dialog-footer .primary').disabled), true)
+    assert.equal((await handlers.get('goods:list')(null)).some((item) => item.articleNumber === '000TEST'), false)
+    await screenshot('import-errors')
+    sheet.getCell('I3').value = 6
+    await workbook.xlsx.writeFile(openPath)
+    await click('重新选择文件')
+    await waitFor(() => document.querySelector('.transfer-summary')?.textContent.includes('校验通过'), 'import preview')
+    assert.equal((await handlers.get('goods:list')(null)).some((item) => item.articleNumber === '000TEST'), false)
+    assert.equal(await evaluate(() => document.querySelectorAll('.transfer-import-table tbody tr').length), 2)
+    await screenshot('import-preview')
+    await click('确认导入 1 件货品')
+    await waitFor(() => !document.querySelector('.transfer-dialog'), 'import confirmed')
+    await idle()
+    const imported = (await handlers.get('goods:list')(null)).filter((item) => item.articleNumber === '000TEST')
+    assert.equal(imported.length, 1)
+    assert.equal(imported[0].stock, 11)
+    assert.equal(imported[0].colors[0].unitPrice, 8.88)
+    await search('000TEST')
+    await idle()
+    assert.equal(await evaluate(() => document.querySelectorAll('.goods-card').length), 1)
+  })
+
+  await check('import previews old/new values, updates by article and color code, appends colors, and skips unchanged rows', async () => {
+    window.setContentSize(1440, 1000)
+    await delay(80)
+    const original = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === '000TEST')
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.readFile(join(artifacts, 'import-template.xlsx'))
+    const sheet = workbook.getWorksheet('货品数据')
+    sheet.addRow(['000TEST', '批量导入测试', 8.88, 0.001234, 0.125, '000TEST-01', '深红色', '#CC0000', 9])
+    sheet.addRow(['000TEST', '批量导入测试', 8.88, 0.001234, 0.125, '000TEST-02', '蓝色', '#0000FF', 6])
+    sheet.addRow(['000TEST', '批量导入测试', 8.88, 0.001234, 0.125, '000TEST-03', '白色', '#FFFFFF', 2])
+    sheet.addRow(['IMPORT-NEW', '新增货品', 12, 2, 3, 'IMPORT-NEW-01', '黑色', '#000000', 1])
+    openPath = join(artifacts, 'import-update.xlsx')
+    await workbook.xlsx.writeFile(openPath)
+    await click('批量导入')
+    await click('选择 Excel 文件')
+    await waitFor(() => document.querySelectorAll('[data-import-action]').length === 4, 'update preview')
+    assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[data-import-action]')].map((row) => row.dataset.importAction)), ['update', 'unchanged', 'create-color', 'create-goods'])
+    assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[data-import-action="update"] .import-changed')].map((cell) => cell.textContent)), ['红色 → 深红色', '#FF0000 → #CC0000', '5 → 9'])
+    assert.match(await evaluate(() => document.querySelector('.import-body').textContent), /新增 1 件货品、2 种颜色.*更新 1 件货品、1 种颜色.*跳过 1 行/)
+    assert.deepEqual((await handlers.get('goods:list')(null)).find((goods) => goods.id === original.id), original)
+    await screenshot('import-update-preview')
+    await evaluate(() => { document.querySelector('.import-table-wrap').scrollLeft = 700 })
+    await screenshot('import-update-color-changes')
+    await click('确认导入 2 件货品')
+    await waitFor(() => !document.querySelector('.transfer-dialog'), 'update import confirmed')
+    await idle()
+    const updated = (await handlers.get('goods:list')(null)).find((goods) => goods.id === original.id)
+    assert.equal(updated.stock, 17)
+    assert.equal(updated.colors.length, 3)
+    assert.equal(updated.colors[0].id, original.colors[0].id)
+    assert.equal(updated.colors[0].colorName, '深红色')
+    assert.deepEqual(updated.colors[1], original.colors[1])
+    assert.equal(updated.colors[2].code, '000TEST-03')
+    const beforeRepeat = await handlers.get('goods:list')(null)
+    await click('批量导入')
+    await click('选择 Excel 文件')
+    await waitFor(() => document.querySelectorAll('[data-import-action="unchanged"]').length === 4, 'unchanged import preview')
+    assert.equal(await evaluate(() => document.querySelector('.transfer-dialog .dialog-footer .primary').disabled), true)
+    assert.match(await evaluate(() => document.querySelector('.import-body').textContent), /全部数据无变化，无需导入/)
+    assert.deepEqual(await handlers.get('goods:list')(null), beforeRepeat)
+    await screenshot('import-unchanged-preview')
+    await evaluate(() => document.querySelector('[aria-label="关闭导入弹窗"]').click())
+  })
+
+  await check('automatic color follows uploads and paste, preserves transparency, and stays automatic after saving', async () => {
+    await newColorForm('CENTER-COLOR-UI')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '黑色')
+    await uploadColorImage('#C81020')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#C81020', 'center color extracted instead of dominant white background')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '火砖红色')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '自动生成')
+    await uploadColorImage('#0055FF')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'non-black automatic color follows the new image')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '道奇蓝色')
+    await setInput('[aria-label="色值"]', '#123456')
+    await uploadColorImage('#0055FF')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#123456')
+    await setInput('[aria-label="色值"]', '#000000')
+    await restoreAutomaticColor()
+    await uploadColorImage('#C81020', { transparent: true })
+    await waitFor(() => !document.querySelector('.goods-dialog button[type="submit"]').disabled, 'transparent extraction finished')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+    await uploadColorImage('#0055FF', { paste: true })
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'paste center color extracted')
+    await screenshot('color-center-extraction')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'extracted color saved')
+    await idle()
+    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'CENTER-COLOR-UI')
+    assert.equal(saved.colors[0].colorHex, '#0055FF')
+    assert.equal(saved.colors[0].colorHexSource, 'auto')
+    assert.equal(saved.colors[0].colorName, '道奇蓝色')
+    assert.equal(saved.colors[0].colorNameSource, 'auto')
+    assert.ok(saved.colors[0].imageUrl)
+    await search('CENTER-COLOR-UI')
+    await idle()
+    await click('编辑')
+    await waitFor(() => !!document.querySelector('.color-editor-item'), 'automatic color reopened')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '自动生成')
+    await uploadColorImage('#C81020')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#C81020', 'saved automatic color follows replacement image')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '火砖红色')
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    await handlers.get('goods:remove')(null, saved.id)
+    await search('000TEST')
+    await idle()
+  })
+
+  await check('manual color names survive image changes and reopening; automatic names follow typed hex values', async () => {
+    await newColorForm('MANUAL-NAME-UI')
+    await setInput('[aria-label="色值"]', '#FF0000')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '红色')
+    await setInput('[aria-label="色值"]', '#0000FF')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '蓝色')
+    await restoreAutomaticColor()
+    await setInput('[aria-label="颜色名称"]', '客户指定蓝')
+    await uploadColorImage('#C81020')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#C81020', 'manual name does not block automatic hex')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '客户指定蓝')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'manual name saved')
+    await idle()
+    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'MANUAL-NAME-UI')
+    assert.equal(saved.colors[0].colorName, '客户指定蓝')
+    assert.equal(saved.colors[0].colorNameSource, 'input')
+    await search('MANUAL-NAME-UI')
+    await idle()
+    await click('编辑')
+    await waitFor(() => !!document.querySelector('.color-editor-item'), 'manual name reopened')
+    await uploadColorImage('#0055FF')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'saved hex stays automatic independently of manual name')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '客户指定蓝')
+    await screenshot('color-name-manual-preserved')
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    await handlers.get('goods:remove')(null, saved.id)
+    await search('000TEST')
+    await idle()
+  })
+
+  await check('header reset icon confirms restoring both automatic sources, including a manual name alone', async () => {
+    await newColorForm('RESET-AUTO-UI')
+    const initialRowHeight = await evaluate(() => document.querySelector('.color-editor-row').getBoundingClientRect().height)
+    await setInput('[aria-label="色值"]', '#FF0000')
+    await setInput('[aria-label="颜色名称"]', '客户指定红')
+    const layout = await evaluate(() => {
+      const reset = document.querySelector('.color-auto-reset')
+      const close = document.querySelector('[aria-label="删除颜色1"]')
+      const resetBounds = reset.getBoundingClientRect()
+      const closeBounds = close.getBoundingClientRect()
+      return {
+        sameActions: reset.parentElement === close.parentElement && !!reset.closest('.color-item-heading'),
+        iconOnly: reset.textContent.trim() === '' && !!reset.querySelector('svg'),
+        nextToClose: resetBounds.right <= closeBounds.left && Math.abs(resetBounds.top - closeBounds.top) < 1,
+        rowHeight: document.querySelector('.color-editor-row').getBoundingClientRect().height,
+        fieldButtons: document.querySelectorAll('.color-editor-row button').length
+      }
+    })
+    assert.equal(layout.sameActions && layout.iconOnly && layout.nextToClose, true)
+    assert.equal(layout.fieldButtons, 0)
+    assert.equal(layout.rowHeight, initialRowHeight)
+    await screenshot('color-reset-icon')
+    await evaluate(() => { window.confirm = (message) => { window.__resetConfirmation = message; return false } })
+    await restoreAutomaticColor()
+    assert.match(await evaluate(() => window.__resetConfirmation), /恢复自动匹配.*颜色名称.*色值/)
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动输入')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '客户指定红')
+    await evaluate(() => { window.confirm = () => true })
+    await restoreAutomaticColor()
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#FF0000')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '红色')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '自动生成')
+    assert.match(await evaluate(() => document.querySelector('[aria-label="颜色名称来源"]').textContent), /自动命名/)
+    assert.equal(await evaluate(() => !!document.querySelector('.color-auto-reset')), false)
+    await setInput('[aria-label="颜色名称"]', '只修改名称')
+    await restoreAutomaticColor()
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '红色')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'restored automatic sources saved')
+    await idle()
+    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'RESET-AUTO-UI')
+    assert.equal(saved.colors[0].colorHexSource, 'auto')
+    assert.equal(saved.colors[0].colorNameSource, 'auto')
+    await search('RESET-AUTO-UI')
+    await idle()
+    await click('编辑')
+    await waitFor(() => !!document.querySelector('.color-editor-item'), 'restored automatic color reopened')
+    await uploadColorImage('#0055FF')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'restored hex follows thumbnail')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '道奇蓝色')
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    await handlers.get('goods:remove')(null, saved.id)
+    await search('000TEST')
+    await idle()
+  })
+
+  await check('manually entered or picked black stays locked after saving and can return to automatic mode', async () => {
+    await newColorForm('MANUAL-BLACK-UI')
+    await setInput('[aria-label="色值"]', '#123456')
+    await setInput('[aria-label="色值"]', '#000000')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动输入')
+    await uploadColorImage('#C81020')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'manual black saved')
+    await idle()
+    let saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'MANUAL-BLACK-UI')
+    assert.equal(saved.colors[0].colorHexSource, 'input')
+    await search('MANUAL-BLACK-UI')
+    await idle()
+    await click('编辑')
+    await waitFor(() => !!document.querySelector('.color-editor-item'), 'manual black reopened')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动输入')
+    await uploadColorImage('#0055FF')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+    await restoreAutomaticColor()
+    await evaluate(() => {
+      const picker = document.querySelector('[aria-label="选择颜色"]')
+      picker.addEventListener('click', (event) => event.preventDefault(), { once: true })
+      picker.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动选色')
+    await uploadColorImage('#C81020')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+    await screenshot('color-source-manual-black')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'picker black saved')
+    await idle()
+    saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'MANUAL-BLACK-UI')
+    assert.equal(saved.colors[0].colorHexSource, 'picker')
+    await click('编辑')
+    await waitFor(() => !!document.querySelector('.color-editor-item'), 'picker source reopened')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动选色')
+    await restoreAutomaticColor()
+    await uploadColorImage('#0055FF')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'restored automatic mode follows new image')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '自动生成')
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    await handlers.get('goods:remove')(null, saved.id)
+    await search('000TEST')
+    await idle()
+  })
+
+  await check('pending extraction blocks saving and cannot overwrite manual edits, newer images, or removed images', async () => {
+    await newColorForm('CENTER-COLOR-RACE')
+    await evaluate(() => {
+      window.__originalCreateImageBitmap = window.createImageBitmap
+      window.__colorDecodeJobs = []
+      window.createImageBitmap = (...args) => new Promise((resolve, reject) => {
+        window.__colorDecodeJobs.push(() => window.__originalCreateImageBitmap(...args).then(resolve, reject))
+      })
+    })
+    const release = async (index) => {
+      await evaluate(async (index) => { await window.__colorDecodeJobs[index]() }, index)
+      await delay(40)
+    }
+    try {
+      await uploadColorImage('#C81020')
+      assert.equal(await evaluate(() => document.querySelector('.goods-dialog button[type="submit"]').disabled), true)
+      await setInput('[aria-label="色值"]', '#112233')
+      assert.equal(await evaluate(() => document.querySelector('.goods-dialog button[type="submit"]').disabled), false)
+      await release(0)
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#112233')
+      await setInput('[aria-label="色值"]', '#000000')
+      await restoreAutomaticColor()
+      await uploadColorImage('#C81020')
+      await uploadColorImage('#0055FF')
+      await release(2)
+      await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'latest upload extracted first')
+      await release(1)
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#0055FF')
+      await setInput('[aria-label="色值"]', '#000000')
+      await restoreAutomaticColor()
+      await uploadColorImage('#C81020')
+      await evaluate(() => document.querySelector('.color-image-actions .danger').click())
+      assert.equal(await evaluate(() => document.querySelector('.goods-dialog button[type="submit"]').disabled), false)
+      await release(3)
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+      assert.equal(await evaluate(() => !!document.querySelector('.color-image-preview img')), false)
+      await uploadColorImage('#C81020')
+      await setInput('[aria-label="颜色名称"]', '正在取色时填写的名称')
+      assert.equal(await evaluate(() => document.querySelector('.goods-dialog button[type="submit"]').disabled), true)
+      await release(4)
+      await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#C81020', 'manual naming during extraction still allows automatic hex')
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '正在取色时填写的名称')
+      await uploadColorImage('#0055FF')
+      await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+      await release(5)
+      assert.equal(await evaluate(() => !!document.querySelector('.goods-dialog[open]')), false)
+    } finally {
+      await evaluate(() => { window.createImageBitmap = window.__originalCreateImageBitmap; delete window.__originalCreateImageBitmap; delete window.__colorDecodeJobs })
+    }
+  })
+
+  await check('transfer dialogs keep actions visible in a narrow window', async () => {
+    window.setContentSize(390, 640)
+    await click('批量导出')
+    await waitFor(() => document.querySelector('.transfer-goods-list input'), 'narrow export')
+    const bounds = await evaluate(() => {
+      const box = document.querySelector('.transfer-dialog .dialog-footer').getBoundingClientRect()
+      return { bottom: box.bottom, right: box.right, width: innerWidth, height: innerHeight }
+    })
+    assert.ok(bounds.bottom <= bounds.height && bounds.right <= bounds.width)
+    await screenshot('export-narrow')
+    await evaluate(() => document.querySelector('[aria-label="关闭导出弹窗"]').click())
+    await click('批量导入')
+    await screenshot('import-narrow')
+    await evaluate(() => document.querySelector('[aria-label="关闭导入弹窗"]').click())
   })
 
   assert.deepEqual(rendererErrors, [])

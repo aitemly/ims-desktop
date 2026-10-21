@@ -4,12 +4,17 @@ export interface GoodsAttributes {
   readonly weight: number
 }
 
+export type ColorHexSource = 'auto' | 'picker' | 'input'
+export type ColorNameSource = 'auto' | 'input'
+
 export interface Color extends GoodsAttributes {
   readonly id: number
   readonly stock: number
   readonly code: string
   readonly colorName: string
+  readonly colorNameSource: ColorNameSource
   readonly colorHex: string
+  readonly colorHexSource: ColorHexSource
   readonly imageUrl: string | null
 }
 
@@ -29,7 +34,9 @@ export interface ColorInput extends GoodsAttributes {
   stock: number
   code: string
   colorName: string
+  colorNameSource?: ColorNameSource
   colorHex: string
+  colorHexSource?: ColorHexSource
   image?: GoodsImageChange
 }
 
@@ -86,6 +93,7 @@ export interface GoodsBridge {
   update(id: number, input: GoodsInput): Promise<GoodsMutationResult>
   updateStock(id: number, stocks: ColorStockInput[]): Promise<GoodsMutationResult>
   remove(id: number): Promise<void>
+  removeMany(ids: number[]): Promise<void>
   undo(): Promise<GoodsUndoResult>
 }
 
@@ -96,8 +104,10 @@ export const GOODS_CHANNELS = {
   update: 'goods:update',
   updateStock: 'goods:update-stock',
   remove: 'goods:remove',
+  removeMany: 'goods:remove-many',
   undo: 'goods:undo'
 } as const
 
 export const GOODS_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif'] as const
 export const GOODS_IMAGE_MAX_BYTES = 10 * 1024 * 1024
+export const DEFAULT_COLOR_HEX = '#000000'

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { GOODS_CHANNELS, type GoodsBridge } from '../shared/goods'
 import type { RuntimeBridge } from '../shared/runtime'
+import { TRANSFER_CHANNELS, type GoodsTransferBridge } from '../shared/goods-transfer'
 
 const runtime: RuntimeBridge = {
   versions: {
@@ -17,8 +18,18 @@ const goodsApi: GoodsBridge = {
   update: (id, input) => ipcRenderer.invoke(GOODS_CHANNELS.update, id, input),
   updateStock: (id, stocks) => ipcRenderer.invoke(GOODS_CHANNELS.updateStock, id, stocks),
   remove: (id) => ipcRenderer.invoke(GOODS_CHANNELS.remove, id),
+  removeMany: (ids) => ipcRenderer.invoke(GOODS_CHANNELS.removeMany, ids),
   undo: () => ipcRenderer.invoke(GOODS_CHANNELS.undo)
 }
 
 contextBridge.exposeInMainWorld('runtime', runtime)
 contextBridge.exposeInMainWorld('goodsApi', goodsApi)
+
+const goodsTransferApi: GoodsTransferBridge = {
+  prepareExport: (request) => ipcRenderer.invoke(TRANSFER_CHANNELS.prepareExport, request),
+  saveExport: (token, pdfOptions) => ipcRenderer.invoke(TRANSFER_CHANNELS.saveExport, token, pdfOptions),
+  importTemplate: () => ipcRenderer.invoke(TRANSFER_CHANNELS.importTemplate),
+  previewImport: () => ipcRenderer.invoke(TRANSFER_CHANNELS.previewImport),
+  confirmImport: (token) => ipcRenderer.invoke(TRANSFER_CHANNELS.confirmImport, token)
+}
+contextBridge.exposeInMainWorld('goodsTransferApi', goodsTransferApi)

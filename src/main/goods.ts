@@ -13,11 +13,15 @@ import {
   type GoodsPage,
   type Color,
   type ColorInput,
+  type ColorHexSource,
+  type ColorNameSource,
   type ColorStockInput,
   type GoodsUndoResult
 } from '../shared/goods'
 import { getDatabase } from './database'
 import { deleteGoodsImage, goodsImageUrl, restoreGoodsImage, saveGoodsImage, trashGoodsImage } from './goods-images'
+import { planGoodsImport } from './goods-import-plan'
+import type { ImportResult } from '../shared/goods-transfer'
 
 interface GoodsRow {
   id: number
@@ -36,7 +40,9 @@ interface ColorRow {
   goods_id: number
   code: string
   color_name: string
+  color_name_source: ColorNameSource
   color_hex: string
+  color_hex_source: ColorHexSource
   image_file: string | null
   stock: number
   unit_price_cents: number
@@ -47,7 +53,7 @@ interface ColorRow {
 class GoodsValidationError extends Error {}
 
 const GOODS_COLUMNS = 'id, name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at'
-const COLOR_COLUMNS = 'id, goods_id, code, color_name, color_hex, image_file, stock, unit_price_cents, volume, weight'
+const COLOR_COLUMNS = 'id, goods_id, code, color_name, color_name_source, color_hex, color_hex_source, image_file, stock, unit_price_cents, volume, weight'
 const COLOR_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/
 
 function toColor(row: ColorRow): Color {
@@ -55,7 +61,9 @@ function toColor(row: ColorRow): Color {
     id: row.id,
     code: row.code,
     colorName: row.color_name,
+    colorNameSource: row.color_name_source,
     colorHex: row.color_hex,
+    colorHexSource: row.color_hex_source,
     imageUrl: row.image_file ? goodsImageUrl(row.image_file) : null,
     stock: row.stock,
     unitPrice: row.unit_price_cents / 100,
@@ -80,7 +88,7 @@ function toGoods(row: GoodsRow, colors: Color[]): Goods {
   }
 }
 
-function listGoods(database: DatabaseSync): Goods[] {
+export function listGoods(database: DatabaseSync): Goods[] {
   const goodsRows = database
     .prepare(`SELECT ${GOODS_COLUMNS} FROM goods ORDER BY updated_at DESC, id DESC`)
     .all() as unknown as GoodsRow[]
@@ -235,14 +243,22 @@ function normalizeColors(value: unknown, defaults: GoodsAttributes): ColorInput[
 
   const codes = new Set<string>()
   const ids = new Set<number>()
-  const colors = value.map((item: Partial<Record<keyof ColorInput, unknown>>, index) => {
+  const colors = value.map<ColorInput>((item: Partial<Record<keyof ColorInput, unknown>>, index) => {
     const label = `第 ${index + 1} 种颜色的`
     const code = requireText(item?.code, `${label}编码`, 100)
     const colorName = optionalText(item?.colorName, `${label}名称`, 50)
+    const colorNameSource = item.colorNameSource
+    if (colorNameSource !== undefined && colorNameSource !== 'auto' && colorNameSource !== 'input') {
+      throw new GoodsValidationError(`${label}颜色名称来源无效`)
+    }
     const colorHex = typeof item?.colorHex === 'string' ? item.colorHex.trim() : ''
 
     if (!COLOR_HEX_PATTERN.test(colorHex)) {
       throw new GoodsValidationError(`${label}色值格式应为 #RRGGBB`)
+    }
+    const colorHexSource = item.colorHexSource
+    if (colorHexSource !== undefined && colorHexSource !== 'auto' && colorHexSource !== 'picker' && colorHexSource !== 'input') {
+      throw new GoodsValidationError(`${label}色值来源无效`)
     }
     if (codes.has(code)) {
       throw new GoodsValidationError(`颜色编码重复：${code}`)
@@ -257,7 +273,9 @@ function normalizeColors(value: unknown, defaults: GoodsAttributes): ColorInput[
       id,
       code,
       colorName,
+      colorNameSource,
       colorHex: colorHex.toUpperCase(),
+      colorHexSource,
       image: normalizeImage(item.image === undefined ? { kind: 'keep' } : item.image, `${label}缩略图`),
       stock: requireNumber(item.stock === undefined ? 0 : item.stock, `${label}库存`, 0),
       ...normalizeAttributes(
@@ -286,6 +304,65 @@ function normalizeInput(value: unknown): GoodsInput {
     ...attributes,
     colors: normalizeColors(input?.colors, attributes)
   }
+}
+
+// Excel updates only text/numbers; identifiers, existing images and color IDs stay intact.
+export function validateGoodsBatch(values: unknown[]): GoodsInput[] {
+  if (values.length === 0 || values.length > 10000) throw new GoodsValidationError('每批需包含 1–10000 件货品')
+  const articles = new Set<string>()
+  const codes = new Set<string>()
+  return values.map((value) => {
+    const input = normalizeInput(value)
+    if (input.image.kind !== 'keep' || input.colors.some((color) => color.id !== undefined || color.image?.kind !== 'keep')) {
+      throw new GoodsValidationError('Excel 导入仅支持文字和数值信息')
+    }
+    if (articles.has(input.articleNumber)) throw new GoodsValidationError(`货号重复：${input.articleNumber}`)
+    articles.add(input.articleNumber)
+    for (const color of input.colors) {
+      if (codes.has(color.code)) throw new GoodsValidationError(`颜色编码重复：${color.code}`)
+      codes.add(color.code)
+    }
+    return input
+  })
+}
+
+export function previewGoodsBatch(values: unknown[]) {
+  return planGoodsImport(validateGoodsBatch(values), listGoods(getDatabase()))
+}
+
+export function importGoodsBatch(values: unknown[], expectedBaseline?: string): ImportResult {
+  const database = getDatabase()
+  return inTransaction(database, () => {
+    const plan = previewGoodsBatch(values)
+    if (expectedBaseline !== undefined && plan.baseline !== expectedBaseline) {
+      throw new GoodsValidationError('相关货品在预览后发生变化，请重新选择文件并核对变化后导入')
+    }
+    const now = new Date().toISOString()
+    const insert = database.prepare(`INSERT INTO goods
+      (name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at)
+      VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`)
+    const updateGoods = database.prepare('UPDATE goods SET name = ?, unit_price_cents = ?, volume = ?, weight = ?, updated_at = ? WHERE id = ?')
+    const updateColor = database.prepare('UPDATE goods_colors SET color_name = ?, color_name_source = ?, color_hex = ?, color_hex_source = ?, stock = ?, unit_price_cents = ?, volume = ?, weight = ? WHERE id = ?')
+    const insertColor = database.prepare(`INSERT INTO goods_colors (goods_id, code, color_name, color_name_source, color_hex, color_hex_source, sort_order, stock, unit_price_cents, volume, weight)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    for (const { input, existing, goodsChanged, colors } of plan.items) {
+      if (!existing) {
+        const result = insert.run(input.name, input.articleNumber, Math.round(input.unitPrice * 100), input.volume, input.weight, now, now)
+        insertColors(database, Number(result.lastInsertRowid), input.colors.map((color) => ({ ...color, imageFile: null })))
+        continue
+      }
+      if (!goodsChanged && colors.every((color) => !color.changed)) continue
+      if (goodsChanged) updateGoods.run(input.name, Math.round(input.unitPrice * 100), input.volume, input.weight, now, existing.id)
+      else database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(now, existing.id)
+      let sortOrder = (database.prepare('SELECT COALESCE(MAX(sort_order), -1) AS last FROM goods_colors WHERE goods_id = ?').get(existing.id) as { last: number }).last
+      for (const { input: color, existing: previous, changed } of colors) {
+        if (!changed) continue
+        if (previous) updateColor.run(color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight, previous.id)
+        else insertColor.run(existing.id, color.code, color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, ++sortOrder, color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight)
+      }
+    }
+    return { ...plan.summary, goodsCount: plan.summary.createdGoodsCount + plan.summary.updatedGoodsCount, colorCount: plan.summary.createdColorCount + plan.summary.updatedColorCount }
+  })
 }
 
 function normalizeStocks(value: unknown): ColorStockInput[] {
@@ -342,12 +419,12 @@ interface SavedColor extends ColorInput {
 
 function insertColors(database: DatabaseSync, goodsId: number, colors: SavedColor[]): void {
   const insert = database.prepare(
-    `INSERT INTO goods_colors (id, goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight, image_file)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO goods_colors (id, goods_id, code, color_name, color_name_source, color_hex, color_hex_source, sort_order, stock, unit_price_cents, volume, weight, image_file)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
   colors.forEach((color, index) => {
     insert.run(
-      color.id ?? null, goodsId, color.code, color.colorName, color.colorHex, index,
+      color.id ?? null, goodsId, color.code, color.colorName, color.colorNameSource ?? (color.colorName ? 'input' : 'auto'), color.colorHex, color.colorHexSource ?? 'input', index,
       color.stock, Math.round(color.unitPrice * 100), color.volume, color.weight, color.imageFile
     )
   })
@@ -394,6 +471,8 @@ function resolveColors(input: ColorInput[], images: Array<string | null>, existi
     return {
       ...color,
       id: previous?.id,
+      colorNameSource: color.colorNameSource ?? (previous?.color_name === color.colorName ? previous.color_name_source : color.colorName ? 'input' : 'auto'),
+      colorHexSource: color.colorHexSource ?? (previous?.color_hex === color.colorHex ? previous.color_hex_source : 'input'),
       imageFile: color.image?.kind === 'replace' ? images[index] : color.image?.kind === 'remove' ? null : previous?.image_file ?? null
     }
   })
@@ -477,8 +556,10 @@ async function updateGoods(id: number, input: GoodsInput): Promise<Goods> {
   return getGoods(database, id)
 }
 
+type DeletedGoods = { goods: GoodsRow; colors: ColorRow[] }
+
 type UndoOperation =
-  | { kind: 'delete'; goods: GoodsRow; colors: ColorRow[] }
+  | { kind: 'delete'; items: DeletedGoods[] }
   | { kind: 'stock'; goodsId: number; previous: ColorStockInput[] }
 
 const undoStack: UndoOperation[] = []
@@ -507,66 +588,67 @@ async function updateColorStocks(id: number, stocks: ColorStockInput[]): Promise
   return getGoods(database, id)
 }
 
-async function removeGoods(id: number): Promise<void> {
+async function removeGoods(ids: number[]): Promise<void> {
   const database = getDatabase()
   // 删除保持幂等：货品不存在时不推入撤销栈，直接视为已删除
-  const snapshot = inTransaction(database, () => {
-    const goodsRow = database.prepare(`SELECT ${GOODS_COLUMNS} FROM goods WHERE id = ?`).get(id) as unknown as
-      | GoodsRow
-      | undefined
-    if (!goodsRow) {
-      return null
+  const items = inTransaction(database, () => {
+    const snapshots: DeletedGoods[] = []
+    for (const id of ids) {
+      const goods = database.prepare(`SELECT ${GOODS_COLUMNS} FROM goods WHERE id = ?`).get(id) as unknown as GoodsRow | undefined
+      if (!goods) continue
+      const colors = database.prepare(`SELECT ${COLOR_COLUMNS} FROM goods_colors WHERE goods_id = ? ORDER BY sort_order`)
+        .all(id) as unknown as ColorRow[]
+      database.prepare('DELETE FROM goods WHERE id = ?').run(id)
+      snapshots.push({ goods, colors })
     }
-    const colorRows = database
-      .prepare(`SELECT ${COLOR_COLUMNS} FROM goods_colors WHERE goods_id = ? ORDER BY sort_order`)
-      .all(id) as unknown as ColorRow[]
-    database.prepare('DELETE FROM goods WHERE id = ?').run(id)
-    return { goodsRow, colorRows }
+    return snapshots
   })
-  if (!snapshot) {
-    return
-  }
-
-  const imageFiles = [snapshot.goodsRow.image_file, ...snapshot.colorRows.map((color) => color.image_file)]
+  if (items.length === 0) return
+  const imageFiles = items.flatMap(({ goods, colors }) => [goods.image_file, ...colors.map((color) => color.image_file)])
   await Promise.all(imageFiles.filter((file): file is string => file !== null).map(trashGoodsImage))
-  undoStack.push({ kind: 'delete', goods: snapshot.goodsRow, colors: snapshot.colorRows })
+  undoStack.push({ kind: 'delete', items })
 }
 
 function undoDelete(operation: Extract<UndoOperation, { kind: 'delete' }>): GoodsUndoResult {
   const database = getDatabase()
-  const { goods, colors } = operation
   inTransaction(database, () => {
-    if (database.prepare('SELECT id FROM goods WHERE id = ?').get(goods.id)) {
-      throw new GoodsValidationError('货品已被恢复，无法重复撤销')
-    }
-    if (database.prepare('SELECT id FROM goods WHERE article_number = ?').get(goods.article_number)) {
-      throw new GoodsValidationError(`货号已被使用，无法撤销删除：${goods.article_number}`)
-    }
-    const findCodeOwner = database.prepare('SELECT id FROM goods_colors WHERE code = ?')
-    for (const color of colors) {
-      if (findCodeOwner.get(color.code)) {
-        throw new GoodsValidationError(`颜色编码已被使用，无法撤销删除：${color.code}`)
+    for (const { goods, colors } of operation.items) {
+      if (database.prepare('SELECT id FROM goods WHERE id = ?').get(goods.id)) {
+        throw new GoodsValidationError('货品已被恢复，无法重复撤销')
       }
+      if (database.prepare('SELECT id FROM goods WHERE article_number = ?').get(goods.article_number)) {
+        throw new GoodsValidationError(`货号已被使用，无法撤销删除：${goods.article_number}`)
+      }
+      const findCodeOwner = database.prepare('SELECT id FROM goods_colors WHERE code = ?')
+      for (const color of colors) {
+        if (findCodeOwner.get(color.code)) {
+          throw new GoodsValidationError(`颜色编码已被使用，无法撤销删除：${color.code}`)
+        }
+      }
+      database.prepare(
+        `INSERT INTO goods (id, name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        goods.id, goods.name, goods.article_number, goods.image_file,
+        goods.unit_price_cents, goods.volume, goods.weight, goods.created_at, goods.updated_at
+      )
+      insertColors(database, goods.id, colors.map((color) => ({
+        id: color.id,
+        code: color.code,
+        colorName: color.color_name,
+        colorNameSource: color.color_name_source,
+        colorHex: color.color_hex,
+        colorHexSource: color.color_hex_source,
+        stock: color.stock,
+        unitPrice: color.unit_price_cents / 100,
+        volume: color.volume,
+        weight: color.weight,
+        imageFile: color.image_file
+      })))
     }
-    database.prepare(
-      `INSERT INTO goods (id, name, article_number, image_file, unit_price_cents, volume, weight, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      goods.id, goods.name, goods.article_number, goods.image_file,
-      goods.unit_price_cents, goods.volume, goods.weight, goods.created_at, goods.updated_at
-    )
-    insertColors(database, goods.id, colors.map((color) => ({
-      id: color.id,
-      code: color.code,
-      colorName: color.color_name,
-      colorHex: color.color_hex,
-      stock: color.stock,
-      unitPrice: color.unit_price_cents / 100,
-      volume: color.volume,
-      weight: color.weight,
-      imageFile: color.image_file
-    })))
   })
+  if (operation.items.length > 1) return { ok: true, summary: `已撤销删除 ${operation.items.length} 件货品` }
+  const { goods } = operation.items[0]
   return { ok: true, summary: `已撤销删除货品「${goods.article_number}${goods.name ? `（${goods.name}）` : ''}」` }
 }
 
@@ -600,7 +682,7 @@ async function undoLastOperation(): Promise<GoodsUndoResult> {
   try {
     const result = operation.kind === 'delete' ? undoDelete(operation) : undoStock(operation)
     if (operation.kind === 'delete') {
-      const imageFiles = [operation.goods.image_file, ...operation.colors.map((color) => color.image_file)]
+      const imageFiles = operation.items.flatMap(({ goods, colors }) => [goods.image_file, ...colors.map((color) => color.image_file)])
       await Promise.all(imageFiles.filter((file): file is string => file !== null).map(restoreGoodsImage))
     }
     return result
@@ -635,6 +717,12 @@ export function registerGoodsHandlers(): void {
   ipcMain.handle(GOODS_CHANNELS.updateStock, (_event, id: unknown, stocks: unknown) =>
     toMutationResult(() => updateColorStocks(requireId(id), normalizeStocks(stocks)))
   )
-  ipcMain.handle(GOODS_CHANNELS.remove, (_event, id: unknown) => removeGoods(requireId(id)))
+  ipcMain.handle(GOODS_CHANNELS.remove, (_event, id: unknown) => removeGoods([requireId(id)]))
+  ipcMain.handle(GOODS_CHANNELS.removeMany, (_event, ids: unknown) => {
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100) {
+      throw new GoodsValidationError('每批需选择 1–100 件货品')
+    }
+    return removeGoods([...new Set(ids.map((id) => requireId(id)))])
+  })
   ipcMain.handle(GOODS_CHANNELS.undo, () => undoLastOperation())
 }

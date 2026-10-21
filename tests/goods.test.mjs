@@ -50,6 +50,9 @@ before(async () => {
           export const contextBridge = { exposeInMainWorld: (name, value) => globalThis.__imsGoodsTest.exposed.set(name, value) };
           export const net = { fetch: (url) => globalThis.__imsGoodsTest.fetchImage(url) };
           export const protocol = { handle: (scheme, handler) => globalThis.__imsGoodsTest.imageHandlers.set(scheme, handler) };
+          export const BrowserWindow = {};
+          export const dialog = {};
+          export const nativeImage = {};
         `
       }
     }]
@@ -112,8 +115,8 @@ test('version 2 data survives migration with zero defaults; migrations are repea
       INSERT INTO products VALUES (1, '旧货品', 'OLD-001', 'old.png', '2026-10-19', '2026-10-19');
       INSERT INTO product_skus VALUES (1, 1, 'OLD-SKU', '红色', '#FF0000', 0);
     `)
-    assert.equal(runMigrations(database), 6)
-    assert.equal(runMigrations(database), 6)
+    assert.equal(runMigrations(database), 8)
+    assert.equal(runMigrations(database), 8)
     const goods = database.prepare('SELECT * FROM goods').get()
     const color = database.prepare('SELECT * FROM goods_colors').get()
     assert.equal(goods.name, '旧货品')
@@ -156,11 +159,11 @@ test('version 3 upgrades preserve values, identifiers, constraints, foreign keys
     `)
     const previousGoods = database.prepare('SELECT * FROM products').get()
     const previousColor = database.prepare('SELECT * FROM product_skus').get()
-    assert.equal(runMigrations(database), 6)
-    assert.equal(runMigrations(database), 6)
+    assert.equal(runMigrations(database), 8)
+    assert.equal(runMigrations(database), 8)
     assert.deepEqual(database.prepare('SELECT * FROM goods').get(), previousGoods)
     const { product_id: legacyId, ...previousColorFields } = previousColor
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId, image_file: null })
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId, image_file: null, color_hex_source: 'input', color_name_source: 'input' })
     assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
     const foreignKey = database.prepare('PRAGMA foreign_key_list(goods_colors)').get()
     assert.equal(foreignKey.table, 'goods')
@@ -205,12 +208,12 @@ test('version 4 color migration preserves records, order, stock, code uniqueness
     `)
     const previousGoods = database.prepare('SELECT * FROM goods').get()
     const previousColors = database.prepare('SELECT * FROM goods_skus ORDER BY sort_order').all()
-    assert.equal(runMigrations(database), 6)
-    assert.equal(runMigrations(database), 6)
+    assert.equal(runMigrations(database), 8)
+    assert.equal(runMigrations(database), 8)
     assert.deepEqual(database.prepare('SELECT * FROM goods').get(), previousGoods)
     assert.deepEqual(
       database.prepare('SELECT * FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })),
-      previousColors.map((row) => ({ ...row, image_file: null }))
+      previousColors.map((row) => ({ ...row, image_file: null, color_hex_source: 'input', color_name_source: 'input' }))
     )
     assert.equal(database.prepare('SELECT SUM(stock) AS stock FROM goods_colors WHERE goods_id = 41').get().stock, 20)
     assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name IN ('goods_skus', 'idx_goods_skus_goods_id')").get().count, 0)
@@ -248,9 +251,9 @@ test('version 5 color image migration keeps existing colors and defaults the new
         VALUES (1, 'EXISTING-COLOR', '原有颜色', '#28876C', 2, 11, 299, 0.002, 0.25);
     `)
     const previous = database.prepare('SELECT * FROM goods_colors').get()
-    assert.equal(runMigrations(database), 6)
-    assert.equal(runMigrations(database), 6)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previous, image_file: null })
+    assert.equal(runMigrations(database), 8)
+    assert.equal(runMigrations(database), 8)
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previous, image_file: null, color_hex_source: 'input', color_name_source: 'input' })
   } finally {
     database.close()
   }
@@ -279,6 +282,130 @@ test('legacy images move to the goods directory and mixed directories remain rea
   await assert.rejects(access(join(legacyDirectory, fallbackFile)))
   await images.deleteGoodsImage(saved)
   await assert.rejects(access(join(goodsDirectory, saved)))
+})
+
+test('color provenance migration preserves existing black and custom values as manual and validates source values', async () => {
+  const database = new DatabaseSync(':memory:')
+  try {
+    const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images']
+    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
+    for (const [index, file] of files.entries()) {
+      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
+      up(database)
+      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
+    }
+    database.exec(`INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '', 'OLD-SOURCE', '', '');
+      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, image_file) VALUES
+        (1, 'OLD-BLACK', '', '#000000', 0, 'kept.png'), (1, 'OLD-RED', '', '#FF0000', 1, NULL)`)
+    const before = database.prepare('SELECT * FROM goods_colors ORDER BY id').all()
+    assert.equal(runMigrations(database), 8)
+    assert.equal(runMigrations(database), 8)
+    assert.deepEqual(database.prepare('SELECT * FROM goods_colors ORDER BY id').all().map((row) => ({ ...row })), before.map((row) => ({ ...row, color_hex_source: 'input', color_name_source: 'auto' })))
+    assert.throws(() => database.prepare("UPDATE goods_colors SET color_hex_source = 'invalid'").run())
+  } finally { database.close() }
+})
+
+test('color provenance survives editing, stock updates and delete undo, including explicitly selected black', async () => {
+  const created = await call('create', input('SOURCE-PERSIST', { colors: [
+    { code: 'SOURCE-AUTO', colorName: '', colorHex: '#0055FF', colorHexSource: 'auto' },
+    { code: 'SOURCE-PICKER', colorName: '', colorHex: '#000000', colorHexSource: 'picker' },
+    { code: 'SOURCE-INPUT', colorName: '', colorHex: '#000000', colorHexSource: 'input' }
+  ] }))
+  assert.equal(created.ok, true)
+  assert.deepEqual(created.goods.colors.map((color) => color.colorHexSource), ['auto', 'picker', 'input'])
+  const edited = await call('update', created.goods.id, input('SOURCE-PERSIST', { name: '改名称', colors: created.goods.colors.map(({ colorHexSource, ...color }) => color) }))
+  assert.equal(edited.ok, true)
+  assert.deepEqual(edited.goods.colors.map((color) => color.colorHexSource), ['auto', 'picker', 'input'])
+  await call('update-stock', edited.goods.id, edited.goods.colors.map((color) => ({ id: color.id, stock: 5 })))
+  const saved = (await call('list')).find((goods) => goods.id === edited.goods.id)
+  await call('remove', saved.id)
+  assert.equal((await call('undo')).ok, true)
+  assert.deepEqual((await call('list')).find((goods) => goods.id === saved.id), saved)
+  const invalid = await call('update', saved.id, input('SOURCE-PERSIST', { colors: saved.colors.map((color) => ({ ...color, colorHexSource: 'unknown' })) }))
+  assert.equal(invalid.ok, false)
+  assert.match(invalid.message, /色值来源无效/)
+  await call('remove', saved.id)
+})
+
+test('Excel imports preserve automatic provenance for untouched hex values and mark changed hex values as manual input', async () => {
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const original = (await call('create', input('SOURCE-IMPORT', { colors: [
+    { code: 'SOURCE-IMPORT-01', colorName: '', colorHex: '#0055FF', colorHexSource: 'auto', stock: 2 }
+  ] }))).goods
+  const same = input('SOURCE-IMPORT', { colors: [{ code: 'SOURCE-IMPORT-01', colorName: '', colorHex: '#0055FF', stock: 2 }] })
+  assert.equal(previewGoodsBatch([same]).summary.unchangedRowCount, 1)
+  assert.equal(importGoodsBatch([same]).goodsCount, 0)
+  const stockChanged = { ...same, colors: [{ ...same.colors[0], stock: 3 }] }
+  importGoodsBatch([stockChanged])
+  assert.equal((await call('list')).find((goods) => goods.id === original.id).colors[0].colorHexSource, 'auto')
+  importGoodsBatch([{ ...stockChanged, colors: [{ ...stockChanged.colors[0], colorHex: '#FF0000' }] }])
+  assert.equal((await call('list')).find((goods) => goods.id === original.id).colors[0].colorHexSource, 'input')
+  await call('remove', original.id)
+})
+
+test('public color palette maps hex to Chinese names while preserving manually edited names', async () => {
+  const { colorNameFromHex } = await server.ssrLoadModule('/src/shared/color-names.ts')
+  const { createColorDraft, withColorHex } = await server.ssrLoadModule('/src/renderer/src/components/goods-drafts.ts')
+  assert.equal(colorNameFromHex('#000000'), '黑色')
+  assert.equal(colorNameFromHex('#FFFFFF'), '白色')
+  assert.equal(colorNameFromHex('#ff0000'), '红色')
+  assert.equal(colorNameFromHex('#0000FF'), '蓝色')
+  assert.equal(colorNameFromHex('#C81020'), '火砖红色')
+  assert.equal(colorNameFromHex('#0055FF'), '道奇蓝色')
+  assert.equal(colorNameFromHex('#12'), null)
+  assert.equal(colorNameFromHex('red'), null)
+  const draft = createColorDraft({ unitPrice: '0', volume: '0', weight: '0' })
+  assert.equal(draft.colorName, '黑色')
+  assert.equal(draft.colorNameSource, 'auto')
+  const red = withColorHex(draft, '#FF0000')
+  assert.equal(red.colorName, '红色')
+  assert.equal(withColorHex(red, '#0000FF').colorName, '蓝色')
+  assert.equal(withColorHex(red, '#0').colorName, '红色')
+  assert.equal(withColorHex({ ...red, colorName: '客户指定红', colorNameSource: 'input' }, '#0000FF').colorName, '客户指定红')
+})
+
+test('automatic color names persist through updates, imports and undo; explicit name edits become manual', async () => {
+  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const original = (await call('create', input('AUTO-NAME', { colors: [{
+    code: 'AUTO-NAME-01', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', colorHexSource: 'auto', stock: 2
+  }] }))).goods
+  const value = input('AUTO-NAME', { colors: original.colors.map(({ id, colorNameSource, ...color }) => color) })
+  importGoodsBatch([{ ...value, colors: [{ ...value.colors[0], stock: 3 }] }])
+  const current = (await call('list')).find((goods) => goods.id === original.id)
+  assert.equal(current.colors[0].colorNameSource, 'auto')
+  assert.equal(importGoodsBatch([{ ...value, colors: [{ ...value.colors[0], stock: 3 }] }]).goodsCount, 0)
+  await call('remove', current.id)
+  assert.equal((await call('undo')).ok, true)
+  assert.deepEqual((await call('list')).find((goods) => goods.id === current.id), current)
+  const updated = await call('update', current.id, { ...value, colors: [{ ...value.colors[0], id: current.colors[0].id, colorName: '指定色名' }] })
+  assert.equal(updated.ok, true)
+  assert.equal(updated.goods.colors[0].colorNameSource, 'input')
+  const invalid = await call('update', current.id, { ...value, colors: [{ ...value.colors[0], colorNameSource: 'invalid' }] })
+  assert.equal(invalid.ok, false)
+  assert.match(invalid.message, /颜色名称来源无效/)
+  await call('remove', current.id)
+})
+
+test('color name source migration preserves existing names and allows automatic filling for empty names', async () => {
+  const database = new DatabaseSync(':memory:')
+  try {
+    const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images', '007-add-color-hex-source']
+    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
+    for (const [index, file] of files.entries()) {
+      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
+      up(database)
+      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
+    }
+    database.exec(`INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '', 'OLD-NAMES', '', '');
+      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order) VALUES
+        (1, 'CUSTOM-NAME', '客户指定色', '#FF0000', 0), (1, 'EMPTY-NAME', '', '#000000', 1)`)
+    assert.equal(runMigrations(database), 8)
+    assert.equal(runMigrations(database), 8)
+    assert.deepEqual(database.prepare('SELECT color_name, color_name_source FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })), [
+      { color_name: '客户指定色', color_name_source: 'input' }, { color_name: '', color_name_source: 'auto' }
+    ])
+    assert.throws(() => database.prepare("UPDATE goods_colors SET color_name_source = 'invalid'").run())
+  } finally { database.close() }
 })
 
 test('color thumbnails persist, survive edits and renames, and clean up on replacement or deletion', async () => {
@@ -433,8 +560,8 @@ test('color thumbnails appear in the form and both views; plain colors keep thei
 })
 
 test('preload and IPC expose the goods API and mutation results', async () => {
-  assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:list-page', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:undo'])
-  assert.deepEqual([...exposed.keys()], ['runtime', 'goodsApi'])
+  assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:list-page', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:remove-many', 'goods:undo'])
+  assert.deepEqual([...exposed.keys()], ['runtime', 'goodsApi', 'goodsTransferApi'])
   const api = exposed.get('goodsApi')
   const created = await api.create(input('BRIDGE'))
   assert.equal(created.ok, true)
@@ -448,6 +575,468 @@ test('preload and IPC expose the goods API and mutation results', async () => {
   assert.equal(page.total, 1)
   await api.remove(created.goods.id)
   assert.ok(!(await api.list()).some((goods) => goods.id === created.goods.id))
+})
+
+test('batch deletion validates all IDs and restores the entire selection and images with one undo', async () => {
+  const api = exposed.get('goodsApi')
+  const items = []
+  for (let i = 0; i < 3; i++) {
+    const result = await api.create(input(`BULK-DELETE-${i}`, {
+      image: uploadImage(),
+      colors: [{ code: `BULK-DELETE-${i}-01`, colorName: '绿色', colorHex: '#28876C', stock: i + 1, image: uploadImage() }]
+    }))
+    assert.equal(result.ok, true)
+    items.push(result.goods)
+  }
+  for (const ids of [null, [], [items[0].id, -1], [items[0].id, '2'], Array(101).fill(items[0].id)]) {
+    await assert.rejects(async () => api.removeMany(ids))
+    assert.deepEqual((await api.list()).filter((item) => items.some(({ id }) => id === item.id)), [...items].reverse())
+  }
+  await api.removeMany([items[0].id, items[1].id, items[0].id, 999999])
+  assert.ok((await api.list()).some(({ id }) => id === items[2].id))
+  for (const item of items.slice(0, 2)) {
+    assert.ok(!(await api.list()).some(({ id }) => id === item.id))
+    await assert.rejects(access(imageFilePath(item.imageUrl)))
+    await assert.rejects(access(imageFilePath(item.colors[0].imageUrl)))
+  }
+  // Repeated removal is a no-op and must not create a second undo entry.
+  await api.removeMany(items.slice(0, 2).map(({ id }) => id))
+  const undone = await api.undo()
+  assert.equal(undone.ok, true)
+  assert.match(undone.summary, /2 件货品/)
+  for (const item of items) {
+    assert.deepEqual((await api.list()).find(({ id }) => id === item.id), item)
+    await access(imageFilePath(item.imageUrl))
+    await access(imageFilePath(item.colors[0].imageUrl))
+  }
+  await api.removeMany(items.map(({ id }) => id))
+})
+
+test('batch deletion and undo roll back the entire batch on a database error or restore conflict', async () => {
+  const first = (await call('create', input('BULK-ATOMIC-1'))).goods
+  const second = (await call('create', input('BULK-ATOMIC-2'))).goods
+  const database = databaseModule.getDatabase()
+  database.exec(`CREATE TRIGGER fail_batch_delete BEFORE DELETE ON goods WHEN OLD.id = ${second.id}
+    BEGIN SELECT RAISE(ABORT, 'simulated deletion failure'); END`)
+  try {
+    await assert.rejects(call('remove-many', [first.id, second.id]), /simulated deletion failure/)
+    for (const item of [first, second]) assert.deepEqual((await call('list')).find(({ id }) => id === item.id), item)
+  } finally {
+    database.exec('DROP TRIGGER fail_batch_delete')
+  }
+  await call('remove-many', [first.id, second.id])
+  const replacement = (await call('create', input('BULK-ATOMIC-2'))).goods
+  const conflict = await call('undo')
+  assert.equal(conflict.ok, false)
+  assert.match(conflict.message, /货号已被使用/)
+  assert.ok(!(await call('list')).some(({ id }) => id === first.id), 'first restored item must roll back if the second conflicts')
+  assert.deepEqual((await call('list')).find(({ id }) => id === replacement.id), replacement)
+  await call('remove', replacement.id)
+})
+
+test('batch import is atomic and rechecks previewed records at confirmation', async () => {
+  const { importGoodsBatch, validateGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const first = input('BATCH-001')
+  const second = input('BATCH-002')
+  const checked = validateGoodsBatch([first, second])
+  const preview = previewGoodsBatch(checked)
+  const conflict = await call('create', second)
+  assert.throws(() => importGoodsBatch(checked, preview.baseline), /预览后发生变化/)
+  assert.equal((await call('list')).some((item) => item.articleNumber === first.articleNumber), false)
+  await call('remove', conflict.goods.id)
+  assert.throws(() => importGoodsBatch([first, { ...second, colors: [{ ...first.colors[0] }] }]), /颜色编码重复/)
+  assert.equal((await call('list')).some((item) => item.articleNumber === first.articleNumber), false)
+  // Fail during the second INSERT, after the first goods has already been written.
+  databaseModule.getDatabase().exec(`CREATE TRIGGER fail_batch BEFORE INSERT ON goods WHEN NEW.article_number = 'BATCH-002' BEGIN SELECT RAISE(ABORT, 'simulated storage failure'); END`)
+  try {
+    assert.throws(() => importGoodsBatch([first, second]), /simulated storage failure/)
+    assert.equal((await call('list')).some((item) => item.articleNumber === first.articleNumber), false)
+  } finally { databaseModule.getDatabase().exec('DROP TRIGGER fail_batch') }
+  assert.deepEqual(importGoodsBatch([first, second]), { goodsCount: 2, colorCount: 2, createdGoodsCount: 2, updatedGoodsCount: 0, createdColorCount: 2, updatedColorCount: 0, unchangedRowCount: 0 })
+  const records = (await call('list')).filter((item) => item.articleNumber.startsWith('BATCH-'))
+  assert.equal(records.length, 2)
+  assert.equal(records[0].colors[0].unitPrice, 19.99)
+  for (const item of records) await call('remove', item.id)
+})
+
+test('Excel template preserves identifiers and import validates grouped colors, precision, duplicates and formulas', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.load(await importTemplateWorkbook())
+  const sheet = workbook.getWorksheet('货品数据')
+  assert.equal(sheet.getColumn(1).numFmt, '@')
+  const row = ['001234', '导入货品', 12.34, 0.123456, 3.5, '00001', '红色', '#FF0000', 8, null, null, null]
+  sheet.addRow(row)
+  sheet.addRow([...row.slice(0, 5), '00002', '蓝色', '#0000FF', 5, 9.99, 2, 3])
+  let parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.deepEqual(parsed.preview.issues, [])
+  assert.equal(parsed.inputs.length, 1)
+  assert.equal(parsed.inputs[0].articleNumber, '001234')
+  assert.equal(parsed.inputs[0].colors[0].code, '00001')
+  assert.equal(parsed.inputs[0].colors[0].unitPrice, 12.34)
+  assert.equal(parsed.inputs[0].colors[1].unitPrice, 9.99)
+  assert.deepEqual(importGoodsBatch(parsed.inputs), { goodsCount: 1, colorCount: 2, createdGoodsCount: 1, updatedGoodsCount: 0, createdColorCount: 2, updatedColorCount: 0, unchangedRowCount: 0 })
+  const saved = (await call('list')).find((item) => item.articleNumber === '001234')
+  assert.equal(saved.stock, 13)
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.deepEqual(parsed.preview.issues, [])
+  assert.deepEqual(parsed.preview.rows.map((row) => row.action), ['unchanged', 'unchanged'])
+  assert.equal(parsed.preview.summary.unchangedRowCount, 2)
+  await call('remove', saved.id)
+  sheet.getCell('C3').value = 13
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.match(parsed.preview.issues[0].message, /必须一致/)
+  sheet.getCell('C3').value = 12.34
+  sheet.getCell('I3').value = 1.5
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.match(parsed.preview.issues[0].message, /库存/)
+  sheet.getCell('I3').value = 5
+  sheet.getCell('F3').value = '00001'
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.match(parsed.preview.issues[0].message, /颜色编码重复/)
+  sheet.getCell('F3').value = { formula: '1+1', result: 2 }
+  parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.match(parsed.preview.issues[0].message, /不支持公式/)
+})
+
+test('import upserts matched colors in place, appends new colors, preserves images and omitted colors, and skips unchanged writes', async () => {
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const created = await call('create', input('UPSERT', {
+    image: uploadImage(), colors: ['A', 'B', 'C'].map((code, index) => ({
+      code: `UPSERT-${code}`, colorName: code, colorHex: '#28876C', stock: index + 1,
+      image: index === 0 ? uploadImage() : { kind: 'keep' }
+    }))
+  }))
+  const original = created.goods
+  const [a, b, c] = original.colors
+  const values = [input('UPSERT', { colors: [
+    { code: a.code, colorName: '更新颜色', colorHex: a.colorHex, stock: 12 },
+    { code: b.code, colorName: b.colorName, colorHex: b.colorHex, stock: b.stock },
+    { code: 'UPSERT-D', colorName: '新颜色', colorHex: '#FFFFFF', stock: 4 }
+  ] }), input('UPSERT-NEW')]
+  const preview = previewGoodsBatch(values)
+  assert.deepEqual(preview.summary, { createdGoodsCount: 1, updatedGoodsCount: 1, createdColorCount: 2, updatedColorCount: 1, unchangedRowCount: 1 })
+  assert.deepEqual(preview.rows.map((row) => row.action), ['update', 'unchanged', 'create-color', 'create-goods'])
+  assert.deepEqual(preview.rows[0].changes, [
+    { field: 'colorName', before: 'A', after: '更新颜色' }, { field: 'colorStock', before: 1, after: 12 }
+  ])
+  assert.deepEqual((await call('list')).find((goods) => goods.id === original.id), original, 'preview must not write')
+  const database = databaseModule.getDatabase()
+  database.exec(`CREATE TRIGGER forbid_untouched_colors BEFORE UPDATE ON goods_colors WHEN OLD.id IN (${b.id}, ${c.id}) BEGIN SELECT RAISE(ABORT, 'untouched color was updated'); END`)
+  try {
+    assert.deepEqual(importGoodsBatch(values, preview.baseline), { ...preview.summary, goodsCount: 2, colorCount: 3 })
+    const updated = (await call('list')).find((goods) => goods.id === original.id)
+    assert.equal(updated.createdAt, original.createdAt)
+    assert.equal(updated.imageUrl, original.imageUrl)
+    assert.equal(updated.colors[0].id, a.id)
+    assert.equal(updated.colors[0].imageUrl, a.imageUrl)
+    assert.equal(updated.colors[0].stock, 12)
+    assert.deepEqual(updated.colors[1], b)
+    assert.deepEqual(updated.colors[2], c)
+    assert.equal(updated.colors[3].code, 'UPSERT-D')
+    assert.equal(updated.stock, 21)
+    await access(imageFilePath(updated.imageUrl))
+    await access(imageFilePath(updated.colors[0].imageUrl))
+    const beforeRepeat = (await call('list')).filter((goods) => goods.articleNumber.startsWith('UPSERT'))
+    database.exec(`CREATE TRIGGER forbid_noop_goods BEFORE UPDATE ON goods WHEN OLD.article_number LIKE 'UPSERT%' BEGIN SELECT RAISE(ABORT, 'unchanged goods was updated'); END`)
+    try {
+      assert.deepEqual(importGoodsBatch(values), { goodsCount: 0, colorCount: 0, createdGoodsCount: 0, updatedGoodsCount: 0, createdColorCount: 0, updatedColorCount: 0, unchangedRowCount: 4 })
+      assert.deepEqual((await call('list')).filter((goods) => goods.articleNumber.startsWith('UPSERT')), beforeRepeat)
+    } finally { database.exec('DROP TRIGGER forbid_noop_goods') }
+  } finally {
+    database.exec('DROP TRIGGER forbid_untouched_colors')
+    for (const goods of (await call('list')).filter((goods) => goods.articleNumber.startsWith('UPSERT'))) await call('remove', goods.id)
+  }
+})
+
+test('import previews goods attribute changes and rolls back mixed updates and creates on failure', async () => {
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const original = (await call('create', input('IMPORT-UPDATE', { colors: [
+    { code: 'IMPORT-UPDATE-01', colorName: '绿色', colorHex: '#28876C', stock: 2 }
+  ] }))).goods
+  const values = [input('IMPORT-UPDATE', { name: '修改名称', unitPrice: 22, colors: [
+    { code: original.colors[0].code, colorName: '绿色', colorHex: '#28876C', stock: 3, unitPrice: original.colors[0].unitPrice }
+  ] }), input('IMPORT-FAIL')]
+  const preview = previewGoodsBatch(values)
+  assert.deepEqual(preview.rows[0].changes, [
+    { field: 'name', before: '测试货品', after: '修改名称' },
+    { field: 'unitPrice', before: 19.99, after: 22 }, { field: 'colorStock', before: 2, after: 3 }
+  ])
+  const database = databaseModule.getDatabase()
+  database.exec(`CREATE TRIGGER fail_import_update BEFORE INSERT ON goods WHEN NEW.article_number = 'IMPORT-FAIL' BEGIN SELECT RAISE(ABORT, 'mixed import failure'); END`)
+  try {
+    assert.throws(() => importGoodsBatch(values), /mixed import failure/)
+    assert.deepEqual((await call('list')).find((goods) => goods.id === original.id), original)
+    assert.equal((await call('list')).some((goods) => goods.articleNumber === 'IMPORT-FAIL'), false)
+  } finally { database.exec('DROP TRIGGER fail_import_update') }
+  const other = (await call('create', input('IMPORT-OTHER'))).goods
+  assert.throws(() => previewGoodsBatch([input('IMPORT-UPDATE', { colors: [{ code: other.colors[0].code, colorName: '', colorHex: '#FFFFFF' }] })]), /已被其他货品使用/)
+  assert.throws(() => importGoodsBatch([input('IMPORT-UPDATE', { colors: [
+    { code: 'IMPORT-UPDATE-MAX', colorName: '', colorHex: '#FFFFFF', stock: Number.MAX_SAFE_INTEGER }
+  ] })]), /总库存/)
+  await call('remove', original.id)
+  await call('remove', other.id)
+})
+
+test('partial Excel updates preserve blank or omitted fields, accept explicit zero, and retain Excel row numbers', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const original = (await call('create', input('PARTIAL-001', { image: uploadImage(), colors: [
+    { code: 'PARTIAL-01', colorName: '绿色', colorHex: '#28876C', stock: 9, unitPrice: 8.88, image: uploadImage() },
+    { code: 'PARTIAL-02', colorName: '红色', colorHex: '#FF0000', stock: 4 }
+  ] }))).goods
+  const workbook = new ExcelJS.Workbook()
+  const sheet = workbook.addWorksheet('货品数据')
+  sheet.addRow(['货号', '颜色编码', '颜色库存', '货品名称'])
+  sheet.getCell('A4').value = 'PARTIAL-001'
+  sheet.getCell('B4').value = 'PARTIAL-01'
+  sheet.getCell('C4').value = 0
+  sheet.getCell('D4').value = '  '
+  sheet.addRow(['PARTIAL-001', 'PARTIAL-02', null, null])
+  const parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.deepEqual(parsed.preview.issues, [])
+  assert.deepEqual(parsed.preview.rows.map((row) => row.row), [4, 5])
+  assert.deepEqual(parsed.preview.rows[0].changes, [{ field: 'colorStock', before: 9, after: 0 }])
+  assert.equal(parsed.preview.rows[1].action, 'unchanged')
+  assert.equal(importGoodsBatch(parsed.inputs, parsed.baseline).colorCount, 1)
+  const updated = (await call('list')).find((goods) => goods.id === original.id)
+  assert.deepEqual(updated, { ...original, stock: 4, updatedAt: updated.updatedAt, colors: [{ ...original.colors[0], stock: 0 }, original.colors[1]] })
+  // A new color cannot omit its color value even in a partial update workbook.
+  sheet.addRow(['PARTIAL-001', 'PARTIAL-NEW', 1])
+  const invalid = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.match(invalid.preview.issues[0].message, /色值/)
+  await call('remove', original.id)
+})
+
+test('Excel exports selected fields with numeric cells, literal formula text and portable images', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { documentWorkbook, documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const { exportValue } = await server.ssrLoadModule('/src/shared/goods-transfer.ts')
+  const created = await call('create', input('EXPORT-001', { name: '=HYPERLINK("https://example.com")' }))
+  const goods = created.goods
+  const fields = ['articleNumber', 'name', 'colorStock', 'colorUnitPrice', 'colorImageUrl']
+  const image = 'data:image/png;base64,' + Buffer.from(uploadImage().data).toString('base64')
+  const document = { fields, rows: [[...fields.slice(0, 4).map((field) => exportValue(goods, goods.colors[0], field)), image]], format: 'xlsx', title: '颜色明细' }
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.load(await documentWorkbook(document))
+  const sheet = workbook.getWorksheet('货品数据')
+  assert.equal(sheet.columnCount, fields.length)
+  assert.equal(sheet.rowCount, 2)
+  sheet.getRow(1).eachCell((cell) => {
+    assert.equal(cell.font.size, 12)
+    assert.equal(cell.alignment.horizontal, 'center')
+    assert.equal(cell.alignment.vertical, 'middle')
+  })
+  assert.equal(sheet.views[0].showGridLines, false)
+  assert.equal(sheet.views[0].ySplit, 1)
+  assert.equal(sheet.pageSetup.printTitlesRow, '1:1')
+  assert.equal(sheet.getCell('A2').value, 'EXPORT-001')
+  assert.equal(sheet.getCell('B2').value, goods.name)
+  assert.equal(sheet.getCell('D2').value, 19.99)
+  assert.equal(sheet.getImages().length, 1)
+  const html = documentHtml({ ...document, format: 'pdf', rows: [['<script>alert(1)</script>', '测试', 1, 19.99, image]] })
+  assert.match(html, /&lt;script&gt;/)
+  assert.doesNotMatch(html, /<script>/)
+  assert.doesNotMatch(html, /货品总库存/)
+  assert.match(html, /data:image\/png;base64/)
+  await call('remove', goods.id)
+})
+
+test('Excel exports numeric formats and local dates that match Excel previews and PDF displays', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { documentWorkbook, documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const { EXPORT_FIELDS, exportValue } = await server.ssrLoadModule('/src/shared/goods-transfer.ts')
+  const created = await call('create', input('000123', {
+    colors: [{ code: '000007', colorName: '绿色', colorHex: '#28876C', stock: 7 }]
+  }))
+  const goods = {
+    ...created.goods,
+    createdAt: new Date(2026, 0, 2, 0, 4, 5).toISOString(),
+    updatedAt: new Date(2026, 10, 12, 13, 14, 15).toISOString()
+  }
+  const fields = EXPORT_FIELDS.filter((field) => !('image' in field)).map((field) => field.key)
+  const row = fields.map((field) => exportValue(goods, goods.colors[0], field))
+  const zeroRow = row.map((value) => typeof value === 'number' ? 0 : value)
+  const document = { fields, rows: [row, zeroRow], format: 'xlsx', title: '颜色明细' }
+  try {
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(await documentWorkbook(document))
+    const sheet = workbook.getWorksheet('货品数据')
+    const previews = [documentHtml(document), documentHtml({ ...document, format: 'pdf' })]
+    assert.equal(sheet.pageSetup.orientation, 'landscape')
+    assert.equal(sheet.getCell('A2').alignment.horizontal, 'left')
+    assert.ok(sheet.getColumn(fields.indexOf('createdAt') + 1).width >= 26)
+    for (const [column, field] of fields.entries()) {
+      const cell = sheet.getCell(2, column + 1)
+      const zeroCell = sheet.getCell(3, column + 1)
+      const value = row[column]
+      if (typeof value === 'number') {
+        const integer = field === 'stock' || field === 'colorCount'
+        assert.equal(cell.type, ExcelJS.ValueType.Number, field)
+        assert.equal(cell.value, value, `${field} retains its original precision`)
+        assert.equal(cell.numFmt, integer ? '0' : '0.00', field)
+        assert.equal(cell.alignment.horizontal, 'right', field)
+        assert.equal(zeroCell.type, ExcelJS.ValueType.Number, field)
+        assert.equal(zeroCell.value, 0, field)
+        assert.equal(zeroCell.numFmt, cell.numFmt, field)
+        for (const html of previews) {
+          assert.ok(html.includes(`>${value.toFixed(integer ? 0 : 2)}<`), field)
+          assert.ok(html.includes(`>${integer ? '0' : '0.00'}<`), `${field} displays zero`)
+        }
+      } else if (field === 'createdAt' || field === 'updatedAt') {
+        assert.equal(cell.type, ExcelJS.ValueType.Date, field)
+        assert.equal(cell.numFmt, 'yyyy/mm/dd hh:mm:ss', field)
+        assert.equal(cell.alignment.horizontal, 'center', field)
+        const expected = field === 'createdAt' ? new Date(Date.UTC(2026, 0, 2, 0, 4, 5)) : new Date(Date.UTC(2026, 10, 12, 13, 14, 15))
+        assert.equal(cell.value.toISOString(), expected.toISOString(), field)
+        for (const html of previews) {
+          assert.ok(html.includes(field === 'createdAt' ? '2026/01/02 00:04:05' : '2026/11/12 13:14:15'), field)
+        }
+      } else {
+        assert.equal(cell.type, ExcelJS.ValueType.String, field)
+        assert.equal(cell.value, value, field)
+      }
+    }
+  } finally { await call('remove', goods.id) }
+})
+
+test('PDF card titles identify goods and colors independently of selected fields and preserve preview snapshots', async () => {
+  const { prepareExportDocument } = await server.ssrLoadModule('/src/main/goods-transfer.ts')
+  const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const created = await call('create', input('PDF-TITLE-001', { colors: [
+    { code: 'PDF-TITLE-A', colorName: '深蓝色', colorHex: '#000080', stock: 3 },
+    { code: 'PDF-TITLE-B', colorName: '', colorHex: '#FFFFFF', stock: 4 }
+  ] }))
+  assert.equal(created.ok, true)
+  const goods = created.goods
+  try {
+    const colorRequest = { goodsIds: [goods.id], dimension: 'color', format: 'pdf', fields: ['colorStock'] }
+    const prepared = await prepareExportDocument(colorRequest)
+    const expectedTitles = goods.colors.map((color) => [goods.articleNumber, color.code, color.colorName].filter(Boolean).join(' · '))
+    assert.deepEqual(prepared.document.cardTitles, expectedTitles)
+    assert.deepEqual(prepared.document.fields, ['colorStock'])
+    assert.deepEqual(prepared.document.rows, [[3], [4]])
+    assert.deepEqual([...prepared.html.matchAll(/<h2>(.*?)<\/h2>/g)].map((match) => match[1]), expectedTitles)
+    assert.doesNotMatch(prepared.html, /货品资料 · \d|<dt>货号<\/dt>|<dt>颜色编码<\/dt>/)
+
+    const goodsExport = await prepareExportDocument({ ...colorRequest, dimension: 'goods', fields: ['stock'] })
+    assert.match(goodsExport.html, /<h2>PDF-TITLE-001<\/h2>/)
+
+    const changed = await call('update', goods.id, { ...goods, image: { kind: 'keep' },
+      colors: goods.colors.map((color) => ({ ...color, colorName: '更新后的名称', image: { kind: 'keep' } }))
+    })
+    assert.equal(changed.ok, true)
+    assert.equal(documentHtml(prepared.document), prepared.html, 'saved PDF keeps the previewed titles')
+    assert.deepEqual((await prepareExportDocument({ ...colorRequest, format: 'xlsx' })).document.cardTitles, undefined)
+  } finally { await call('remove', goods.id) }
+})
+
+test('PDF card titles escape markup and skip missing segments when rendered from selected fields', async () => {
+  const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const document = { title: '颜色明细', format: 'pdf', fields: ['colorName', 'code', 'articleNumber'],
+    rows: [['蓝色', 'C-02', 'G-01'], ['', 'C-03', 'G-01']] }
+  const html = documentHtml(document)
+  assert.match(html, /<h2>G-01 · C-02 · 蓝色<\/h2>/)
+  assert.match(html, /<h2>G-01 · C-03<\/h2>/)
+  const escaped = documentHtml({ ...document, cardTitles: ['G<&> · C-02 · <script>alert(1)</script>', 'G-01 · C-03'] })
+  assert.match(escaped, /<h2>G&lt;&amp;&gt; · C-02 · &lt;script&gt;alert\(1\)&lt;\/script&gt;<\/h2>/)
+  assert.doesNotMatch(escaped, /<script>/)
+})
+
+test('PDF cards display selected pictures once above details, with a larger main picture and labelled color picture', async () => {
+  const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const image = 'data:image/png;base64,' + Buffer.from(uploadImage().data).toString('base64')
+  const document = { title: '颜色明细', format: 'pdf', fields: ['colorImageUrl', 'colorStock', 'imageUrl', 'name'],
+    rows: [[image, 3, image, '花纹布料']] }
+  const html = documentHtml(document)
+  const article = html.match(/<article[\s\S]*?<\/article>/)[0]
+  assert.equal((article.match(/<img /g) ?? []).length, 2)
+  assert.ok(article.indexOf('main-image') < article.indexOf('color-image'))
+  assert.match(article, /card-media paired/)
+  assert.match(article, /<figcaption>货品主图<\/figcaption>/)
+  assert.match(article, /<figcaption>颜色缩略图<\/figcaption>/)
+  const details = article.match(/<dl[\s\S]*?<\/dl>/)[0]
+  assert.doesNotMatch(details, /<img|货品主图|颜色缩略图/)
+  assert.match(details, /<dd>3.00<\/dd>/)
+  assert.match(details, /<div class="wide"><dt>货品名称<\/dt><dd>花纹布料<\/dd>/)
+})
+
+test('PDF cards adapt to one, missing or unselected images without large empty image blocks', async () => {
+  const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const image = 'data:image/png;base64,' + Buffer.from(uploadImage().data).toString('base64')
+  const document = { title: '货品资料', format: 'pdf', fields: ['articleNumber', 'imageUrl', 'colorImageUrl'] }
+  for (const images of [[image, ''], ['', image], ['', '']]) {
+    const html = documentHtml({ ...document, rows: [['PHOTO-001', ...images]] })
+    const article = html.match(/<article[\s\S]*?<\/article>/)[0]
+    assert.equal((article.match(/<img /g) ?? []).length, images.filter(Boolean).length)
+    assert.doesNotMatch(article, /card-media paired|<img src=""/)
+    assert.match(article, /暂无图片/)
+    if (images.every((value) => !value)) assert.doesNotMatch(article, /card-media|card-image-frame/)
+  }
+  const textOnly = documentHtml({ ...document, fields: ['articleNumber'], rows: [['PHOTO-001']] }).match(/<article[\s\S]*?<\/article>/)[0]
+  assert.doesNotMatch(textOnly, /card-media|card-missing-images|暂无图片|<img/)
+  const imagesOnly = documentHtml({ ...document, fields: ['imageUrl'], rows: [[image]] }).match(/<article[\s\S]*?<\/article>/)[0]
+  assert.match(imagesOnly, /main-image/)
+  assert.doesNotMatch(imagesOnly, /<dl/)
+})
+
+test('PDF HEX fields show matching swatches before the code and keep invalid or unselected values as text', async () => {
+  const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const document = { title: '颜色明细', format: 'pdf', fields: ['colorHex'],
+    rows: [['#75899F'], ['#FFFFFF'], ['#000000'], ['#ff0000'], [''], ['#FFFFFF;display:none'], ['<script>']] }
+  const html = documentHtml(document)
+  const articles = [...html.matchAll(/<article[\s\S]*?<\/article>/g)].map((match) => match[0])
+  for (const [index, hex] of ['#75899F', '#FFFFFF', '#000000', '#ff0000'].entries()) {
+    assert.ok(articles[index].includes(`style="background-color:${hex}" aria-hidden="true"></span><span>${hex}</span>`))
+  }
+  assert.equal((html.match(/class="card-color-chip"/g) ?? []).length, 4)
+  assert.match(articles[4], /<dd>—<\/dd>/)
+  assert.match(articles[5], /<dd>#FFFFFF;display:none<\/dd>/)
+  assert.match(articles[6], /&lt;script&gt;/)
+  const table = documentHtml({ ...document, format: 'xlsx' })
+  assert.doesNotMatch(table, /class="card-color-chip"/)
+  const unselected = documentHtml({ ...document, fields: ['colorName'], rows: [['蓝色']] })
+  assert.doesNotMatch(unselected, /class="card-color-chip"/)
+})
+
+test('export filenames use local time through the current minute with filesystem-safe separators', async () => {
+  const { exportFileBaseName } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  assert.equal(exportFileBaseName('货品资料', new Date(2026, 0, 2, 0, 4, 59)), '货品资料-2026-01-02_00-04')
+  assert.equal(exportFileBaseName('颜色明细', new Date(2026, 11, 31, 23, 59, 59)), '颜色明细-2026-12-31_23-59')
+  assert.equal(exportFileBaseName('货品资料', new Date(2026, 11, 31, 23, 60, 0)), '货品资料-2027-01-01_00-00')
+})
+
+test('PDF presentation updates escape user text, toggle watermarks and preserve frozen goods', async () => {
+  const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const { decoratePdfHtml, DEFAULT_PDF_OPTIONS, normalizePdfOptions, pdfExportTime } = await server.ssrLoadModule('/src/shared/pdf-export.ts')
+  const document = { title: '货品资料', format: 'pdf', fields: ['articleNumber'], rows: [['KEPT-001']], exportedAt: '2026/10/21 10:20:30' }
+  const original = documentHtml(document)
+  assert.match(original, /<!--pdf-company-start-->遠成箱包<!--pdf-company-end-->/)
+  assert.match(original, /class="pdf-watermark"[^>]*><span>遠成箱包<\/span>/)
+  assert.match(original, /class="pageNumber"/)
+  assert.match(original, /class="totalPages"/)
+  const changed = decoratePdfHtml(original, { companyName: '<公司 & "$&">', watermarkEnabled: true, watermarkText: '<script>机密</script>' }, '2026/10/21 11:22:33')
+  assert.match(changed, /&lt;公司 &amp; &quot;\$&amp;&quot;&gt;/)
+  assert.match(changed, /&lt;script&gt;机密&lt;\/script&gt;/)
+  assert.doesNotMatch(changed, /<script>/)
+  assert.match(changed, /2026\/10\/21 11:22:33/)
+  assert.doesNotMatch(changed, /2026\/10\/21 10:20:30/)
+  assert.equal(changed.match(/<main[\s\S]*?<\/main>/)[0], original.match(/<main[\s\S]*?<\/main>/)[0])
+  assert.doesNotMatch(decoratePdfHtml(changed, { ...DEFAULT_PDF_OPTIONS, watermarkEnabled: false }), /<div class="pdf-watermark"/)
+  assert.doesNotMatch(documentHtml({ ...document, format: 'xlsx' }), /class="pdf-header"|class="pdf-footer"|<div class="pdf-watermark"/)
+  assert.equal(pdfExportTime(new Date(2026, 0, 2, 3, 4, 5)), '2026/01/02 03:04:05')
+  assert.deepEqual(normalizePdfOptions(undefined), DEFAULT_PDF_OPTIONS)
+  assert.deepEqual(normalizePdfOptions({ companyName: ' 公司 ', watermarkEnabled: false, watermarkText: ' ' }), {
+    companyName: '公司', watermarkEnabled: false, watermarkText: ''
+  })
+  for (const invalid of [null, {}, { ...DEFAULT_PDF_OPTIONS, companyName: ' ' },
+    { ...DEFAULT_PDF_OPTIONS, companyName: '长'.repeat(61) }, { ...DEFAULT_PDF_OPTIONS, watermarkEnabled: 'yes' },
+    { ...DEFAULT_PDF_OPTIONS, watermarkText: ' ' }, { ...DEFAULT_PDF_OPTIONS, watermarkText: '长'.repeat(81) }]) {
+    assert.throws(() => normalizePdfOptions(invalid))
+  }
 })
 
 test('paged queries have stable ordering, complete colors, global totals and recover after deleting the last page', async () => {
@@ -531,6 +1120,8 @@ test('paged queries validate IPC input and bound page size', () => {
 test('new color drafts copy current defaults, start with zero stock, and keep independent values', () => {
   const defaults = { unitPrice: '19.99', volume: '0.001234', weight: '0.125' }
   const first = createColorDraft(defaults)
+  assert.equal(first.colorHex, '#000000')
+  assert.equal(first.colorHexSource, 'auto')
   assert.equal(first.stock, '0')
   assert.equal(first.unitPrice, '19.99')
   defaults.unitPrice = '29.99'
@@ -543,9 +1134,23 @@ test('new color drafts copy current defaults, start with zero stock, and keep in
   const existing = createColorDraft(defaults, { code: 'EXISTING', colorName: '白色', colorHex: '#FFFFFF', stock: 8, unitPrice: 0, volume: 0, weight: 0 })
   assert.equal(existing.stock, '8')
   assert.equal(existing.unitPrice, '0')
+  assert.equal(existing.colorHex, '#FFFFFF')
+  assert.equal(existing.colorHexSource, 'input')
+  const automatic = createColorDraft(defaults, { colorHex: '#0055FF', colorHexSource: 'auto', unitPrice: 0, volume: 0, weight: 0, stock: 0 })
+  assert.equal(automatic.colorHexSource, 'auto')
   const generated = createColorDraft(defaults, undefined, 'AUTO-001')
   assert.equal(generated.code, 'AUTO-001')
-  assert.equal(generated.colorName, '')
+  assert.equal(generated.colorName, '黑色')
+})
+
+test('dominant color counts visible RGB pixels, preserves black and ignores fully transparent pixels', async () => {
+  const { dominantHex } = await server.ssrLoadModule('/src/renderer/src/components/dominant-color.ts')
+  assert.equal(dominantHex(new Uint8ClampedArray([
+    255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0,
+    200, 16, 32, 255, 0, 85, 255, 255, 200, 16, 32, 255
+  ])), '#C81020')
+  assert.equal(dominantHex(new Uint8ClampedArray([0, 0, 0, 255])), '#000000')
+  assert.equal(dominantHex(new Uint8ClampedArray([255, 0, 0, 0])), null)
 })
 
 test('create and list persist defaults, color overrides, exact cents and summed stock', async () => {
