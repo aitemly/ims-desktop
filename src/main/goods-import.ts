@@ -119,8 +119,11 @@ export async function parseImport(buffer: Buffer, inspectorFactory: () => Import
         color.colorHexSource = explicit('颜色色值') ? 'input' : existingColor?.colorHexSource ?? 'auto'
         color.colorNameSource = explicit('颜色名称') ? 'input' : existingColor?.colorNameSource ?? 'auto'
         if (color.colorHexSource === 'auto') color.colorHex = picture.inspection.hex ?? (existingColor?.colorHex ?? DEFAULT_COLOR_HEX)
-        if (color.colorNameSource === 'auto') color.colorName = colorNameFromHex(color.colorHex) ?? color.colorName
       }
+      // A hex-only import follows the same automatic naming rule as an image.
+      // Explicit names and existing manual names keep their current behavior.
+      if (!explicit('颜色名称')) color.colorNameSource = existingColor?.colorNameSource ?? 'auto'
+      if (color.colorNameSource === 'auto') color.colorName = colorNameFromHex(color.colorHex) ?? color.colorName
       const [checked] = validateGoodsBatch([input], existing ? [existing] : [])
       const owner = codeOwners.get(checked.colors[0].code)
       if (owner && owner !== checked.articleNumber) throw new Error(`颜色编码已被其他货品使用：${checked.colors[0].code}（所属货号：${owner}）`)

@@ -652,7 +652,7 @@ type DeletedGoods = { goods: GoodsRow; colors: ColorRow[] }
 
 type UndoOperation =
   | { kind: 'delete'; items: DeletedGoods[] }
-  | { kind: 'stock'; goodsId: number; previous: ColorStockInput[] }
+  | { kind: 'stock'; goodsId: number; previous: ColorStockInput[]; applied: ColorStockInput[] }
 
 const undoStack: UndoOperation[] = []
 
@@ -676,7 +676,7 @@ async function updateColorStocks(id: number, stocks: ColorStockInput[]): Promise
     database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), id)
     return stocks.map((item) => ({ id: item.id, stock: ownedIds.get(item.id) as number }))
   })
-  undoStack.push({ kind: 'stock', goodsId: id, previous })
+  undoStack.push({ kind: 'stock', goodsId: id, previous, applied: stocks })
   return getGoods(database, id)
 }
 
@@ -749,11 +749,16 @@ function undoStock(operation: Extract<UndoOperation, { kind: 'stock' }>): GoodsU
     if (!database.prepare('SELECT id FROM goods WHERE id = ?').get(operation.goodsId)) {
       throw new GoodsValidationError('货品不存在或已被删除，无法撤销库存修改')
     }
-    const owned = database.prepare('SELECT id FROM goods_colors WHERE goods_id = ?')
-      .all(operation.goodsId) as unknown as Array<Pick<ColorRow, 'id'>>
-    const ownedIds = new Set(owned.map((color) => color.id))
-    if (operation.previous.some((item) => !ownedIds.has(item.id))) {
+    const owned = database.prepare('SELECT id, stock FROM goods_colors WHERE goods_id = ?')
+      .all(operation.goodsId) as unknown as Array<Pick<ColorRow, 'id' | 'stock'>>
+    const ownedStocks = new Map(owned.map((color) => [color.id, color.stock]))
+    if (owned.length !== operation.applied.length || operation.applied.some((item) => !ownedStocks.has(item.id))) {
       throw new GoodsValidationError('颜色已被编辑，无法撤销库存修改')
+    }
+    // Edits and imports retain color IDs. Only undo while the complete stock
+    // snapshot still matches this operation, before writing any previous value.
+    if (operation.applied.some((item) => ownedStocks.get(item.id) !== item.stock)) {
+      throw new GoodsValidationError('库存已发生变化，无法撤销此前的库存修改')
     }
     const update = database.prepare('UPDATE goods_colors SET stock = ? WHERE id = ?')
     for (const item of operation.previous) {

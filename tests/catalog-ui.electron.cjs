@@ -301,6 +301,59 @@ async function main() {
     await screenshot('list-initial')
   })
 
+  await check('hex-only import updates automatic names and stale stock undo preserves imported stock through real IPC', async () => {
+    const ExcelJS = require('exceljs')
+    const created = await handlers.get('goods:create')(null, {
+      articleNumber: 'REVIEW-FIX-UI', name: '撤销与自动名称回归', image: { kind: 'keep' },
+      unitPrice: 1, cartonSize: '', capacity: 0, weight: 0,
+      colors: [
+        { code: 'REVIEW-AUTO', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', stock: 10 },
+        { code: 'REVIEW-MANUAL', colorName: '客户指定', colorNameSource: 'input', colorHex: '#FF0000', stock: 4 }
+      ]
+    })
+    assert.equal(created.ok, true)
+    try {
+      await search('REVIEW-FIX-UI')
+      await idle()
+      await evaluate(() => [...document.querySelectorAll('[data-goods-id] .col-actions button')].find((button) => button.textContent.trim() === '库存').click())
+      await waitFor(() => !!document.querySelector('.stock-dialog[open]'), 'stock dialog opened')
+      await setInput('.stock-field input', '20')
+      await click('保存库存')
+      await waitFor(() => !document.querySelector('.stock-dialog'), 'stock update saved')
+      await idle()
+      const workbook = new ExcelJS.Workbook()
+      const sheet = workbook.addWorksheet('货品数据')
+      sheet.addRow(['货号', '颜色编码', '颜色色值', '颜色库存'])
+      sheet.addRow(['REVIEW-FIX-UI', 'REVIEW-AUTO', '#0000FF', 30])
+      sheet.addRow(['REVIEW-FIX-UI', 'REVIEW-MANUAL', '#0000FF', 4])
+      openPath = join(artifacts, 'review-hex-stock.xlsx')
+      await workbook.xlsx.writeFile(openPath)
+      await click('批量导入')
+      await click('选择 Excel 文件')
+      await waitFor(() => document.querySelectorAll('[data-import-action]').length === 2, 'hex-only import preview')
+      assert.match(await evaluate(() => document.querySelector('[data-import-action]').textContent), /红色.*蓝色/)
+      await click('确认导入 1 件货品')
+      await waitFor(() => !document.querySelector('.transfer-dialog'), 'hex-only import saved')
+      await idle()
+      const imported = (await handlers.get('goods:list')(null)).find((goods) => goods.id === created.goods.id)
+      assert.equal(imported.colors[0].id, created.goods.colors[0].id)
+      assert.equal(imported.colors[0].colorName, '蓝色')
+      assert.equal(imported.colors[0].colorNameSource, 'auto')
+      assert.equal(imported.colors[1].colorName, '客户指定')
+      assert.equal(imported.colors[1].colorNameSource, 'input')
+      await evaluate(() => document.querySelector('.catalog-content').focus())
+      await shortcut('Z')
+      await waitFor(() => document.querySelector('.toast')?.textContent.includes('库存已发生变化'), 'stale undo rejected')
+      assert.deepEqual((await handlers.get('goods:list')(null)).find((goods) => goods.id === created.goods.id), imported)
+      await screenshot('hex-import-stale-undo')
+    } finally {
+      openPath = null
+      await handlers.get('goods:remove')(null, created.goods.id)
+      await search('')
+      await idle()
+    }
+  })
+
   await check('sorting retains the header, horizontal scroll and focus while clearing page selection', async () => {
     await click('下一页')
     await idle()

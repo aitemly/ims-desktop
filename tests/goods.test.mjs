@@ -391,6 +391,65 @@ test('automatic color names persist through updates, imports and undo; explicit 
   await call('remove', current.id)
 })
 
+test('Excel hex-only imports generate automatic names and preserve manual or explicit names', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const original = (await call('create', input('HEX-NAMES', { colors: [
+    { code: 'HEX-AUTO', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', stock: 1 },
+    { code: 'HEX-MANUAL', colorName: '客户指定', colorNameSource: 'input', colorHex: '#FF0000', stock: 2 },
+    { code: 'HEX-EXPLICIT', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', stock: 3 }
+  ] }))).goods
+  try {
+    // Omitted name columns still generate a name for new and automatic colors.
+    const workbook = new ExcelJS.Workbook()
+    const sheet = workbook.addWorksheet('货品数据')
+    sheet.addRow(['货号', '颜色编码', '颜色色值'])
+    sheet.addRow(['HEX-NAMES', 'HEX-AUTO', '#0000ff'])
+    sheet.addRow(['HEX-NAMES', 'HEX-MANUAL', '#0000FF'])
+    sheet.addRow(['HEX-NAMES', 'HEX-NEW', '#FF0000'])
+    sheet.addRow(['HEX-NEW-GOODS', 'HEX-NEW-GOODS-A', '#00FF00'])
+    let parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+    assert.deepEqual(parsed.preview.issues, [])
+    assert.deepEqual(parsed.inputs[0].colors.map((color) => [color.colorName, color.colorNameSource]), [
+      ['蓝色', 'auto'], ['客户指定', 'input'], ['红色', 'auto']
+    ])
+    assert.equal(parsed.inputs[1].colors[0].colorNameSource, 'auto')
+    assert.ok(parsed.inputs[1].colors[0].colorName.length > 0)
+    assert.deepEqual(parsed.preview.rows[0].changes, [
+      { field: 'colorName', before: '红色', after: '蓝色' },
+      { field: 'colorHex', before: '#FF0000', after: '#0000FF' }
+    ])
+    await importGoodsBatch(parsed.inputs, parsed.baseline)
+    let saved = (await call('list')).find((goods) => goods.id === original.id)
+    assert.equal(saved.colors[0].id, original.colors[0].id)
+    assert.equal(saved.colors[0].colorName, '蓝色')
+    assert.equal(saved.colors[0].colorNameSource, 'auto')
+    assert.equal(saved.colors[1].colorName, '客户指定')
+    assert.equal(saved.colors[3].colorName, '红色')
+    // Explicit names win; blank names keep manual names and update automatic ones.
+    sheet.getRow(1).getCell(4).value = '颜色名称'
+    sheet.getCell('C2').value = '#FF0000'
+    sheet.addRow(['HEX-NAMES', 'HEX-EXPLICIT', '#0000FF', '指定蓝'])
+    parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+    assert.deepEqual(parsed.preview.issues, [])
+    assert.equal(parsed.inputs[0].colors[0].colorName, '红色')
+    assert.equal(parsed.inputs[0].colors[1].colorName, '客户指定')
+    assert.equal(parsed.inputs[0].colors[3].colorName, '指定蓝')
+    await importGoodsBatch(parsed.inputs, parsed.baseline)
+    saved = (await call('list')).find((goods) => goods.id === original.id)
+    assert.equal(saved.colors[0].colorNameSource, 'auto')
+    assert.equal(saved.colors[2].colorName, '指定蓝')
+    assert.equal(saved.colors[2].colorNameSource, 'input')
+    parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+    assert.equal(parsed.preview.summary.updatedGoodsCount, 0, 'reimporting the same hex values is a no-op')
+  } finally {
+    for (const goods of (await call('list')).filter((goods) => ['HEX-NAMES', 'HEX-NEW-GOODS'].includes(goods.articleNumber))) {
+      await call('remove', goods.id)
+    }
+  }
+})
+
 test('color name source migration preserves existing names and allows automatic filling for empty names', async () => {
   const database = new DatabaseSync(':memory:')
   try {
@@ -1828,6 +1887,57 @@ test('undo rejects stock changes after colors were edited', async () => {
   assert.match(stale.message, /颜色已被编辑/)
   assert.equal((await call('list')).find((item) => item.id === goods.id).stock, 9)
   await call('remove', goods.id)
+})
+
+test('stock undo rejects later edits, imports and added colors without changing newer data', async () => {
+  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  for (const change of ['edit', 'import', 'new-color']) {
+    const articleNumber = `UNDO-STALE-${change}`
+    const original = (await call('create', input(articleNumber, { colors: [
+      { code: `${articleNumber}-A`, colorName: '红色', colorHex: '#FF0000', stock: 10 },
+      { code: `${articleNumber}-B`, colorName: '蓝色', colorHex: '#0000FF', stock: 5 }
+    ] }))).goods
+    try {
+      const changed = await call('update-stock', original.id, original.colors.map((color) => ({ id: color.id, stock: color.stock + 10 })))
+      assert.equal(changed.ok, true)
+      const colors = changed.goods.colors.map((color, index) => ({ ...color, stock: index === 1 && change !== 'new-color' ? 30 : color.stock }))
+      if (change === 'edit') {
+        assert.equal((await call('update', original.id, input(articleNumber, { colors }))).ok, true)
+      } else {
+        if (change === 'new-color') colors.push({ code: `${articleNumber}-C`, colorName: '白色', colorHex: '#FFFFFF', stock: 1 })
+        await importGoodsBatch([input(articleNumber, { colors: colors.map(({ id, ...color }) => color) })])
+      }
+      const beforeUndo = (await call('list')).find((goods) => goods.id === original.id)
+      assert.equal(beforeUndo.colors[0].id, original.colors[0].id)
+      const result = await call('undo')
+      assert.equal(result.ok, false, change)
+      assert.match(result.message, /库存已发生变化|颜色已被编辑/)
+      assert.deepEqual((await call('list')).find((goods) => goods.id === original.id), beforeUndo, 'reject the entire undo without reverting unaffected colors')
+    } finally { await call('remove', original.id) }
+  }
+})
+
+test('consecutive stock undos work after unrelated imports and no-op reimports', async () => {
+  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const original = (await call('create', input('UNDO-CHAIN', { colors: [
+    { code: 'UNDO-CHAIN-A', colorName: '红色', colorHex: '#FF0000', stock: 10 }
+  ] }))).goods
+  const other = (await call('create', input('UNDO-UNRELATED'))).goods
+  try {
+    for (const stock of [20, 30]) {
+      assert.equal((await call('update-stock', original.id, [{ id: original.colors[0].id, stock }])).ok, true)
+    }
+    await importGoodsBatch([input('UNDO-UNRELATED', { colors: [{ code: other.colors[0].code, colorName: '绿色', colorHex: '#28876C', stock: 50 }] })])
+    await importGoodsBatch([input('UNDO-CHAIN', { colors: [{ code: 'UNDO-CHAIN-A', colorName: '红色', colorHex: '#FF0000', stock: 30 }] })])
+    for (const stock of [20, 10]) {
+      assert.equal((await call('undo')).ok, true)
+      assert.equal((await call('list')).find((goods) => goods.id === original.id).stock, stock)
+    }
+    assert.equal((await call('list')).find((goods) => goods.id === other.id).stock, 50)
+  } finally {
+    await call('remove', original.id)
+    await call('remove', other.id)
+  }
 })
 
 test('names are optional and article numbers and color codes freeze after creation', async () => {
