@@ -44,7 +44,7 @@ function App() {
   const { keyword, viewMode, pageSize } = query
   const goods = data?.items ?? []
   const total = data?.total ?? 0
-  const overview = data?.overview ?? { total: 0, stock: 0, colors: 0, images: 0, totalValueCents: '0' }
+  const overview = data?.overview ?? { total: 0, stock: 0, colors: 0, stockVolume: null, stockCartons: null, totalValueCents: '0' }
   const loading = data?.query !== query && failure?.query !== query
   const loadError = failure?.query === query ? failure.message : null
   const error = mutationError ?? loadError
@@ -279,17 +279,24 @@ function App() {
           <section className="overview" aria-label="货品概览" aria-busy={loading}>
             <article className="overview-card">
               <div>
-                <p>货品总数</p>
-                <strong>{overviewUnavailable ? '—' : overview.total.toLocaleString('zh-CN')}<span>件货品</span></strong>
-                <small>你的全部货品档案</small>
+                <p>货品与颜色</p>
+                <strong>
+                  {overviewUnavailable ? '—' : overview.total.toLocaleString('zh-CN')}<span>件货品</span>
+                  {overviewUnavailable ? '—' : overview.colors.toLocaleString('zh-CN')}<span>种颜色</span>
+                </strong>
+                <small>全部货品档案与颜色记录</small>
               </div>
               <span className="stat-icon green"><Icon name="box" /></span>
             </article>
             <article className="overview-card">
               <div>
                 <p>库存总数</p>
-                <strong>{overviewUnavailable ? '—' : overview.stock.toLocaleString('zh-CN')}<span>件库存</span></strong>
-                <small>全部货品的颜色库存合计</small>
+                <strong>
+                  {overviewUnavailable ? '—' : overview.stock.toLocaleString('zh-CN')}<span>件库存</span>
+                  {overviewUnavailable || overview.stockVolume === null ? '—' : overview.stockVolume.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}<span>m³</span>
+                  {overviewUnavailable || overview.stockCartons === null ? '—' : overview.stockCartons.toLocaleString('zh-CN')}<span>箱</span>
+                </strong>
+                <small>全部货品的颜色库存合计，及按容量折算的占用体积与箱数</small>
               </div>
               <span className="stat-icon purple"><Icon name="grid" /></span>
             </article>
@@ -300,22 +307,6 @@ function App() {
                 <small>全部颜色单价 × 对应库存之和</small>
               </div>
               <span className="stat-icon green"><Icon name="money" /></span>
-            </article>
-            <article className="overview-card">
-              <div>
-                <p>颜色总数</p>
-                <strong>{overviewUnavailable ? '—' : overview.colors.toLocaleString('zh-CN')}<span>种颜色</span></strong>
-                <small>全部货品的颜色记录</small>
-              </div>
-              <span className="stat-icon blue"><Icon name="layers" /></span>
-            </article>
-            <article className="overview-card">
-              <div>
-                <p>已配置主图</p>
-                <strong>{overviewUnavailable ? '—' : overview.images.toLocaleString('zh-CN')}<span>件货品</span></strong>
-                <small>{overview.total > 0 ? `还有 ${overview.total - overview.images} 件货品待完善主图` : '用图片展示货品的细节'}</small>
-              </div>
-              <span className="stat-icon amber"><Icon name="image" /></span>
             </article>
           </section>
 

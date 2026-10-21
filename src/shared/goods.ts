@@ -1,13 +1,19 @@
-export interface GoodsAttributes {
+export interface ColorAttributes {
   readonly unitPrice: number
-  readonly volume: number
   readonly weight: number
+}
+
+export interface GoodsAttributes extends ColorAttributes {
+  readonly cartonSize: string
+  readonly volume: number
+  /** Pieces per carton; zero means not configured. */
+  readonly capacity: number
 }
 
 export type ColorHexSource = 'auto' | 'picker' | 'input'
 export type ColorNameSource = 'auto' | 'input'
 
-export interface Color extends GoodsAttributes {
+export interface Color extends ColorAttributes {
   readonly id: number
   readonly stock: number
   readonly code: string
@@ -29,7 +35,7 @@ export interface Goods extends GoodsAttributes {
   readonly updatedAt: string
 }
 
-export interface ColorInput extends GoodsAttributes {
+export interface ColorInput extends ColorAttributes {
   id?: number
   stock: number
   code: string
@@ -75,7 +81,10 @@ export interface GoodsOverview {
   total: number
   stock: number
   colors: number
-  images: number
+  /** Cubic meters occupied by stock; null when no goods configures capacity. */
+  stockVolume: number | null
+  /** Cartons needed for the stock; null when no goods configures capacity. */
+  stockCartons: number | null
   totalValueCents: string
 }
 
@@ -113,3 +122,29 @@ export const GOODS_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif'] as c
 export const GOODS_IMAGE_MAX_BYTES = 10 * 1024 * 1024
 export const DEFAULT_COLOR_HEX = '#000000'
 export const MEASUREMENT_DECIMALS = 4
+export const CARTON_SIZE_MAX_LENGTH = 100
+
+const CARTON_SIZE_PATTERN = /^(?:\d+(?:\.\d{1,4})?|\.\d{1,4})\*(?:\d+(?:\.\d{1,4})?|\.\d{1,4})\*(?:\d+(?:\.\d{1,4})?|\.\d{1,4})$/
+
+export function normalizeCartonSize(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().replace(/\s+/g, '').replace(/[xX×]/g, '*')
+  if (normalized === '') return ''
+  if (normalized.length > CARTON_SIZE_MAX_LENGTH || !CARTON_SIZE_PATTERN.test(normalized)) return null
+  return normalized
+}
+
+export function volumeFromCartonSize(value: string): number | null {
+  const normalized = normalizeCartonSize(value)
+  if (normalized === null) return null
+  if (normalized === '') return 0
+  const volume = normalized.split('*').reduce((total, dimension) => total * Number(dimension), 1) / 1_000_000
+  if (!Number.isFinite(volume) || volume > Number.MAX_SAFE_INTEGER) return null
+  return Number(volume.toFixed(MEASUREMENT_DECIMALS))
+}
+
+export function cartonsForStock(stock: number, capacity: number): number | null {
+  if (!Number.isSafeInteger(stock) || stock < 0 || !Number.isSafeInteger(capacity) || capacity <= 0) return null
+  // Integer quotient + remainder avoids rounding at the safe-integer boundary.
+  return Math.floor(stock / capacity) + (stock % capacity === 0 ? 0 : 1)
+}

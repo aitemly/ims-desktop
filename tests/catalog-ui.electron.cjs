@@ -265,7 +265,7 @@ async function main() {
     const created = await handlers.get('goods:create')(null, {
       name: `测试货品 ${code}`, articleNumber: `UI-${code}`,
       image: index === 42 ? { kind: 'replace', extension: 'png', data: new Uint8Array(sampleImage) } : { kind: 'keep' },
-      unitPrice: 19.99, volume: 0.0012, weight: 0.125,
+      unitPrice: 19.99, cartonSize: '0.1*0.1*0.12', volume: 0.0012, weight: 0.125,
       colors: ['红色', '绿色', '蓝色'].map((colorName, color) => ({
         code: `COLOR-${code}-${color}`, colorName,
         colorHex: ['#FF0000', '#00FF00', '#0000FF'][color], stock: index + color,
@@ -306,7 +306,12 @@ async function main() {
     const title = (value) => `${(value / 100n).toLocaleString('zh-CN')}.${(value % 100n).toString().padStart(2, '0')} 元`
     const displayed = () => evaluate(() => document.querySelector('.overview-value strong').title)
     assert.equal(await displayed(), title(cents))
-    assert.equal(await evaluate(() => document.querySelectorAll('.overview-card').length), 5)
+    assert.equal(await evaluate(() => document.querySelectorAll('.overview-card').length), 3)
+    const merged = await evaluate(() => document.querySelector('.overview-card').textContent)
+    assert.ok(merged.includes(`${all.length.toLocaleString('zh-CN')}件货品`), merged)
+    assert.ok(merged.includes(`${all.reduce((sum, goods) => sum + goods.colors.length, 0).toLocaleString('zh-CN')}种颜色`), merged)
+    const stockCard = await evaluate(() => document.querySelectorAll('.overview-card')[1].textContent)
+    assert.match(stockCard, /—m³—箱/)
     await search('UI-0042')
     await idle()
     assert.equal(await displayed(), title(cents))
@@ -784,6 +789,64 @@ async function main() {
     await delay(80)
   })
 
+  await check('goods packaging calculates cubic meters and cartons, persists and follows stock changes', async () => {
+    window.setContentSize(1440, 1000)
+    await delay(80)
+    await newColorForm('CARTON-UI')
+    await setInput('[aria-label="货品箱规"]', '75*44*74')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="货品体积（自动计算）"]').value), '0.2442')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="货品体积（自动计算）"]').readOnly), true)
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="所需箱数"]').value), '—')
+    await setInput('[aria-label="货品容量"]', '12')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="所需箱数"]').value), '0')
+    await setInput('.color-editor-item input[type="number"]', '25')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="所需箱数"]').value), '3')
+    assert.equal(await evaluate(() => document.querySelectorAll('[aria-label="颜色箱规"], [aria-label="颜色体积（自动计算）"]').length), 0)
+    await evaluate(() => { document.querySelector('.dialog-body').scrollTop = 0 })
+    await screenshot('goods-packaging-form')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'packaging saved')
+    await idle()
+    await search('CARTON-UI')
+    await idle()
+    assert.match(await evaluate(() => document.querySelector('[data-goods-id]').textContent), /75\*44\*74/)
+    assert.match(await evaluate(() => document.querySelector('.goods-table > thead').textContent), /包装属性.*体积（m³）.*容量（个\/箱）.*所需箱数/)
+    await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
+    assert.doesNotMatch(await evaluate(() => document.querySelector('.color-table').textContent), /箱规|体积/)
+    await screenshot('goods-packaging-table')
+    await click('库存')
+    await setInput('.stock-field input', '24')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="库存所需箱数"]').textContent), '2')
+    await click('保存库存')
+    await waitFor(() => !document.querySelector('.stock-dialog[open]'), 'stock saved')
+    await idle()
+    const stockTotals = await evaluate(() => document.querySelectorAll('.overview-card')[1].textContent)
+    assert.match(stockTotals, /0\.49m³/)
+    assert.match(stockTotals, /2箱/)
+    await click('卡片')
+    await idle()
+    const cardText = await evaluate(() => document.querySelector('.goods-card').textContent)
+    assert.match(cardText, /包装属性/)
+    assert.match(cardText, /75\*44\*74/)
+    assert.match(cardText, /体积（m³）0.2442/)
+    assert.match(cardText, /所需箱数（箱）2/)
+    await evaluate(() => { const content = document.querySelector('.catalog-content'); content.scrollTop = content.scrollHeight })
+    await screenshot('goods-packaging-card')
+    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'CARTON-UI')
+    assert.equal(saved.volume, 0.2442)
+    assert.equal(saved.capacity, 12)
+    assert.equal('volume' in saved.colors[0], false)
+    assert.equal('cartonSize' in saved.colors[0], false)
+    await handlers.get('goods:remove')(null, saved.id)
+    await click('列表')
+    await idle()
+    await search('')
+    await idle()
+    window.setContentSize(1000, 700)
+    await delay(80)
+  })
+
+
   const ExcelJS = require('exceljs')
 
   await check('export selects across pages, restricts fields, previews before saving and preserves snapshots after cancel', async () => {
@@ -898,7 +961,7 @@ async function main() {
     // Create a longer document as a regression check for pagination and final records.
     const all = await handlers.get('goods:list')(null)
     const prepared = await transferModule.prepareExportDocument({ goodsIds: all.slice(0, 12).map((item) => item.id), dimension: 'color', format: 'pdf',
-      fields: ['articleNumber', 'name', 'code', 'colorName', 'colorHex', 'colorImageUrl', 'colorStock', 'colorUnitPrice', 'colorVolume', 'colorWeight'] })
+      fields: ['articleNumber', 'name', 'code', 'colorName', 'colorHex', 'colorImageUrl', 'colorStock', 'colorUnitPrice', 'colorWeight'] })
     await writeFile(join(artifacts, 'multipage-colors.pdf'), await transferModule.printDocumentPdf(prepared.html))
     assert.match(prepared.html, /共 36 条记录/)
   })
@@ -953,8 +1016,8 @@ async function main() {
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.readFile(savePath)
     const sheet = workbook.getWorksheet('货品数据')
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-01', '红色', '#FF0000', null, 5])
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-02', '蓝色', '#0000FF', null, -1])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, '100*100*0.12', 12, 0.125, '000TEST-01', '红色', '#FF0000', null, 5])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, '100*100*0.12', 12, 0.125, '000TEST-02', '蓝色', '#0000FF', null, -1])
     openPath = join(artifacts, 'import-test.xlsx')
     await workbook.xlsx.writeFile(openPath)
     await click('选择 Excel 文件')
@@ -962,7 +1025,7 @@ async function main() {
     assert.equal(await evaluate(() => document.querySelector('.transfer-dialog .dialog-footer .primary').disabled), true)
     assert.equal((await handlers.get('goods:list')(null)).some((item) => item.articleNumber === '000TEST'), false)
     await screenshot('import-errors')
-    sheet.getCell('K3').value = 6
+    sheet.getCell('L3').value = 6
     await workbook.xlsx.writeFile(openPath)
     await click('重新选择文件')
     await waitFor(() => document.querySelector('.transfer-summary')?.textContent.includes('校验通过'), 'import preview')
@@ -992,10 +1055,10 @@ async function main() {
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.readFile(join(artifacts, 'import-template.xlsx'))
     const sheet = workbook.getWorksheet('货品数据')
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-01', '深红色', '#CC0000', null, 9])
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-02', '蓝色', '#0000FF', null, 6])
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-03', '白色', '#FFFFFF', null, 2])
-    sheet.addRow(['IMPORT-NEW', '新增货品', null, 12, 2, 3, 'IMPORT-NEW-01', '黑色', '#000000', null, 1])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, '100*100*0.12', 12, 0.125, '000TEST-01', '深红色', '#CC0000', null, 9])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, '100*100*0.12', 12, 0.125, '000TEST-02', '蓝色', '#0000FF', null, 6])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, '100*100*0.12', 12, 0.125, '000TEST-03', '白色', '#FFFFFF', null, 2])
+    sheet.addRow(['IMPORT-NEW', '新增货品', null, 12, '100*100*200', 12, 3, 'IMPORT-NEW-01', '黑色', '#000000', null, 1])
     openPath = join(artifacts, 'import-update.xlsx')
     await workbook.xlsx.writeFile(openPath)
     await click('批量导入')
@@ -1095,6 +1158,7 @@ async function main() {
     await click('选择 Excel 文件')
     await waitFor(() => document.querySelectorAll('[data-import-action="create-goods"]').length === 2, 'picture import preview')
     assert.equal(await evaluate(() => document.querySelectorAll('.import-image-preview').length), 4)
+    await evaluate(() => { const table = document.querySelector('.import-table-wrap'); table.scrollLeft = table.scrollWidth })
     await waitFor(() => [...document.querySelectorAll('.import-image-preview')].every((image) => image.complete && image.naturalWidth > 0), 'all imported image thumbnails render')
     assert.match(await evaluate(() => document.querySelector('.transfer-import-table').textContent), /#C81020.*火砖红色|火砖红色.*#C81020/)
     assert.deepEqual((await readdir(join(directory, 'goods-images'))).sort(), files)
@@ -1134,6 +1198,7 @@ async function main() {
     await click('选择 Excel 文件')
     await waitFor(() => document.querySelectorAll('[data-import-action="update"]').length === 1, 'picture-only update preview')
     assert.equal(await evaluate(() => document.querySelectorAll('.import-changed .import-image-preview').length), 4)
+    await evaluate(() => { const table = document.querySelector('.import-table-wrap'); table.scrollLeft = table.scrollWidth })
     await waitFor(() => [...document.querySelectorAll('.import-image-preview')].every((image) => image.complete && image.naturalWidth > 0), 'old and new pictures load')
     await screenshot('import-picture-replacement')
     await click('确认导入 1 件货品')
@@ -1449,6 +1514,120 @@ async function main() {
     await click('批量导入')
     await screenshot('import-narrow')
     await evaluate(() => document.querySelector('[aria-label="关闭导入弹窗"]').click())
+  })
+
+  await check('goods and color forms align fields, put images first and show delayed accessible help', async () => {
+    window.setContentSize(1440, 1000)
+    await delay(80)
+    await click('列表')
+    await idle()
+    await search('')
+    await idle()
+    await newColorForm('FORM-LAYOUT-UI')
+    await delay(350)
+    async function assertLayout(columns) {
+      const layout = await evaluate(() => {
+        const rect = (node) => {
+          const { left, top, right, bottom, width, height } = node.getBoundingClientRect()
+          return { left, top, right, bottom, width, height }
+        }
+        const item = document.querySelector('.color-editor-item')
+        const grid = item.querySelector('.color-editor-row')
+        const fields = [...grid.querySelectorAll(':scope > .field')]
+        return {
+          basic: [...document.querySelectorAll('.basic-fields > .field > input')].map(rect),
+          color: fields.map((field) => rect(field.querySelector(':scope > input, :scope > .color-input'))),
+          image: rect(item.querySelector('.color-image-picker')),
+          grid: rect(grid),
+          columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+          helpParagraphs: document.querySelectorAll('.goods-dialog .form-help, .goods-dialog .form-image-note').length,
+          hexWidth: grid.querySelector('[aria-label="色值"]').getBoundingClientRect().width,
+          overflow: document.querySelector('.dialog-body').scrollWidth > document.querySelector('.dialog-body').clientWidth,
+          compactImage: item.querySelector('.color-image-picker').getBoundingClientRect().height
+        }
+      })
+      assert.equal(layout.basic.length, 4)
+      assert.equal(layout.color.length, 6)
+      assert.equal(layout.columns, columns)
+      for (const fields of [layout.basic, layout.color]) {
+        assert.ok(fields.every((field) => Math.abs(field.width - fields[0].width) < 1), JSON.stringify(layout))
+        assert.ok(fields.every((field) => field.height === 38), JSON.stringify(layout))
+      }
+      assert.ok(layout.image.bottom <= layout.grid.top, JSON.stringify(layout))
+      assert.ok(layout.color.every((field, i) => Math.abs(field.top - layout.color[Math.floor(i / columns) * columns].top) < 1), JSON.stringify(layout))
+      assert.equal(layout.helpParagraphs, 0)
+      assert.equal(layout.overflow, false)
+      assert.ok(layout.compactImage <= 80 && layout.hexWidth > 65, JSON.stringify(layout))
+    }
+    await assertLayout(3)
+    await evaluate(() => { document.querySelector('.dialog-body').scrollTop = 0 })
+    await screenshot('form-aligned-new')
+    // A short hover does not open help; a sustained hover does.
+    const point = await evaluate(() => {
+      const hint = document.querySelector('[aria-label="箱规（cm）说明"]')
+      hint.scrollIntoView({ block: 'center' })
+      const box = hint.getBoundingClientRect()
+      return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }
+    })
+    await mouse('mouseMove', { x: 20, y: 20 })
+    await mouse('mouseMove', point)
+    await delay(100)
+    assert.equal(await evaluate(() => !!document.querySelector('[role="tooltip"]')), false)
+    await waitFor(() => document.querySelector('[role="tooltip"]')?.textContent.includes('批量装货'), 'delayed packaging help')
+    assert.equal(await evaluate(() => document.querySelector('[role="tooltip"]').closest('dialog') === document.querySelector('.goods-dialog')), true)
+    await screenshot('form-delayed-help')
+    await shortcut('Escape', [])
+    assert.equal(await evaluate(() => !!document.querySelector('[role="tooltip"]')), false)
+    assert.equal(await evaluate(() => !!document.querySelector('.goods-dialog[open]')), true)
+    // Focus events require a visible Electron window.
+    window.setContentSize(390, 700)
+    window.show()
+    window.focus()
+    await delay(80)
+    await assertLayout(2)
+    await evaluate(() => {
+      const hint = document.querySelector('[aria-label="色值说明"]')
+      hint.scrollIntoView({ block: 'center' })
+      hint.focus({ preventScroll: true })
+    })
+    await waitFor(() => !!document.querySelector('[role="tooltip"]'), 'focused color help')
+    const tooltip = await evaluate(() => {
+      const hint = document.querySelector('[aria-label="色值说明"]')
+      const tooltip = document.querySelector('[role="tooltip"]')
+      const { left, top, right, bottom } = tooltip.getBoundingClientRect()
+      return { left, top, right, bottom, width: innerWidth, height: innerHeight, described: hint.getAttribute('aria-describedby') === tooltip.id,
+        visible: !!document.elementFromPoint(left + 12, top + 12)?.closest('[role="tooltip"]') }
+    })
+    assert.equal(tooltip.described && tooltip.visible, true)
+    assert.ok(tooltip.left >= 0 && tooltip.top >= 0 && tooltip.right <= tooltip.width && tooltip.bottom <= tooltip.height, JSON.stringify(tooltip))
+    await screenshot('form-narrow-help')
+    await shortcut('Escape', [])
+    await evaluate(() => { document.activeElement.blur(); document.querySelector('.color-editor-item').scrollIntoView({ block: 'start' }) })
+    await screenshot('form-aligned-colors-narrow')
+    await uploadColorImage('#C81020')
+    await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#C81020', 'layout form image extracted')
+    window.setContentSize(1440, 1000)
+    await delay(80)
+    await assertLayout(3)
+    await screenshot('form-image-first')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'layout goods saved')
+    await idle()
+    await search('FORM-LAYOUT-UI')
+    await idle()
+    await evaluate(() => [...document.querySelectorAll('.col-actions button')].find((button) => button.textContent.includes('编辑')).click())
+    await waitFor(() => !!document.querySelector('.goods-dialog[open]'), 'layout goods edited')
+    await assertLayout(3)
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色编码"]').readOnly), true)
+    await evaluate(() => { document.querySelector('.dialog-body').scrollTop = 0 })
+    await screenshot('form-aligned-edit')
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'FORM-LAYOUT-UI')
+    await handlers.get('goods:remove')(null, saved.id)
+    await search('')
+    await idle()
+    window.setContentSize(1000, 700)
+    await delay(80)
   })
 
   assert.deepEqual(rendererErrors, [])

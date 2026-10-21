@@ -10,15 +10,16 @@ type IconName =
   | 'reset'
   | 'chevron'
   | 'image'
-  | 'layers'
   | 'check'
   | 'edit'
   | 'trash'
   | 'alert'
+  | 'help'
   | 'upload'
   | 'download'
 
 const paths: Record<IconName, string> = {
+  help: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9.1 9a3 3 0 0 1 5.8 1c0 2-3 2-3 4M12 17h.01',
   money: 'M3 5h18v14H3zM7 9h.01M17 15h.01M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
   upload: 'M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6',
   download: 'M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5',
@@ -32,7 +33,6 @@ const paths: Record<IconName, string> = {
   reset: 'M3 10a9 9 0 1 1 2.64 8.36M3 3v7h7',
   chevron: 'm9 5 7 7-7 7',
   image: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 14 5-5 4 4 4-6 5 7M8 7h.01',
-  layers: 'm12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5',
   check: 'm5 12 4 4L19 6',
   edit: 'm16 3 5 5-12 12-6 1 1-6L16 3Zm-3 3 5 5',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',

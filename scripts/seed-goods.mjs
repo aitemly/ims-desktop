@@ -132,7 +132,7 @@ function buildGoodsInput(index) {
   const articleNumber = `SEED-${String(1000 + index)}`
   const name = `${pick(STYLES)}${pick(CATEGORIES)}`
   const unitPrice = randomInt(1999, 99999) / 100
-  const volume = randomInt(100, 10000)
+  const cartonSize = `${randomInt(20, 100)}*${randomInt(20, 80)}*${randomInt(20, 120)}`
   const weight = randomInt(50, 2500)
 
   const colorCount = randomInt(3, 10)
@@ -153,7 +153,7 @@ function buildGoodsInput(index) {
     articleNumber,
     image: { kind: 'replace', extension: 'png', data: new Uint8Array(generateMainImage(index * 7919 + 17)) },
     unitPrice,
-    volume,
+    cartonSize,
     weight,
     colors
   }

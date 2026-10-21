@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { GOODS_IMAGE_MAX_BYTES } from '../../../shared/goods'
 import { GoodsThumb } from './GoodsVisuals'
 import { Icon } from './Icon'
+import { FieldHelp } from './FieldHelp'
 
 interface ColorImagePickerProps {
   name: string
@@ -42,10 +43,7 @@ export function ColorImagePicker({ name, imageUrl, file, disabled, extracting = 
         <GoodsThumb url={displayedImage} alt={`${name}缩略图`} className="color-preview" />
       </button>
       <div className="color-image-description">
-        <strong>颜色缩略图{hasImage ? ' · 已作为颜色值' : ''}</strong>
-        <p className="form-help">上传花色、纹理图片作为颜色值。支持 PNG、JPG、WebP、GIF，最大 {GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB；光标在本颜色区域时可直接粘贴（⌘V）剪贴板图片。</p>
-        <p className="form-help">自动色值随缩略图更新，从图片宽、高各中间 50% 区域提取主色；点击选色或输入色值后转为手动，固定当前色值。</p>
-        <p className="form-help">颜色名称按色值自动匹配，手动修改名称后将保留你的命名。</p>
+        <strong className="field-heading">颜色缩略图<FieldHelp label="颜色缩略图">{`上传花色、纹理图片作为颜色值。支持 PNG、JPG、WebP、GIF，最大 ${GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB；光标在本颜色区域时可直接粘贴（⌘V）剪贴板图片。有图时优先显示图片色样，色值作为备用。`}</FieldHelp></strong>
         {extracting && <p className="form-help" role="status">正在提取图片中心主色…</p>}
         <div className="color-image-actions">
           <button type="button" className="link-button" onClick={() => inputRef.current?.click()} disabled={disabled}>

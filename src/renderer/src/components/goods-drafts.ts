@@ -1,14 +1,18 @@
 import type { GoodsAttributes, Color, ColorHexSource, ColorNameSource } from '../../../shared/goods'
-import { DEFAULT_COLOR_HEX } from '../../../shared/goods'
+import { DEFAULT_COLOR_HEX, volumeFromCartonSize } from '../../../shared/goods'
 import { colorNameFromHex } from '../../../shared/color-names'
 
 export interface AttributeDraft {
   unitPrice: string
+  cartonSize: string
   volume: string
+  capacity: string
   weight: string
 }
 
-export interface ColorDraft extends AttributeDraft {
+export interface ColorDraft {
+  unitPrice: string
+  weight: string
   key: number
   id?: number
   code: string
@@ -27,9 +31,16 @@ let nextDraftKey = 0
 export function attributeDraft(attributes?: GoodsAttributes): AttributeDraft {
   return {
     unitPrice: String(attributes?.unitPrice ?? 0),
+    cartonSize: attributes?.cartonSize ?? '',
     volume: String(attributes?.volume ?? 0),
+    capacity: String(attributes?.capacity ?? 0),
     weight: String(attributes?.weight ?? 0)
   }
+}
+
+export function withCartonSize<T extends AttributeDraft>(attributes: T, cartonSize: string): T {
+  const volume = volumeFromCartonSize(cartonSize)
+  return { ...attributes, cartonSize, volume: volume === null ? '' : String(volume) }
 }
 
 export function createColorDraft(defaults: AttributeDraft, color?: Color, code = ''): ColorDraft {
@@ -46,7 +57,8 @@ export function createColorDraft(defaults: AttributeDraft, color?: Color, code =
     imageUrl: color?.imageUrl ?? null,
     newImage: null,
     imageRemoved: false,
-    ...(color ? attributeDraft(color) : defaults)
+    unitPrice: String(color?.unitPrice ?? defaults.unitPrice),
+    weight: String(color?.weight ?? defaults.weight)
   }
 }
 

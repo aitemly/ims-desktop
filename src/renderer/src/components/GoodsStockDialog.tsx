@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { Goods } from '../../../shared/goods'
+import { cartonsForStock, type Goods } from '../../../shared/goods'
 import { ColorSwatch, GoodsThumb } from './GoodsVisuals'
 import { Icon } from './Icon'
 
@@ -132,6 +132,7 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
         </header>
 
         <div className="stock-body">
+          <p className="form-help">包装容量：{goods.capacity ? `${goods.capacity} 个/箱` : '未设置'} · 所需箱数：<strong aria-label="库存所需箱数">{total === null ? '—' : cartonsForStock(total, goods.capacity) ?? '—'}</strong> 箱（按总库存向上取整）</p>
           {goods.colors.map((color, index) => (
             <div key={color.id} className="stock-row">
               <span className="color-label">

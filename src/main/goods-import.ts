@@ -1,13 +1,13 @@
 import ExcelJS from 'exceljs'
 import { GOODS_IMAGE_EXTENSIONS, GOODS_IMAGE_MAX_BYTES, DEFAULT_COLOR_HEX, type GoodsInput, type GoodsImageChange } from '../shared/goods'
-import { IMPORT_FIELDS, IMPORT_IMAGE_MAX_TOTAL_BYTES, isImportImageField, isMeasurementField, exportValue, type ImportIssue, type ImportPreview, type ImportRow } from '../shared/goods-transfer'
+import { IMPORT_FIELDS, IMPORT_WRITABLE_FIELDS, IMPORT_IMAGE_MAX_TOTAL_BYTES, isImportImageField, isMeasurementField, exportValue, type ImportIssue, type ImportPreview, type ImportRow } from '../shared/goods-transfer'
 import { colorNameFromHex } from '../shared/color-names'
 import { createImportImageInspector, validateImportArchive, type ImportImageInspector, type ImportImageInspection } from './goods-import-images'
 import { getDatabase } from './database'
 import { listGoods, previewGoodsBatch, validateGoodsBatch } from './goods'
 
-export const IMPORT_HEADERS = IMPORT_FIELDS.map((field) => field.label)
-const NUMERIC_FIELDS = new Set(['unitPrice', 'volume', 'weight', 'colorStock', 'colorUnitPrice', 'colorVolume', 'colorWeight'])
+export const IMPORT_HEADERS = IMPORT_WRITABLE_FIELDS.map((field) => field.label)
+const NUMERIC_FIELDS = new Set(['unitPrice', 'capacity', 'weight', 'colorStock', 'colorUnitPrice', 'colorWeight'])
 const ARTICLE_INDEX = IMPORT_FIELDS.findIndex((field) => field.key === 'articleNumber')
 const CODE_INDEX = IMPORT_FIELDS.findIndex((field) => field.key === 'code')
 
@@ -80,7 +80,7 @@ export async function parseImport(buffer: Buffer, inspectorFactory: () => Import
       const code = String(row.getCell(codeColumn).value ?? '').trim()
       const existing = byArticle.get(articleNumber)
       const existingColor = existing?.colors.find((color) => color.code === code)
-      for (const field of IMPORT_FIELDS) {
+      for (const field of IMPORT_WRITABLE_FIELDS) {
         const column = headers.get(field.label)
         const raw = column ? row.getCell(column).value : null
         if (isImportImageField(field.key)) {
@@ -104,9 +104,9 @@ export async function parseImport(buffer: Buffer, inspectorFactory: () => Import
       }
       const input: GoodsInput = {
         articleNumber: String(values.articleNumber), name: String(values.name), image: pictures.get(`${rowNumber}:imageUrl`)?.image ?? { kind: 'keep' },
-        unitPrice: Number(values.unitPrice), volume: Number(values.volume), weight: Number(values.weight),
+        unitPrice: Number(values.unitPrice), cartonSize: String(values.cartonSize), volume: existing?.volume ?? 0, capacity: Number(values.capacity), weight: Number(values.weight),
         colors: [{ code: String(values.code), colorName: String(values.colorName), colorHex: String(values.colorHex), image: pictures.get(`${rowNumber}:colorImageUrl`)?.image,
-          stock: Number(values.colorStock), unitPrice: Number(values.colorUnitPrice), volume: Number(values.colorVolume), weight: Number(values.colorWeight) }]
+          stock: Number(values.colorStock), unitPrice: Number(values.colorUnitPrice), weight: Number(values.colorWeight) }]
       }
       const color = input.colors[0]
       const explicit = (label: string) => {
@@ -121,15 +121,15 @@ export async function parseImport(buffer: Buffer, inspectorFactory: () => Import
         if (color.colorHexSource === 'auto') color.colorHex = picture.inspection.hex ?? (existingColor?.colorHex ?? DEFAULT_COLOR_HEX)
         if (color.colorNameSource === 'auto') color.colorName = colorNameFromHex(color.colorHex) ?? color.colorName
       }
-      const [checked] = validateGoodsBatch([input])
+      const [checked] = validateGoodsBatch([input], existing ? [existing] : [])
       const owner = codeOwners.get(checked.colors[0].code)
       if (owner && owner !== checked.articleNumber) throw new Error(`颜色编码已被其他货品使用：${checked.colors[0].code}（所属货号：${owner}）`)
       if (codes.has(input.colors[0].code)) throw new Error(`颜色编码重复：${input.colors[0].code}`)
       codes.add(input.colors[0].code)
       const previous = groups.get(input.articleNumber)
       if (previous) {
-        if (['name', 'unitPrice', 'volume', 'weight'].some((key) => previous.input[key as keyof GoodsInput] !== input[key as keyof GoodsInput])) {
-          throw new Error(`同一货号的货品名称、单价、体积和重量必须一致（与第 ${previous.row} 行冲突）`)
+        if (['name', 'unitPrice', 'cartonSize', 'capacity', 'weight'].some((key) => previous.input[key as keyof GoodsInput] !== checked[key as keyof GoodsInput])) {
+          throw new Error(`同一货号的货品名称、单价、箱规、容量和重量必须一致（与第 ${previous.row} 行冲突）`)
         }
         if (checked.image.kind === 'replace') {
           if (previous.input.image.kind === 'replace' && !Buffer.from(previous.input.image.data).equals(checked.image.data)) throw new Error(`同一货号的货品主图必须一致（与第 ${previous.imageRow} 行冲突）`)
@@ -176,22 +176,22 @@ export async function parseImport(buffer: Buffer, inspectorFactory: () => Import
 export async function importTemplateWorkbook(): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook()
   const sheet = workbook.addWorksheet('货品数据', { views: [{ state: 'frozen', ySplit: 1 }] })
-  sheet.columns = IMPORT_FIELDS.map((field) => ({ header: field.label, key: field.key, width: 24 }))
+  sheet.columns = IMPORT_WRITABLE_FIELDS.map((field) => ({ header: field.label, key: field.key, width: 24 }))
   sheet.getRow(1).font = { bold: true }
-  for (const field of IMPORT_FIELDS) {
+  for (const field of IMPORT_WRITABLE_FIELDS) {
     const column = sheet.getColumn(field.key)
     if (!NUMERIC_FIELDS.has(field.key)) column.numFmt = '@'
     else if (isMeasurementField(field.key)) column.numFmt = '0.####'
-    else column.numFmt = field.key === 'colorStock' ? '0' : '0.00'
+    else column.numFmt = ['colorStock', 'capacity'].includes(field.key) ? '0' : '0.00'
   }
   const instructions = workbook.addWorksheet('填写说明')
   instructions.getColumn(1).width = 115
   for (const text of [
     '在「货品数据」工作表填写，一行代表一种颜色；同一货号的多种颜色分行填写。',
     '必填：货号、颜色编码；新增颜色填写颜色色值（#RRGGBB）或提供颜色缩略图自动提色。货号和颜色编码按文本填写以保留前导零。',
-    '同一货号的货品名称、单价、体积、重量必须一致；颜色编码在全库内唯一。',
-    '匹配已有记录时，空白字段或未提供的列保留原值；填写 0 可将数值更新为零。新增货品数值、颜色库存留空默认为 0，新增颜色单价、体积、重量留空继承货品值。',
-    '单价为元（最多 2 位小数）；体积为 cm³、重量为 g（最多 4 位小数）；库存为非负整数。',
+    '同一货号的货品名称、单价、箱规、容量、重量必须一致；颜色编码在全库内唯一。',
+    '匹配已有记录时，空白字段或未提供的列保留原值；填写 0 可将数值更新为零。新增货品数值、颜色库存留空默认为 0，新增颜色单价、重量留空继承货品值。',
+    '箱规按 长*宽*高 填写，例如 75*44*74，尺寸单位 cm、最多 4 位小数；体积由箱规自动计算（m³，最多 4 位小数），无需填写。容量为每箱可装的货品个数，填非负整数，0 表示未设置；所需箱数按总库存除以容量向上取整。重量单位为 g（最多 4 位小数），库存为非负整数。',
     '图片：插入浮动图片，将左上角放在对应数据行的「货品主图」或「颜色缩略图」列内，每格一张。暂不支持置于单元格的图片、图片公式、路径和链接。',
     '同货号主图只需一行放图；多行放图时内容必须一致。空白图片保留原图，相同内容跳过；不能通过导入删除图片。支持 PNG、JPG、WebP、GIF，单张不超过 10 MB、4000 万像素，每批图片总大小不超过 80 MB。',
     '显式色值和名称优先；未填写且来源为自动时，随颜色图提取中央主色、匹配名称，手动来源保留。导出的图片是缩略图，回导不恢复原始分辨率。',
