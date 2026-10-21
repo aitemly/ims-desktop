@@ -306,7 +306,10 @@ async function main() {
     const title = (value) => `${(value / 100n).toLocaleString('zh-CN')}.${(value % 100n).toString().padStart(2, '0')} 元`
     const displayed = () => evaluate(() => document.querySelector('.overview-value strong').title)
     assert.equal(await displayed(), title(cents))
-    assert.equal(await evaluate(() => document.querySelectorAll('.overview-card').length), 5)
+    assert.equal(await evaluate(() => document.querySelectorAll('.overview-card').length), 3)
+    const merged = await evaluate(() => document.querySelector('.overview-card').textContent)
+    assert.ok(merged.includes(`${all.length.toLocaleString('zh-CN')}件货品`), merged)
+    assert.ok(merged.includes(`${all.reduce((sum, goods) => sum + goods.colors.length, 0).toLocaleString('zh-CN')}种颜色`), merged)
     await search('UI-0042')
     await idle()
     assert.equal(await displayed(), title(cents))

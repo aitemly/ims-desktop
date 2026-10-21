@@ -145,7 +145,7 @@ function listGoodsPage(database: DatabaseSync, value: unknown): GoodsPage {
     }
   }
   const overview = database.prepare(`
-    SELECT COUNT(*) AS total, COUNT(image_file) AS images,
+    SELECT COUNT(*) AS total,
       (SELECT COUNT(*) FROM goods_colors) AS colors,
       (SELECT COALESCE(SUM(stock), 0) FROM goods_colors) AS stock
     FROM goods

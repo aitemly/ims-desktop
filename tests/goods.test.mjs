@@ -1318,7 +1318,6 @@ test('paged queries have stable ordering, complete colors, global totals and rec
     const allGoods = await call('list')
     assert.deepEqual(pages[0].overview, {
       total: allGoods.length,
-      images: allGoods.filter((goods) => goods.imageUrl).length,
       colors: allGoods.reduce((sum, goods) => sum + goods.colors.length, 0),
       stock: allGoods.reduce((sum, goods) => sum + goods.stock, 0),
       totalValueCents: allGoods.flatMap((goods) => goods.colors).reduce((sum, color) => sum + BigInt(Math.round(color.unitPrice * 100)) * BigInt(color.stock), 0n).toString()

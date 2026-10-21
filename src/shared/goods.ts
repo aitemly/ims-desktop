@@ -81,7 +81,6 @@ export interface GoodsOverview {
   total: number
   stock: number
   colors: number
-  images: number
   totalValueCents: string
 }
 

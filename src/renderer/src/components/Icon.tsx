@@ -10,7 +10,6 @@ type IconName =
   | 'reset'
   | 'chevron'
   | 'image'
-  | 'layers'
   | 'check'
   | 'edit'
   | 'trash'
@@ -34,7 +33,6 @@ const paths: Record<IconName, string> = {
   reset: 'M3 10a9 9 0 1 1 2.64 8.36M3 3v7h7',
   chevron: 'm9 5 7 7-7 7',
   image: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 14 5-5 4 4 4-6 5 7M8 7h.01',
-  layers: 'm12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5',
   check: 'm5 12 4 4L19 6',
   edit: 'm16 3 5 5-12 12-6 1 1-6L16 3Zm-3 3 5 5',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
