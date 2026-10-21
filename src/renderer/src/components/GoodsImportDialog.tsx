@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { IMPORT_FIELDS, isImportImageField, importSummaryText, type ImportPreview, type ImportResult } from '../../../shared/goods-transfer'
+import { MEASUREMENT_DECIMALS } from '../../../shared/goods'
+import { IMPORT_FIELDS, isImportImageField, isMeasurementField, importSummaryText, type ImportPreview, type ImportResult } from '../../../shared/goods-transfer'
 import { Icon } from './Icon'
 
 interface Props { onClose: () => void; onImported: (result: ImportResult) => void }
 
 const ACTION_LABELS = { 'create-goods': '新增货品', 'create-color': '新增颜色', update: '更新', unchanged: '未变化（跳过）', invalid: '校验未通过' }
-function displayValue(value: string | number): string { return value === '' ? '（空）' : String(value) }
+function displayValue(value: string | number, field: string): string {
+  if (value === '') return '（空）'
+  return typeof value === 'number' && isMeasurementField(field) ? String(Number(value.toFixed(MEASUREMENT_DECIMALS))) : String(value)
+}
 function imagePreview(value: string | number, label: string) {
   return typeof value === 'string' && /^(data:image\/png;base64,|ims-image:\/\/local\/)/.test(value)
     ? <img className="import-image-preview" src={value} alt={label} loading="lazy" /> : <span>（无图）</span>
@@ -84,7 +88,7 @@ export function GoodsImportDialog({ onClose, onImported }: Props) {
                   {change && <small>{change.before ? '替换图片' : '新增图片'}</small>}
                 </td>
                 return <td key={column} className={change?.before !== null && change ? 'import-changed' : undefined}>
-                  {change && change.before !== null ? <><span className="import-old-value">{displayValue(change.before)}</span><span aria-label="更新为" className="import-change-arrow"> → </span><strong>{displayValue(value)}</strong></> : displayValue(value)}
+                  {change && change.before !== null ? <><span className="import-old-value">{displayValue(change.before, IMPORT_FIELDS[column].key)}</span><span aria-label="更新为" className="import-change-arrow"> → </span><strong>{displayValue(value, IMPORT_FIELDS[column].key)}</strong></> : displayValue(value, IMPORT_FIELDS[column].key)}
                 </td>
               })}
             </tr>)}</tbody></table></div>

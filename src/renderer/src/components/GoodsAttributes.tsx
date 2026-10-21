@@ -1,7 +1,7 @@
-import type { GoodsAttributes as Attributes } from '../../../shared/goods'
+import { MEASUREMENT_DECIMALS, type GoodsAttributes as Attributes } from '../../../shared/goods'
 
 const priceFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-const measurementFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 })
+const measurementFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: MEASUREMENT_DECIMALS })
 
 export function formatPrice(value: number): string {
   return priceFormat.format(value)

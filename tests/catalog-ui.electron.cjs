@@ -265,7 +265,7 @@ async function main() {
     const created = await handlers.get('goods:create')(null, {
       name: `测试货品 ${code}`, articleNumber: `UI-${code}`,
       image: index === 42 ? { kind: 'replace', extension: 'png', data: new Uint8Array(sampleImage) } : { kind: 'keep' },
-      unitPrice: 19.99, volume: 0.001234, weight: 0.125,
+      unitPrice: 19.99, volume: 0.0012, weight: 0.125,
       colors: ['红色', '绿色', '蓝色'].map((colorName, color) => ({
         code: `COLOR-${code}-${color}`, colorName,
         colorHex: ['#FF0000', '#00FF00', '#0000FF'][color], stock: index + color,
@@ -719,6 +719,71 @@ async function main() {
 
   window.setContentSize(1000, 700)
   await delay(80)
+
+  await check('add color action stays visible while new colors scroll into view', async () => {
+    async function colorLayout() {
+      return evaluate(() => {
+        const body = document.querySelector('.dialog-body')
+        const header = document.querySelector('.color-editor-header')
+        const button = header.querySelector('button')
+        const items = [...document.querySelectorAll('.color-editor-item')]
+        const input = items.at(-1)?.querySelector('[aria-label="颜色编码"]')
+        const bodyBox = body.getBoundingClientRect()
+        const headerBox = header.getBoundingClientRect()
+        const buttonBox = button.getBoundingClientRect()
+        const inputBox = input?.getBoundingClientRect()
+        return {
+          count: items.length,
+          position: getComputedStyle(header).position,
+          bodyTop: bodyBox.top,
+          bodyBottom: bodyBox.bottom,
+          headerTop: headerBox.top,
+          headerBottom: headerBox.bottom,
+          buttonTop: buttonBox.top,
+          buttonBottom: buttonBox.bottom,
+          inputTop: inputBox?.top ?? 0,
+          inputBottom: inputBox?.bottom ?? 0,
+          viewportBottom: window.innerHeight,
+          focused: input ? document.activeElement === input : false,
+          code: input?.value ?? '',
+          scrollTop: body.scrollTop
+        }
+      })
+    }
+    function assertActionVisible(state) {
+      assert.equal(state.position, 'sticky')
+      assert.ok(state.buttonTop >= state.bodyTop && state.buttonTop >= 0, JSON.stringify(state))
+      assert.ok(state.buttonBottom <= state.bodyBottom && state.buttonBottom <= state.viewportBottom, JSON.stringify(state))
+    }
+    await click('新增货品')
+    await setInput('input[placeholder="例如：BG-2026-001"]', 'STICKY-COLORS')
+    for (let index = 1; index <= 7; index++) {
+      if (index === 7) {
+        window.setContentSize(390, 700)
+        await delay(100)
+      }
+      assertActionVisible(await colorLayout())
+      await click('添加颜色')
+      await delay(350)
+      const state = await colorLayout()
+      assert.equal(state.count, index)
+      assertActionVisible(state)
+      assert.equal(state.focused, true)
+      assert.equal(state.code, `STICKY-COLORS-${String(index).padStart(3, '0')}`)
+      assert.ok(state.inputTop >= state.headerBottom - 1, JSON.stringify(state))
+      assert.ok(state.inputBottom <= state.bodyBottom + 1, JSON.stringify(state))
+      if (index > 1) {
+        assert.ok(state.scrollTop > 0, JSON.stringify(state))
+        assert.ok(Math.abs(state.headerTop - state.bodyTop) <= 1, JSON.stringify(state))
+      }
+      if (index === 6) await screenshot('goods-add-color-sticky')
+    }
+    await screenshot('goods-add-color-sticky-narrow')
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    window.setContentSize(1000, 700)
+    await delay(80)
+  })
+
   const ExcelJS = require('exceljs')
 
   await check('export selects across pages, restricts fields, previews before saving and preserves snapshots after cancel', async () => {
@@ -888,8 +953,8 @@ async function main() {
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.readFile(savePath)
     const sheet = workbook.getWorksheet('货品数据')
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.001234, 0.125, '000TEST-01', '红色', '#FF0000', null, 5])
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.001234, 0.125, '000TEST-02', '蓝色', '#0000FF', null, -1])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-01', '红色', '#FF0000', null, 5])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-02', '蓝色', '#0000FF', null, -1])
     openPath = join(artifacts, 'import-test.xlsx')
     await workbook.xlsx.writeFile(openPath)
     await click('选择 Excel 文件')
@@ -903,6 +968,10 @@ async function main() {
     await waitFor(() => document.querySelector('.transfer-summary')?.textContent.includes('校验通过'), 'import preview')
     assert.equal((await handlers.get('goods:list')(null)).some((item) => item.articleNumber === '000TEST'), false)
     assert.equal(await evaluate(() => document.querySelectorAll('.transfer-import-table tbody tr').length), 2)
+    const importPreviewCells = await evaluate(() => [...document.querySelectorAll('.transfer-import-table tbody td')].map((cell) => cell.textContent))
+    assert.ok(importPreviewCells.includes('0.0012'))
+    assert.ok(importPreviewCells.includes('0.125'))
+    assert.ok(!importPreviewCells.includes('0.1250'))
     await screenshot('import-preview')
     await click('确认导入 1 件货品')
     await waitFor(() => !document.querySelector('.transfer-dialog'), 'import confirmed')
@@ -923,9 +992,9 @@ async function main() {
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.readFile(join(artifacts, 'import-template.xlsx'))
     const sheet = workbook.getWorksheet('货品数据')
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.001234, 0.125, '000TEST-01', '深红色', '#CC0000', null, 9])
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.001234, 0.125, '000TEST-02', '蓝色', '#0000FF', null, 6])
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.001234, 0.125, '000TEST-03', '白色', '#FFFFFF', null, 2])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-01', '深红色', '#CC0000', null, 9])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-02', '蓝色', '#0000FF', null, 6])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-03', '白色', '#FFFFFF', null, 2])
     sheet.addRow(['IMPORT-NEW', '新增货品', null, 12, 2, 3, 'IMPORT-NEW-01', '黑色', '#000000', null, 1])
     openPath = join(artifacts, 'import-update.xlsx')
     await workbook.xlsx.writeFile(openPath)

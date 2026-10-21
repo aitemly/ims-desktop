@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs'
-import { EXPORT_FIELDS, type ExportField, type ExportFormat } from '../shared/goods-transfer'
+import { MEASUREMENT_DECIMALS } from '../shared/goods'
+import { EXPORT_FIELDS, isMeasurementField, type ExportField, type ExportFormat } from '../shared/goods-transfer'
 import { decoratePdfHtml, DEFAULT_PDF_OPTIONS, pdfExportTime, type PdfExportOptions } from '../shared/pdf-export'
 
 export type TransferCell = string | number
@@ -19,7 +20,8 @@ const escapeHtml = (value: string | number) => String(value).replace(/[&<>"']/g,
 export const fieldDefinition = (key: ExportField) => EXPORT_FIELDS.find((field) => field.key === key)!
 export const isImageField = (key: ExportField) => 'image' in fieldDefinition(key)
 const isDateField = (key: ExportField) => key === 'createdAt' || key === 'updatedAt'
-const numberFormat = (key: ExportField) => key === 'stock' || key === 'colorCount' ? '0' : '0.00'
+const decimalPlaces = (key: ExportField) => key === 'stock' || key === 'colorCount' ? 0 : isMeasurementField(key) ? MEASUREMENT_DECIMALS : 2
+const numberFormat = (key: ExportField) => isMeasurementField(key) ? `0.${'#'.repeat(MEASUREMENT_DECIMALS)}` : decimalPlaces(key) === 0 ? '0' : `0.${'0'.repeat(decimalPlaces(key))}`
 const pad = (value: number) => String(value).padStart(2, '0')
 const workbookPalette = {
   header: 'EDF1F5', text: '334155', line: 'E2E8F0', headerLine: 'CBD5E1', stripe: 'F8FAFC', white: 'FFFFFF'
@@ -54,7 +56,8 @@ function displayCell(value: TransferCell, field: ExportField): string {
     const [year, month, day, hour, minute, second] = localDateParts(new Date(value))
     return `${year}/${month}/${day} ${hour}:${minute}:${second}`
   }
-  return typeof value === 'number' ? value.toFixed(numberFormat(field) === '0' ? 0 : 2) : value
+  if (typeof value !== 'number') return value
+  return isMeasurementField(field) ? String(Number(value.toFixed(MEASUREMENT_DECIMALS))) : value.toFixed(decimalPlaces(field))
 }
 
 function workbookCell(value: TransferCell, field: ExportField): ExcelJS.CellValue {

@@ -30,8 +30,8 @@ const CLIPBOARD_MIME_EXTENSIONS: Record<string, string> = {
 }
 const ATTRIBUTE_FIELDS = [
   { key: 'unitPrice', label: '单价（元）', step: '0.01', max: Number.MAX_SAFE_INTEGER / 100 },
-  { key: 'volume', label: '体积（cm³）', step: '0.001', max: Number.MAX_SAFE_INTEGER },
-  { key: 'weight', label: '重量（g）', step: '0.001', max: Number.MAX_SAFE_INTEGER }
+  { key: 'volume', label: '体积（cm³）', step: '0.0001', max: Number.MAX_SAFE_INTEGER },
+  { key: 'weight', label: '重量（g）', step: '0.0001', max: Number.MAX_SAFE_INTEGER }
 ] as const
 
 function fileExtension(file: File): string {
