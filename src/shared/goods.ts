@@ -81,6 +81,10 @@ export interface GoodsOverview {
   total: number
   stock: number
   colors: number
+  /** Cubic meters occupied by stock; null when no goods configures capacity. */
+  stockVolume: number | null
+  /** Cartons needed for the stock; null when no goods configures capacity. */
+  stockCartons: number | null
   totalValueCents: string
 }
 

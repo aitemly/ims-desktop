@@ -1316,10 +1316,14 @@ test('paged queries have stable ordering, complete colors, global totals and rec
     assert.equal(pages[0].items[0].stock, created.at(-1).stock)
 
     const allGoods = await call('list')
+    const withCapacity = allGoods.filter((goods) => goods.capacity > 0)
+    const cartonsOf = (goods) => Math.ceil(goods.stock / goods.capacity)
     assert.deepEqual(pages[0].overview, {
       total: allGoods.length,
       colors: allGoods.reduce((sum, goods) => sum + goods.colors.length, 0),
       stock: allGoods.reduce((sum, goods) => sum + goods.stock, 0),
+      stockVolume: withCapacity.length > 0 ? Number(withCapacity.reduce((sum, goods) => sum + cartonsOf(goods) * goods.volume, 0).toFixed(4)) : null,
+      stockCartons: withCapacity.length > 0 ? withCapacity.reduce((sum, goods) => sum + cartonsOf(goods), 0) : null,
       totalValueCents: allGoods.flatMap((goods) => goods.colors).reduce((sum, color) => sum + BigInt(Math.round(color.unitPrice * 100)) * BigInt(color.stock), 0n).toString()
     })
     await call('remove', created[0].id)

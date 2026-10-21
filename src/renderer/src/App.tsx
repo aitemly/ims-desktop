@@ -44,7 +44,7 @@ function App() {
   const { keyword, viewMode, pageSize } = query
   const goods = data?.items ?? []
   const total = data?.total ?? 0
-  const overview = data?.overview ?? { total: 0, stock: 0, colors: 0, totalValueCents: '0' }
+  const overview = data?.overview ?? { total: 0, stock: 0, colors: 0, stockVolume: null, stockCartons: null, totalValueCents: '0' }
   const loading = data?.query !== query && failure?.query !== query
   const loadError = failure?.query === query ? failure.message : null
   const error = mutationError ?? loadError
@@ -291,8 +291,12 @@ function App() {
             <article className="overview-card">
               <div>
                 <p>库存总数</p>
-                <strong>{overviewUnavailable ? '—' : overview.stock.toLocaleString('zh-CN')}<span>件库存</span></strong>
-                <small>全部货品的颜色库存合计</small>
+                <strong>
+                  {overviewUnavailable ? '—' : overview.stock.toLocaleString('zh-CN')}<span>件库存</span>
+                  {overviewUnavailable || overview.stockVolume === null ? '—' : overview.stockVolume.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}<span>m³</span>
+                  {overviewUnavailable || overview.stockCartons === null ? '—' : overview.stockCartons.toLocaleString('zh-CN')}<span>箱</span>
+                </strong>
+                <small>全部货品的颜色库存合计，及按容量折算的占用体积与箱数</small>
               </div>
               <span className="stat-icon purple"><Icon name="grid" /></span>
             </article>

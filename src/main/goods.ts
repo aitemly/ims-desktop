@@ -5,6 +5,7 @@ import {
   GOODS_IMAGE_EXTENSIONS,
   GOODS_IMAGE_MAX_BYTES,
   MEASUREMENT_DECIMALS,
+  cartonsForStock,
   normalizeCartonSize,
   volumeFromCartonSize,
   type Goods,
@@ -149,7 +150,24 @@ function listGoodsPage(database: DatabaseSync, value: unknown): GoodsPage {
       (SELECT COUNT(*) FROM goods_colors) AS colors,
       (SELECT COALESCE(SUM(stock), 0) FROM goods_colors) AS stock
     FROM goods
-  `).get() as unknown as Omit<GoodsOverview, 'totalValueCents'>
+  `).get() as unknown as Omit<GoodsOverview, 'totalValueCents' | 'stockVolume' | 'stockCartons'>
+  const packaging = database.prepare(`
+    SELECT volume, capacity,
+      (SELECT COALESCE(SUM(stock), 0) FROM goods_colors WHERE goods_id = goods.id) AS stock
+    FROM goods WHERE capacity > 0
+  `).all() as unknown as Array<{ volume: number, capacity: number, stock: number }>
+  let stockVolume: number | null = null
+  let stockCartons: number | null = null
+  if (packaging.length > 0) {
+    stockVolume = 0
+    stockCartons = 0
+    for (const row of packaging) {
+      const cartons = cartonsForStock(row.stock, row.capacity) ?? 0
+      stockCartons += cartons
+      stockVolume += cartons * row.volume
+    }
+    stockVolume = Number(stockVolume.toFixed(MEASUREMENT_DECIMALS))
+  }
   // Individual prices and stocks are valid integers, but their products and
   // catalog sum can exceed both JavaScript's safe range and SQLite's int64.
   const valuation = database.prepare('SELECT unit_price_cents, stock FROM goods_colors')
@@ -158,7 +176,7 @@ function listGoodsPage(database: DatabaseSync, value: unknown): GoodsPage {
   for (const row of valuation.iterate()) totalValueCents += (row.unit_price_cents as bigint) * (row.stock as bigint)
   return {
     items: rows.map((row) => toGoods(row, colorsByGoods.get(row.id) ?? [])),
-    total, page, pageSize, overview: { ...overview, totalValueCents: totalValueCents.toString() }
+    total, page, pageSize, overview: { ...overview, stockVolume, stockCartons, totalValueCents: totalValueCents.toString() }
   }
 }
 
