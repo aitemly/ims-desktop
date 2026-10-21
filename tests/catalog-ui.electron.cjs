@@ -815,7 +815,8 @@ async function main() {
     await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
     assert.doesNotMatch(await evaluate(() => document.querySelector('.color-table').textContent), /箱规|体积/)
     await screenshot('goods-packaging-table')
-    await click('库存')
+    await evaluate(() => [...document.querySelectorAll('[data-goods-id] .col-actions button')]
+      .find((button) => button.textContent.trim() === '库存').click())
     await setInput('.stock-field input', '24')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="库存所需箱数"]').textContent), '2')
     await click('保存库存')
@@ -1629,6 +1630,62 @@ async function main() {
     await idle()
     window.setContentSize(1000, 700)
     await delay(80)
+  })
+
+  await check('sortable headers order the catalog by article number, stock, price and update time', async () => {
+    const database = databaseModule.getDatabase()
+    const articles = async () => evaluate(() => [...document.querySelectorAll('[data-goods-id] .cell-article')].map((node) => node.textContent.trim()))
+    const sortState = async (name) => evaluate((name) => {
+      const cell = [...document.querySelectorAll('.goods-table > thead th')].find((cell) => cell.textContent.includes(name))
+      return cell ? cell.getAttribute('aria-sort') : null
+    }, name)
+    const clickSort = async (name) => {
+      await evaluate((name) => {
+        const cell = [...document.querySelectorAll('.goods-table > thead th')].find((cell) => cell.textContent.includes(name))
+        const button = cell?.querySelector('button')
+        if (!button) throw new Error(`Sortable header unavailable: ${name}`)
+        button.click()
+      }, name)
+      await delay(150)
+      await idle()
+    }
+    // The seeded catalog shares one update timestamp, so the id tiebreaker decides the order.
+    const expected = (expression, direction) => database.prepare(
+      `SELECT g.article_number FROM goods g WHERE instr(lower(g.article_number), 'ui-0') > 0 ORDER BY ${expression} ${direction}, g.id ${direction}`
+    ).all().map((row) => row.article_number)
+    const stockExpression = '(SELECT COALESCE(SUM(stock), 0) FROM goods_colors WHERE goods_id = g.id)'
+    // Restrict the catalog to the seeded goods so other scenarios cannot change the rows.
+    await search('UI-0')
+    await idle()
+    assert.equal(await sortState('货号'), 'none')
+    await clickSort('货号')
+    assert.equal(await sortState('货号'), 'ascending')
+    assert.deepEqual(await articles(), expected('g.article_number COLLATE NOCASE', 'ASC').slice(0, 100))
+    assert.deepEqual(requests[requests.length - 1].sort, { field: 'articleNumber', order: 'asc' })
+    await clickSort('货号')
+    assert.equal(await sortState('货号'), 'descending')
+    assert.deepEqual(await articles(), expected('g.article_number COLLATE NOCASE', 'DESC').slice(0, 100))
+    assert.deepEqual(requests[requests.length - 1].sort, { field: 'articleNumber', order: 'desc' })
+    await clickSort('库存')
+    assert.equal(await sortState('库存'), 'ascending')
+    assert.equal(await sortState('货号'), 'none')
+    assert.deepEqual(await articles(), expected(stockExpression, 'ASC').slice(0, 100))
+    await clickSort('单价')
+    assert.deepEqual(await articles(), expected('g.unit_price_cents', 'ASC').slice(0, 100))
+    await clickSort('更新时间')
+    assert.equal(await sortState('更新时间'), 'ascending')
+    assert.deepEqual(await articles(), expected('g.updated_at', 'ASC').slice(0, 100))
+    await clickSort('更新时间')
+    assert.equal(await sortState('更新时间'), 'descending')
+    assert.deepEqual(await articles(), expected('g.updated_at', 'DESC').slice(0, 100))
+    assert.deepEqual(requests[requests.length - 1].sort, { field: 'updatedAt', order: 'desc' })
+    await screenshot('goods-sorted')
+    // A third click clears the sort and restores the default newest-first order.
+    await clickSort('更新时间')
+    assert.equal(await sortState('更新时间'), 'none')
+    assert.deepEqual(await articles(), expected('g.updated_at', 'DESC').slice(0, 100))
+    await search('')
+    await idle()
   })
 
   assert.deepEqual(rendererErrors, [])

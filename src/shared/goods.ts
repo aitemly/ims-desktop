@@ -71,10 +71,20 @@ export type GoodsUndoResult =
   | { ok: true; summary: string }
   | { ok: false; message: string }
 
+export type GoodsSortField = 'articleNumber' | 'stock' | 'unitPrice' | 'updatedAt'
+
+export type GoodsSortOrder = 'asc' | 'desc'
+
+export interface GoodsSort {
+  field: GoodsSortField
+  order: GoodsSortOrder
+}
+
 export interface GoodsPageQuery {
   page: number
   pageSize: number
   keyword?: string
+  sort?: GoodsSort
 }
 
 export interface GoodsOverview {

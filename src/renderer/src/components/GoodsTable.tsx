@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
-import { cartonsForStock, type Goods } from '../../../shared/goods'
+import { cartonsForStock, type Goods, type GoodsSort, type GoodsSortField } from '../../../shared/goods'
 import { ColorSwatch, GoodsThumb } from './GoodsVisuals'
 import { Icon } from './Icon'
 import { formatMeasurement, formatPrice } from './GoodsAttributes'
@@ -14,6 +14,8 @@ interface GoodsTableProps {
   onDeleteMany: (goods: Goods[]) => Promise<void>
   deleting?: boolean
   onSelectionCountChange?: (count: number) => void
+  sort?: GoodsSort | null
+  onSortChange?: (sort: GoodsSort | null) => void
 }
 
 const SUMMARY_SWATCH_LIMIT = 6
@@ -26,10 +28,38 @@ function formatTime(value: string): string {
   return new Date(value).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
 }
 
-export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMany, deleting = false, onSelectionCountChange }: GoodsTableProps) {
+export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMany, deleting = false, onSelectionCountChange, sort = null, onSortChange }: GoodsTableProps) {
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(new Set())
   const { tableRef, selected, menu, setMenu, tableEvents } = useGoodsSelection(goods, deleting)
   const closeMenu = useCallback(() => setMenu(null), [setMenu])
+
+  function sortIcon(field: GoodsSortField): 'sort' | 'arrowUp' | 'arrowDown' {
+    if (sort?.field !== field) return 'sort'
+    return sort.order === 'asc' ? 'arrowUp' : 'arrowDown'
+  }
+
+  function ariaSort(field: GoodsSortField): 'ascending' | 'descending' | 'none' {
+    if (sort?.field !== field) return 'none'
+    return sort.order === 'asc' ? 'ascending' : 'descending'
+  }
+
+  function toggleSort(field: GoodsSortField) {
+    if (!onSortChange) return
+    if (sort?.field !== field) {
+      onSortChange({ field, order: 'asc' })
+      return
+    }
+    if (sort.order === 'asc') {
+      onSortChange({ field, order: 'desc' })
+      return
+    }
+    onSortChange(null)
+  }
+
+  function sortLabel(name: string, field: GoodsSortField): string {
+    if (sort?.field !== field) return `按${name}排序`
+    return sort.order === 'asc' ? `${name}，当前升序，切换为降序` : `${name}，当前降序，取消排序`
+  }
 
   useEffect(() => {
     onSelectionCountChange?.(selected.size)
@@ -54,17 +84,37 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
           <tr>
             <th className="col-toggle" aria-label="展开" />
             <th className="col-image">主图</th>
-            <th>货号</th>
+            <th aria-sort={ariaSort('articleNumber')}>
+              <button type="button" className="sort-button" aria-label={sortLabel('货号', 'articleNumber')} onClick={() => toggleSort('articleNumber')}>
+                <span>货号</span>
+                <Icon name={sortIcon('articleNumber')} className="sort-icon" />
+              </button>
+            </th>
             <th>货品名称</th>
             <th>颜色</th>
-            <th className="numeric">库存</th>
-            <th className="numeric">单价（元）</th>
+            <th className="numeric" aria-sort={ariaSort('stock')}>
+              <button type="button" className="sort-button" aria-label={sortLabel('库存', 'stock')} onClick={() => toggleSort('stock')}>
+                <span>库存</span>
+                <Icon name={sortIcon('stock')} className="sort-icon" />
+              </button>
+            </th>
+            <th className="numeric" aria-sort={ariaSort('unitPrice')}>
+              <button type="button" className="sort-button" aria-label={sortLabel('单价（元）', 'unitPrice')} onClick={() => toggleSort('unitPrice')}>
+                <span>单价（元）</span>
+                <Icon name={sortIcon('unitPrice')} className="sort-icon" />
+              </button>
+            </th>
             <th>箱规（cm）</th>
             <th className="numeric">单箱体积（m³）</th>
             <th className="numeric">容量（个/箱）</th>
             <th className="numeric">所需箱数（箱）</th>
             <th className="numeric">重量（g）</th>
-            <th>更新时间</th>
+            <th aria-sort={ariaSort('updatedAt')}>
+              <button type="button" className="sort-button" aria-label={sortLabel('更新时间', 'updatedAt')} onClick={() => toggleSort('updatedAt')}>
+                <span>更新时间</span>
+                <Icon name={sortIcon('updatedAt')} className="sort-icon" />
+              </button>
+            </th>
             <th className="col-actions">操作</th>
           </tr>
         </thead>

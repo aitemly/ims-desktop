@@ -1914,3 +1914,44 @@ test('carton counts use total goods stock, round up, handle unset capacity and f
   assert.equal(exportValue((await call('list')).find((goods) => goods.id === created.goods.id), undefined, 'cartonCount'), 2)
   await call('remove', created.goods.id)
 })
+
+test('catalog sorting orders goods by article number, stock, unit price and update time', async () => {
+  const database = databaseModule.getDatabase()
+  const samples = [
+    { articleNumber: 'SORT-A', unitPrice: 30, stock: 5, updatedAt: '2026-03-01T10:00:00.000Z' },
+    { articleNumber: 'SORT-B', unitPrice: 10, stock: 20, updatedAt: '2026-01-01T10:00:00.000Z' },
+    { articleNumber: 'SORT-C', unitPrice: 20, stock: 10, updatedAt: '2026-02-01T10:00:00.000Z' }
+  ]
+  for (const sample of samples) {
+    await call('create', input(sample.articleNumber, {
+      name: '排序样品',
+      unitPrice: sample.unitPrice,
+      colors: [{ code: `${sample.articleNumber}-01`, colorName: '绿色', colorHex: '#28876C', stock: sample.stock }]
+    }))
+    database.prepare('UPDATE goods SET updated_at = ? WHERE article_number = ?').run(sample.updatedAt, sample.articleNumber)
+  }
+  const page = (sort) => call('list-page', { page: 1, pageSize: 10, keyword: 'SORT-', sort })
+  const numbers = (result) => result.items.map((goods) => goods.articleNumber)
+  assert.deepEqual(numbers(await page({ field: 'articleNumber', order: 'asc' })), ['SORT-A', 'SORT-B', 'SORT-C'])
+  assert.deepEqual(numbers(await page({ field: 'articleNumber', order: 'desc' })), ['SORT-C', 'SORT-B', 'SORT-A'])
+  assert.deepEqual(numbers(await page({ field: 'stock', order: 'asc' })), ['SORT-A', 'SORT-C', 'SORT-B'])
+  assert.deepEqual(numbers(await page({ field: 'stock', order: 'desc' })), ['SORT-B', 'SORT-C', 'SORT-A'])
+  assert.deepEqual(numbers(await page({ field: 'unitPrice', order: 'asc' })), ['SORT-B', 'SORT-C', 'SORT-A'])
+  assert.deepEqual(numbers(await page({ field: 'unitPrice', order: 'desc' })), ['SORT-A', 'SORT-C', 'SORT-B'])
+  assert.deepEqual(numbers(await page({ field: 'updatedAt', order: 'asc' })), ['SORT-B', 'SORT-C', 'SORT-A'])
+  assert.deepEqual(numbers(await page({ field: 'updatedAt', order: 'desc' })), ['SORT-A', 'SORT-C', 'SORT-B'])
+  // An unknown field or order falls back to the default newest-first order.
+  assert.deepEqual(numbers(await page({ field: 'name', order: 'asc' })), ['SORT-A', 'SORT-C', 'SORT-B'])
+  assert.deepEqual(numbers(await page({ field: 'stock', order: 'sideways' })), ['SORT-A', 'SORT-C', 'SORT-B'])
+  // Inherited object names must not reach the SQL either.
+  assert.deepEqual(numbers(await page({ field: 'toString', order: 'asc' })), ['SORT-A', 'SORT-C', 'SORT-B'])
+  // Sorting spans the whole catalog, so pages keep the requested order.
+  const first = await call('list-page', { page: 1, pageSize: 2, keyword: 'SORT-', sort: { field: 'articleNumber', order: 'asc' } })
+  const second = await call('list-page', { page: 2, pageSize: 2, keyword: 'SORT-', sort: { field: 'articleNumber', order: 'asc' } })
+  assert.equal(first.total, 3)
+  assert.deepEqual(numbers(first), ['SORT-A', 'SORT-B'])
+  assert.deepEqual(numbers(second), ['SORT-C'])
+  for (const sample of samples) {
+    await call('remove', database.prepare('SELECT id FROM goods WHERE article_number = ?').get(sample.articleNumber).id)
+  }
+})

@@ -15,6 +15,8 @@ import {
   type GoodsMutationResult,
   type GoodsOverview,
   type GoodsPage,
+  type GoodsSort,
+  type GoodsSortField,
   type Color,
   type ColorInput,
   type ColorHexSource,
@@ -112,8 +114,32 @@ export function listGoods(database: DatabaseSync): Goods[] {
   return goodsRows.map((row) => toGoods(row, colorsByGoods.get(row.id) ?? []))
 }
 
+// Sort expressions are fixed SQL, never user input; the request only picks one of them.
+const GOODS_SORT_EXPRESSIONS: Record<GoodsSortField, string> = {
+  articleNumber: 'article_number COLLATE NOCASE',
+  stock: '(SELECT COALESCE(SUM(stock), 0) FROM goods_colors WHERE goods_id = goods.id)',
+  unitPrice: 'unit_price_cents',
+  updatedAt: 'updated_at'
+}
+
+function parseGoodsSort(value: unknown): GoodsSort | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { field, order } = value as { field?: unknown; order?: unknown }
+  // hasOwn keeps inherited names such as "toString" out of the SQL.
+  if (typeof field !== 'string' || !Object.hasOwn(GOODS_SORT_EXPRESSIONS, field)) return null
+  if (order !== 'asc' && order !== 'desc') return null
+  return { field: field as GoodsSortField, order }
+}
+
+function goodsOrderBy(sort: GoodsSort | null): string {
+  if (!sort) return 'updated_at DESC, id DESC'
+  const direction = sort.order === 'asc' ? 'ASC' : 'DESC'
+  // The id tiebreaker keeps paging stable when several goods share a sort value.
+  return `${GOODS_SORT_EXPRESSIONS[sort.field]} ${direction}, id ${direction}`
+}
+
 function listGoodsPage(database: DatabaseSync, value: unknown): GoodsPage {
-  const query = value as Partial<{ page: unknown; pageSize: unknown; keyword: unknown }> | null
+  const query = value as Partial<{ page: unknown; pageSize: unknown; keyword: unknown; sort: unknown }> | null
   const requestedPage = requireId(query?.page, '页码')
   const pageSize = requireId(query?.pageSize, '每页条数')
   if (pageSize > 100) {
@@ -131,7 +157,7 @@ function listGoodsPage(database: DatabaseSync, value: unknown): GoodsPage {
     .get(...parameters) as { total: number }
   const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / pageSize)))
   const rows = database.prepare(
-    `SELECT ${GOODS_COLUMNS} FROM goods ${where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`
+    `SELECT ${GOODS_COLUMNS} FROM goods ${where} ORDER BY ${goodsOrderBy(parseGoodsSort(query?.sort))} LIMIT ? OFFSET ?`
   ).all(...parameters, pageSize, (page - 1) * pageSize) as unknown as GoodsRow[]
   const colorsByGoods = new Map<number, Color[]>()
   if (rows.length > 0) {
