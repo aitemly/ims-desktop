@@ -719,6 +719,71 @@ async function main() {
 
   window.setContentSize(1000, 700)
   await delay(80)
+
+  await check('add color action stays visible while new colors scroll into view', async () => {
+    async function colorLayout() {
+      return evaluate(() => {
+        const body = document.querySelector('.dialog-body')
+        const header = document.querySelector('.color-editor-header')
+        const button = header.querySelector('button')
+        const items = [...document.querySelectorAll('.color-editor-item')]
+        const input = items.at(-1)?.querySelector('[aria-label="颜色编码"]')
+        const bodyBox = body.getBoundingClientRect()
+        const headerBox = header.getBoundingClientRect()
+        const buttonBox = button.getBoundingClientRect()
+        const inputBox = input?.getBoundingClientRect()
+        return {
+          count: items.length,
+          position: getComputedStyle(header).position,
+          bodyTop: bodyBox.top,
+          bodyBottom: bodyBox.bottom,
+          headerTop: headerBox.top,
+          headerBottom: headerBox.bottom,
+          buttonTop: buttonBox.top,
+          buttonBottom: buttonBox.bottom,
+          inputTop: inputBox?.top ?? 0,
+          inputBottom: inputBox?.bottom ?? 0,
+          viewportBottom: window.innerHeight,
+          focused: input ? document.activeElement === input : false,
+          code: input?.value ?? '',
+          scrollTop: body.scrollTop
+        }
+      })
+    }
+    function assertActionVisible(state) {
+      assert.equal(state.position, 'sticky')
+      assert.ok(state.buttonTop >= state.bodyTop && state.buttonTop >= 0, JSON.stringify(state))
+      assert.ok(state.buttonBottom <= state.bodyBottom && state.buttonBottom <= state.viewportBottom, JSON.stringify(state))
+    }
+    await click('新增货品')
+    await setInput('input[placeholder="例如：BG-2026-001"]', 'STICKY-COLORS')
+    for (let index = 1; index <= 7; index++) {
+      if (index === 7) {
+        window.setContentSize(390, 700)
+        await delay(100)
+      }
+      assertActionVisible(await colorLayout())
+      await click('添加颜色')
+      await delay(350)
+      const state = await colorLayout()
+      assert.equal(state.count, index)
+      assertActionVisible(state)
+      assert.equal(state.focused, true)
+      assert.equal(state.code, `STICKY-COLORS-${String(index).padStart(3, '0')}`)
+      assert.ok(state.inputTop >= state.headerBottom - 1, JSON.stringify(state))
+      assert.ok(state.inputBottom <= state.bodyBottom + 1, JSON.stringify(state))
+      if (index > 1) {
+        assert.ok(state.scrollTop > 0, JSON.stringify(state))
+        assert.ok(Math.abs(state.headerTop - state.bodyTop) <= 1, JSON.stringify(state))
+      }
+      if (index === 6) await screenshot('goods-add-color-sticky')
+    }
+    await screenshot('goods-add-color-sticky-narrow')
+    await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    window.setContentSize(1000, 700)
+    await delay(80)
+  })
+
   const ExcelJS = require('exceljs')
 
   await check('export selects across pages, restricts fields, previews before saving and preserves snapshots after cancel', async () => {
