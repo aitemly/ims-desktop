@@ -1,4 +1,5 @@
 import type { Color, Goods } from './goods'
+import type { PdfExportOptions } from './pdf-export'
 
 export type ExportDimension = 'goods' | 'color'
 export type ExportFormat = 'xlsx' | 'pdf'
@@ -69,7 +70,7 @@ export interface ImportPreview {
 }
 export interface GoodsTransferBridge {
   prepareExport(request: ExportRequest): Promise<TransferResult<ExportPreview>>
-  saveExport(token: string): Promise<TransferResult<{ canceled: boolean; filePath?: string }>>
+  saveExport(token: string, pdfOptions?: PdfExportOptions): Promise<TransferResult<{ canceled: boolean; filePath?: string }>>
   importTemplate(): Promise<TransferResult<{ canceled: boolean; filePath?: string }>>
   previewImport(): Promise<TransferResult<ImportPreview | null>>
   confirmImport(token: string): Promise<TransferResult<ImportResult>>

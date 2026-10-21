@@ -2251,6 +2251,14 @@ input::placeholder {
 .transfer-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 16px 24px; gap: 12px; }
 .transfer-summary { color: var(--text-muted); font-size: 12px; line-height: 1.7; margin: 0; overflow-wrap: anywhere; }
 .transfer-preview iframe { width: 100%; flex: 1; min-height: 120px; border: 1px solid var(--border); border-radius: 8px; background: white; }
+.pdf-export-settings { margin: 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
+.pdf-export-settings legend { padding: 0 6px; font-size: 12px; color: var(--text-muted); }
+.pdf-export-options { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
+.pdf-export-text { display: flex; align-items: center; gap: 8px; font-size: 12px; flex: 1 1 230px; min-width: 0; white-space: nowrap; }
+.pdf-export-text input { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
+.pdf-export-text input:disabled { opacity: .5; }
+.pdf-watermark-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.pdf-export-settings .transfer-hint { margin: 8px 0 0; font-size: 11px; }
 .import-body { flex: 1; min-height: 0; overflow: auto; padding: 24px 26px; display: flex; flex-direction: column; gap: 16px; }
 .import-instructions { border: 1px solid var(--border); border-radius: 8px; padding: 18px; }
 .import-instructions .button { margin: 3px 8px 0 0; }

@@ -27,7 +27,7 @@ contextBridge.exposeInMainWorld('goodsApi', goodsApi)
 
 const goodsTransferApi: GoodsTransferBridge = {
   prepareExport: (request) => ipcRenderer.invoke(TRANSFER_CHANNELS.prepareExport, request),
-  saveExport: (token) => ipcRenderer.invoke(TRANSFER_CHANNELS.saveExport, token),
+  saveExport: (token, pdfOptions) => ipcRenderer.invoke(TRANSFER_CHANNELS.saveExport, token, pdfOptions),
   importTemplate: () => ipcRenderer.invoke(TRANSFER_CHANNELS.importTemplate),
   previewImport: () => ipcRenderer.invoke(TRANSFER_CHANNELS.previewImport),
   confirmImport: (token) => ipcRenderer.invoke(TRANSFER_CHANNELS.confirmImport, token)

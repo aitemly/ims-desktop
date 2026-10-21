@@ -12,6 +12,7 @@ import { getDatabase } from './database'
 import { importGoodsBatch, listGoods } from './goods'
 import { importTemplateWorkbook, parseImport } from './goods-import'
 import { documentHtml, documentWorkbook, exportFileBaseName, isImageField, type ExportDocument } from './goods-transfer-document'
+import { decoratePdfHtml, normalizePdfOptions, pdfExportTime, type PdfExportOptions } from '../shared/pdf-export'
 
 type Snapshot = { owner: number; expires: number } & (
   | { kind: 'export'; document: ExportDocument; html: string }
@@ -114,7 +115,8 @@ export async function prepareExportDocument(value: ExportRequest): Promise<{ doc
     cardTitles: request.format === 'pdf' ? records.map(({ item, color }) =>
       [item.articleNumber, color?.code, color?.colorName].filter((value) => value?.trim()).join(' · ')
     ) : undefined,
-    title: request.dimension === 'goods' ? '货品资料' : '颜色明细'
+    title: request.dimension === 'goods' ? '货品资料' : '颜色明细',
+    exportedAt: request.format === 'pdf' ? pdfExportTime() : undefined
   }
   return { document, html: documentHtml(document), goodsCount: goods.length }
 }
@@ -131,7 +133,17 @@ export async function printDocumentPdf(html: string): Promise<Buffer> {
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     await window.loadFile(htmlPath)
     await window.webContents.executeJavaScript(`Promise.all([document.fonts.ready, ...Array.from(document.images, image => image.decode().catch(() => {}))]).then(() => undefined)`)
-    return Buffer.from(await window.webContents.printToPDF({ printBackground: true, pageSize: 'A4', preferCSSPageSize: true }))
+    const templates = await window.webContents.executeJavaScript(`({
+      header: document.querySelector('.pdf-header')?.outerHTML,
+      footer: document.querySelector('.pdf-footer')?.outerHTML
+    })`) as { header?: string; footer?: string }
+    return Buffer.from(await window.webContents.printToPDF({
+      printBackground: true, pageSize: 'A4', preferCSSPageSize: true,
+      displayHeaderFooter: !!templates.header,
+      headerTemplate: templates.header ?? '',
+      footerTemplate: '<style>.pdf-preview-only{display:none}</style>' + (templates.footer ?? ''),
+      margins: { top: 22 / 25.4, bottom: 20 / 25.4, left: 12 / 25.4, right: 12 / 25.4 }
+    }))
   } finally {
     try { if (window && !window.isDestroyed()) window.destroy() } finally {
       await rm(directory, { recursive: true, force: true })
@@ -157,11 +169,13 @@ export function registerGoodsTransferHandlers(): void {
     const token = remember(event.sender.id, { kind: 'export', document: prepared.document, html: prepared.html })
     return { token, html: prepared.html, goodsCount: prepared.goodsCount, rowCount: prepared.document.rows.length }
   }))
-  ipcMain.handle(TRANSFER_CHANNELS.saveExport, (event, token: string) => result(async () => {
+  ipcMain.handle(TRANSFER_CHANNELS.saveExport, (event, token: string, pdfOptions?: PdfExportOptions) => result(async () => {
     const snapshot = recall(token, event.sender.id, 'export')
     if (snapshot.kind !== 'export') throw new Error('预览类型无效')
+    const options = snapshot.document.format === 'pdf' ? normalizePdfOptions(pdfOptions) : undefined
     const saved = await saveFile(event, exportFileBaseName(snapshot.document.title), snapshot.document.format,
-      () => snapshot.document.format === 'xlsx' ? documentWorkbook(snapshot.document) : printDocumentPdf(snapshot.html))
+      () => snapshot.document.format === 'xlsx' ? documentWorkbook(snapshot.document)
+        : printDocumentPdf(decoratePdfHtml(snapshot.html, options!, pdfExportTime())))
     if (!saved.canceled) snapshots.delete(token)
     return saved
   }))

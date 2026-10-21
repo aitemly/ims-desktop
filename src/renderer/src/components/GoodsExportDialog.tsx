@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Goods } from '../../../shared/goods'
 import { EXPORT_FIELDS, type ExportDimension, type ExportField, type ExportPreview } from '../../../shared/goods-transfer'
+import { decoratePdfHtml, DEFAULT_PDF_OPTIONS } from '../../../shared/pdf-export'
 import { Icon } from './Icon'
 
 interface Props {
@@ -31,12 +32,16 @@ export function GoodsExportDialog({ viewMode, keyword, onClose, onExported }: Pr
   const [previewReady, setPreviewReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [pdfOptions, setPdfOptions] = useState({ ...DEFAULT_PDF_OPTIONS })
   const format = viewMode === 'table' ? 'xlsx' : 'pdf'
+  const pdfOptionsValid = !!pdfOptions.companyName.trim() && (!pdfOptions.watermarkEnabled || !!pdfOptions.watermarkText.trim())
+  const previewHtml = preview && (format === 'pdf' ? decoratePdfHtml(preview.html, pdfOptions) : preview.html)
   const filtered = (goods ?? []).filter((item) => matches(item, search))
   const availableFields = EXPORT_FIELDS.filter((field) => dimension === 'color' || field.dimension === 'goods')
   const allSelected = filtered.length > 0 && filtered.every((item) => selected.has(item.id))
 
   useEffect(() => { ref.current?.showModal() }, [])
+  useEffect(() => { setPreviewReady(false) }, [previewHtml])
   useEffect(() => {
     let canceled = false
     setError(null)
@@ -74,7 +79,7 @@ export function GoodsExportDialog({ viewMode, keyword, onClose, onExported }: Pr
     setBusy(true)
     setError(null)
     try {
-      const result = await window.goodsTransferApi.saveExport(preview.token)
+      const result = await window.goodsTransferApi.saveExport(preview.token, format === 'pdf' ? pdfOptions : undefined)
       if (!result.ok) setError(result.message)
       else if (!result.value.canceled) onExported()
     } catch { setError('导出失败，请检查保存位置后重试') } finally { setBusy(false) }
@@ -91,7 +96,20 @@ export function GoodsExportDialog({ viewMode, keyword, onClose, onExported }: Pr
       </header>
       {preview ? <div className="transfer-preview">
         <p className="transfer-summary">共 {preview.goodsCount} 件货品 · {preview.rowCount} 条记录 · {fields.length} 个字段。请核对下方内容，确认后选择保存位置。</p>
-        <iframe title="导出数据预览" sandbox="" srcDoc={preview.html} onLoad={() => setPreviewReady(true)} data-ready={previewReady} />
+        {format === 'pdf' && <fieldset className="pdf-export-settings" disabled={busy}>
+          <legend>PDF 样式设置</legend>
+          <div className="pdf-export-options">
+            <label className="pdf-export-text">页眉公司名称<input type="text" aria-label="页眉公司名称" maxLength={60} required value={pdfOptions.companyName}
+              onChange={(event) => setPdfOptions((current) => ({ ...current, companyName: event.target.value }))} /></label>
+            <label className="pdf-watermark-toggle"><input type="checkbox" checked={pdfOptions.watermarkEnabled}
+              onChange={(event) => setPdfOptions((current) => ({ ...current, watermarkEnabled: event.target.checked }))} />添加水印</label>
+            <label className="pdf-export-text">水印文字<input type="text" aria-label="水印文字" maxLength={80} required={pdfOptions.watermarkEnabled}
+              disabled={!pdfOptions.watermarkEnabled} value={pdfOptions.watermarkText}
+              onChange={(event) => setPdfOptions((current) => ({ ...current, watermarkText: event.target.value }))} /></label>
+          </div>
+          <p className="transfer-hint">页眉、页脚和水印应用于每一页；页码自动生成，导出时间以实际保存时为准。</p>
+        </fieldset>}
+        <iframe title="导出数据预览" sandbox="" srcDoc={previewHtml ?? ''} onLoad={() => setPreviewReady(true)} data-ready={previewReady} />
       </div> : <div className="transfer-body">
         <section className="transfer-section">
           <h3>1. 选择货品 <span className="muted">已选 {selected.size} / {goods?.length ?? 0} 件</span></h3>
@@ -130,7 +148,7 @@ export function GoodsExportDialog({ viewMode, keyword, onClose, onExported }: Pr
       <footer className="dialog-footer">
         {error && <p className="form-error" role="alert">{error}</p>}
         {preview ? <button className="button" disabled={busy} onClick={() => { setPreview(null); setError(null) }}>返回修改</button> : <button className="button" disabled={busy} onClick={onClose}>取消</button>}
-        <button className="button primary" disabled={busy || (preview ? !previewReady : !goods || selected.size === 0 || fields.length === 0)} onClick={() => void (preview ? save() : prepare())}>
+        <button className="button primary" disabled={busy || (preview ? !previewReady || format === 'pdf' && !pdfOptionsValid : !goods || selected.size === 0 || fields.length === 0)} onClick={() => void (preview ? save() : prepare())}>
           {busy ? '正在处理…' : preview ? `确认导出 ${format === 'xlsx' ? 'Excel' : 'PDF'}` : '预览导出数据'}</button>
       </footer>
     </div>

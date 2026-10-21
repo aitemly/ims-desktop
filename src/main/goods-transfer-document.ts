@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs'
 import { EXPORT_FIELDS, type ExportField, type ExportFormat } from '../shared/goods-transfer'
+import { decoratePdfHtml, DEFAULT_PDF_OPTIONS, pdfExportTime, type PdfExportOptions } from '../shared/pdf-export'
 
 export type TransferCell = string | number
 export interface ExportDocument {
@@ -8,6 +9,8 @@ export interface ExportDocument {
   format: ExportFormat
   title: string
   cardTitles?: string[]
+  pdfOptions?: PdfExportOptions
+  exportedAt?: string
 }
 
 const escapeHtml = (value: string | number) => String(value).replace(/[&<>"']/g, (char) =>
@@ -107,7 +110,10 @@ export function documentHtml(document: ExportDocument): string {
     : `<main class="pdf-cards">${Array.from({ length: Math.ceil(document.rows.length / 2) }, (_, index) =>
       `<div class="pdf-card-row">${document.rows.slice(index * 2, index * 2 + 2).map((row, column) => pdfCard(document, row, index * 2 + column)).join('')}</div>`
     ).join('')}</main>`
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+  const chromeStyle = "width:100%;padding:0 12mm;font:10px/1.5 -apple-system,BlinkMacSystemFont,'Microsoft YaHei','Noto Sans CJK SC',sans-serif;color:#64748b;"
+  const header = `<div class="pdf-header" style="${chromeStyle}"><div style="display:flex;align-items:center;justify-content:space-between;gap:20px;border-bottom:1px solid #dce2e9;padding-bottom:8px"><span style="font-size:12px;font-weight:600;color:#334155;overflow-wrap:anywhere;max-width:75%"><!--pdf-company-start--><!--pdf-company-end--></span><span style="white-space:nowrap">${escapeHtml(document.title)}</span></div></div>`
+  const footer = `<div class="pdf-footer" style="${chromeStyle}"><div style="display:flex;justify-content:space-between;gap:16px;border-top:1px solid #dce2e9;padding-top:8px"><span>导出时间：<!--pdf-time-start--><!--pdf-time-end--></span><span class="pdf-page-count">第 <span class="pageNumber"></span> 页 / 共 <span class="totalPages"></span> 页</span><span class="pdf-preview-only">页码在导出时自动生成</span></div></div>`
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
     <title>${escapeHtml(document.title)}</title><style>
     *{box-sizing:border-box}body{margin:0;padding:24px;background:#fff;color:#172c29;font:12px/1.5 -apple-system,BlinkMacSystemFont,'Microsoft YaHei','Noto Sans CJK SC',sans-serif}
@@ -117,6 +123,10 @@ export function documentHtml(document: ExportDocument): string {
     tbody tr:nth-child(even){background:#${workbookPalette.stripe}}table img{margin:auto}td{font-variant-numeric:tabular-nums}
     tr{break-inside:avoid}thead{display:table-header-group}img{display:block;max-width:100%;width:96px;height:80px;object-fit:contain}
     .pdf-document{color:#334155}.pdf-document>p{color:#64748b}
+    .pdf-document>.pdf-header,.pdf-document>.pdf-footer{padding:0!important}.pdf-document>.pdf-header{margin-bottom:24px}.pdf-document>.pdf-footer{margin-top:24px}
+    .pdf-page-count{white-space:nowrap}.pdf-preview-only{white-space:nowrap}
+    .pdf-watermark{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:10;overflow:hidden}
+    .pdf-watermark span{display:block;width:80%;text-align:center;transform:rotate(-30deg);font-size:52px;line-height:1.5;font-weight:500;color:#64748b;opacity:.09;overflow-wrap:anywhere;white-space:pre-wrap}
     .pdf-card-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;margin-bottom:16px;break-inside:avoid;page-break-inside:avoid}
     .pdf-card{min-width:0;border:1px solid #dce2e9;border-radius:8px;padding:16px;background:#fff;break-inside:avoid;page-break-inside:avoid}
     .pdf-card header{margin-bottom:12px}.pdf-card h2{font-size:13px;line-height:1.6;margin:0;color:#334155;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -132,10 +142,13 @@ export function documentHtml(document: ExportDocument): string {
     .card-details .wide{grid-column:1/-1;display:grid;grid-template-columns:100px minmax(0,1fr);column-gap:10px;align-items:baseline}.card-details .wide dd{margin:0}
     .card-color-value{display:inline-flex;align-items:center;gap:6px;vertical-align:middle;white-space:nowrap}
     .card-color-chip{display:inline-block;flex-shrink:0;width:16px;height:16px;border:1px solid #cbd5e1;border-radius:3px}
-    @media screen and (max-width:600px){.pdf-card-row{grid-template-columns:minmax(0,1fr)}} @page{size:A4;margin:12mm}
+    @media screen{.pdf-page-count{display:none}}
+    @media screen and (max-width:600px){.pdf-card-row{grid-template-columns:minmax(0,1fr)}} @page{size:A4;margin:22mm 12mm 20mm}
     @media print{body{padding:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .pdf-document>.pdf-header,.pdf-document>.pdf-footer{display:none}.pdf-preview-only{display:none}
     .pdf-card-row{display:flex;align-items:flex-start}.pdf-card{flex:0 0 calc((100% - 16px)/2);width:calc((100% - 16px)/2)}}
-    </style></head><body${document.format === 'pdf' ? ' class="pdf-document"' : ''}><h1>${escapeHtml(document.title)}</h1><p>共 ${document.rows.length} 条记录</p>${content}</body></html>`
+    </style></head><body${document.format === 'pdf' ? ' class="pdf-document"' : ''}>${document.format === 'pdf' ? header + '<!--pdf-watermark-start--><!--pdf-watermark-end-->' : ''}<h1>${escapeHtml(document.title)}</h1><p>共 ${document.rows.length} 条记录</p>${content}${document.format === 'pdf' ? footer : ''}</body></html>`
+  return document.format === 'pdf' ? decoratePdfHtml(html, document.pdfOptions ?? DEFAULT_PDF_OPTIONS, document.exportedAt ?? pdfExportTime()) : html
 }
 
 export async function documentWorkbook(document: ExportDocument): Promise<Buffer> {

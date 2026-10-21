@@ -1009,6 +1009,36 @@ test('export filenames use local time through the current minute with filesystem
   assert.equal(exportFileBaseName('货品资料', new Date(2026, 11, 31, 23, 60, 0)), '货品资料-2027-01-01_00-00')
 })
 
+test('PDF presentation updates escape user text, toggle watermarks and preserve frozen goods', async () => {
+  const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
+  const { decoratePdfHtml, DEFAULT_PDF_OPTIONS, normalizePdfOptions, pdfExportTime } = await server.ssrLoadModule('/src/shared/pdf-export.ts')
+  const document = { title: '货品资料', format: 'pdf', fields: ['articleNumber'], rows: [['KEPT-001']], exportedAt: '2026/10/21 10:20:30' }
+  const original = documentHtml(document)
+  assert.match(original, /<!--pdf-company-start-->遠成箱包<!--pdf-company-end-->/)
+  assert.match(original, /class="pdf-watermark"[^>]*><span>遠成箱包<\/span>/)
+  assert.match(original, /class="pageNumber"/)
+  assert.match(original, /class="totalPages"/)
+  const changed = decoratePdfHtml(original, { companyName: '<公司 & "$&">', watermarkEnabled: true, watermarkText: '<script>机密</script>' }, '2026/10/21 11:22:33')
+  assert.match(changed, /&lt;公司 &amp; &quot;\$&amp;&quot;&gt;/)
+  assert.match(changed, /&lt;script&gt;机密&lt;\/script&gt;/)
+  assert.doesNotMatch(changed, /<script>/)
+  assert.match(changed, /2026\/10\/21 11:22:33/)
+  assert.doesNotMatch(changed, /2026\/10\/21 10:20:30/)
+  assert.equal(changed.match(/<main[\s\S]*?<\/main>/)[0], original.match(/<main[\s\S]*?<\/main>/)[0])
+  assert.doesNotMatch(decoratePdfHtml(changed, { ...DEFAULT_PDF_OPTIONS, watermarkEnabled: false }), /<div class="pdf-watermark"/)
+  assert.doesNotMatch(documentHtml({ ...document, format: 'xlsx' }), /class="pdf-header"|class="pdf-footer"|<div class="pdf-watermark"/)
+  assert.equal(pdfExportTime(new Date(2026, 0, 2, 3, 4, 5)), '2026/01/02 03:04:05')
+  assert.deepEqual(normalizePdfOptions(undefined), DEFAULT_PDF_OPTIONS)
+  assert.deepEqual(normalizePdfOptions({ companyName: ' 公司 ', watermarkEnabled: false, watermarkText: ' ' }), {
+    companyName: '公司', watermarkEnabled: false, watermarkText: ''
+  })
+  for (const invalid of [null, {}, { ...DEFAULT_PDF_OPTIONS, companyName: ' ' },
+    { ...DEFAULT_PDF_OPTIONS, companyName: '长'.repeat(61) }, { ...DEFAULT_PDF_OPTIONS, watermarkEnabled: 'yes' },
+    { ...DEFAULT_PDF_OPTIONS, watermarkText: ' ' }, { ...DEFAULT_PDF_OPTIONS, watermarkText: '长'.repeat(81) }]) {
+    assert.throws(() => normalizePdfOptions(invalid))
+  }
+})
+
 test('paged queries have stable ordering, complete colors, global totals and recover after deleting the last page', async () => {
   const created = []
   try {

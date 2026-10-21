@@ -66,7 +66,10 @@ async function main() {
       rows: [[images.color, images.wide], ['', images.portrait], [images.color, ''], ['', '']],
       cardTitles: ['主图和颜色图', '仅主图（纵向）', '仅颜色图', '缺图的紧凑提示'] } },
     { name: 'text-only', document: { title: '货品资料', format: 'pdf', fields: ['articleNumber', 'name', 'stock', 'unitPrice', 'createdAt'],
-      rows: Array.from({ length: 12 }, (_, index) => [`TEXT-${index + 1}`, '无图片的紧凑货品资料', 20, 19.99, '2026-10-20T06:08:09.000Z']) } }
+      rows: Array.from({ length: 12 }, (_, index) => [`TEXT-${index + 1}`, '无图片的紧凑货品资料', 20, 19.99, '2026-10-20T06:08:09.000Z']) } },
+    { name: 'custom-no-watermark', document: { title: '货品资料', format: 'pdf', fields: ['articleNumber', 'name'],
+      pdfOptions: { companyName: '遠成箱包 · 产品目录', watermarkEnabled: false, watermarkText: '内部资料' },
+      exportedAt: '2026/10/21 10:20:30', rows: Array.from({ length: 24 }, (_, index) => [`CUSTOM-${index + 1}`, '企业产品目录']) } }
   ]
   const reports = []
   for (const fixture of fixtures) {
@@ -76,6 +79,10 @@ async function main() {
       const print = window.webContents.printToPDF.bind(window.webContents)
       window.webContents.printToPDF = async (options) => {
         geometry = await window.webContents.executeJavaScript(`(() => ({
+          company: document.querySelector('.pdf-header').textContent,
+          watermark: document.querySelector('.pdf-watermark span')?.textContent ?? null,
+          footer: document.querySelector('.pdf-footer').textContent,
+          watermarkPosition: document.querySelector('.pdf-watermark') ? getComputedStyle(document.querySelector('.pdf-watermark')).position : null,
           cards: [...document.querySelectorAll('.pdf-card')].map(card => ({
             title: card.querySelector('h2').textContent,
             width: card.getBoundingClientRect().width,
@@ -88,6 +95,11 @@ async function main() {
               fit: getComputedStyle(image).objectFit, width: image.getBoundingClientRect().width, height: image.getBoundingClientRect().height }))
           }))
         }))()`)
+        assert.equal(options.displayHeaderFooter, true)
+        assert.ok(options.headerTemplate.includes(fixture.document.pdfOptions?.companyName ?? '遠成箱包'))
+        assert.match(options.footerTemplate, /class="pageNumber"/)
+        assert.match(options.footerTemplate, /class="totalPages"/)
+        assert.match(options.footerTemplate, /导出时间：/)
         const capture = await window.webContents.capturePage()
         await writeFile(join(artifacts, `${fixture.name}-preview.png`), capture.toPNG())
         return print(options)
@@ -97,6 +109,10 @@ async function main() {
     const pdf = await printDocumentPdf(html)
     assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
     assert.equal(geometry.cards.length, fixture.document.rows.length)
+    assert.ok(geometry.company.includes(fixture.document.pdfOptions?.companyName ?? '遠成箱包'))
+    assert.match(geometry.footer, /导出时间：\d{4}\/\d{2}\/\d{2}/)
+    assert.equal(geometry.watermark, fixture.document.pdfOptions?.watermarkEnabled === false ? null : '遠成箱包')
+    if (geometry.watermark) assert.equal(geometry.watermarkPosition, 'fixed')
     for (const card of geometry.cards) {
       assert.equal(card.overflow, false, card.title)
       assert.equal(card.detailImages, 0, card.title)
