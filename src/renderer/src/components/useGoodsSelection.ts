@@ -7,7 +7,7 @@ const TEXT_INPUT = 'input, textarea, select, [contenteditable]:not([contentedita
 const INTERACTIVE = `button, a, img.zoomable, ${TEXT_INPUT}`
 const GOODS_ROW = '[data-goods-id], [data-goods-owner-id]'
 
-export function useGoodsSelection(goods: Goods[], disabled: boolean) {
+export function useGoodsSelection(goods: Goods[], disabled: boolean, selectionKey?: string) {
   const tableRef = useRef<HTMLTableElement>(null)
   const anchorRef = useRef(0)
   const startAnimationRef = useRef<() => void>(() => {})
@@ -17,6 +17,13 @@ export function useGoodsSelection(goods: Goods[], disabled: boolean) {
   } | null>(null)
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set())
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+
+  useEffect(() => {
+    dragRef.current = null
+    anchorRef.current = 0
+    setSelected(new Set())
+    setMenu(null)
+  }, [selectionKey])
 
   useEffect(() => {
     function keydown(event: KeyboardEvent) {

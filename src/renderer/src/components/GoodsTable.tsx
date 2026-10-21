@@ -13,6 +13,8 @@ interface GoodsTableProps {
   onDelete: (goods: Goods) => void
   onDeleteMany: (goods: Goods[]) => Promise<void>
   deleting?: boolean
+  loading?: boolean
+  selectionKey?: string
   onSelectionCountChange?: (count: number) => void
   sort?: GoodsSort | null
   onSortChange?: (sort: GoodsSort | null) => void
@@ -28,9 +30,10 @@ function formatTime(value: string): string {
   return new Date(value).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
 }
 
-export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMany, deleting = false, onSelectionCountChange, sort = null, onSortChange }: GoodsTableProps) {
+export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMany, deleting = false, loading = false, selectionKey, onSelectionCountChange, sort = null, onSortChange }: GoodsTableProps) {
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(new Set())
-  const { tableRef, selected, menu, setMenu, tableEvents } = useGoodsSelection(goods, deleting)
+  const disabled = deleting || loading
+  const { tableRef, selected, menu, setMenu, tableEvents } = useGoodsSelection(goods, disabled, selectionKey)
   const closeMenu = useCallback(() => setMenu(null), [setMenu])
 
   function sortIcon(field: GoodsSortField): 'sort' | 'arrowUp' | 'arrowDown' {
@@ -175,13 +178,13 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
                     </time>
                   </td>
                   <td className="col-actions">
-                    <button type="button" className="link-button" disabled={deleting} onClick={() => onManageStock(goods)}>
+                    <button type="button" className="link-button" disabled={disabled} onClick={() => onManageStock(goods)}>
                       <Icon name="grid" />库存
                     </button>
-                    <button type="button" className="link-button" disabled={deleting} onClick={() => onEdit(goods)}>
+                    <button type="button" className="link-button" disabled={disabled} onClick={() => onEdit(goods)}>
                       <Icon name="edit" />编辑
                     </button>
-                    <button type="button" className="link-button danger" disabled={deleting} onClick={() => onDelete(goods)}>
+                    <button type="button" className="link-button danger" disabled={disabled} onClick={() => onDelete(goods)}>
                       <Icon name="trash" />删除
                     </button>
                   </td>
@@ -226,7 +229,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
           })}
         </tbody>
       </table>
-      {menu && !deleting && <GoodsContextMenu {...menu} count={selected.size} onClose={closeMenu} onDelete={() => {
+      {menu && !disabled && <GoodsContextMenu {...menu} count={selected.size} onClose={closeMenu} onDelete={() => {
         closeMenu()
         void onDeleteMany(goods.filter((item) => selected.has(item.id)))
       }} />}

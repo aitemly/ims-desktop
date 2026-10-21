@@ -24,6 +24,7 @@ let server
 let databaseModule
 let artifacts
 let failNextPage = false
+let pageDelay = 40
 let simulatedPageFailure
 const expectedFailures = []
 const requests = []
@@ -222,7 +223,7 @@ async function main() {
             const query = args[1]
             requests.push(query)
             // Keep requests in flight to exercise duplicate-load guards and stale responses.
-            await delay(query.keyword === 'slow-no-match' ? 250 : 40)
+            await delay(query.keyword === 'slow-no-match' ? 250 : pageDelay)
             if (failNextPage && query.page > 1) {
               failNextPage = false
               simulatedPageFailure = new Error('Simulated page failure')
@@ -298,6 +299,49 @@ async function main() {
     assert.ok(before.content.height > 40)
     assert.ok(before.footer.bottom <= before.viewport.height)
     await screenshot('list-initial')
+  })
+
+  await check('sorting retains the header, horizontal scroll and focus while clearing page selection', async () => {
+    await click('下一页')
+    await idle()
+    await evaluate(() => document.querySelector('.catalog-content').focus())
+    await shortcut('A')
+    assert.equal(await selectedCount(), 10)
+    await contextMenu(0)
+    const left = await evaluate(() => {
+      const content = document.querySelector('.catalog-content')
+      content.scrollLeft = 300
+      window.__sortHeader = [...document.querySelectorAll('.sort-button')].find((button) => button.textContent.includes('更新时间'))
+      window.__sortHeader.focus({ preventScroll: true })
+      return content.scrollLeft
+    })
+    assert.ok(left > 0)
+    pageDelay = 200
+    try {
+      for (const order of ['ascending', 'descending', 'none']) {
+        await evaluate(() => window.__sortHeader.click())
+        await waitFor(() => document.querySelector('.catalog-content').getAttribute('aria-busy') === 'true', 'sorting in progress')
+        assert.equal(await evaluate(() => window.__sortHeader.isConnected), true, 'header stays mounted during sorting')
+        assert.equal(await selectedCount(), 0, 'sorting clears the previous page selection')
+        assert.equal(await evaluate(() => document.querySelector('[role="menu"]') === null), true)
+        assert.equal(await evaluate(() => [...document.querySelectorAll('[data-goods-id] .col-actions button')].every((button) => button.disabled)), true)
+        await shortcut('A')
+        assert.equal(await selectedCount(), 0, 'loading rows cannot be selected')
+        await idle()
+        assert.equal(await evaluate(() => document.activeElement === window.__sortHeader), true, 'focus stays on the same header button')
+        assert.equal(await evaluate(() => document.querySelector('.catalog-content').scrollLeft), left)
+        assert.equal(await evaluate(() => window.__sortHeader.closest('th').getAttribute('aria-sort')), order)
+        assert.equal(requests[requests.length - 1].page, 1)
+        assert.equal(await selectedCount(), 0)
+      }
+    } finally {
+      pageDelay = 40
+      await evaluate(() => {
+        delete window.__sortHeader
+        document.querySelector('.catalog-content').scrollLeft = 0
+      })
+    }
+    await screenshot('sort-preserves-header')
   })
 
   await check('catalog value shows global color-price totals, survives search and updates after stock changes and undo', async () => {

@@ -188,7 +188,11 @@ function App() {
   }
 
   function renderContent() {
-    if (loading && (viewMode === 'table' || query.page === 1)) {
+    // Keep the table mounted while changing its order or page, so its header
+    // focus and horizontal scroll position survive the request.
+    const keepTable = viewMode === 'table' && data?.query.viewMode === 'table' && goods.length > 0 &&
+      data.query.keyword === keyword && data.query.pageSize === pageSize && data.query.revision === query.revision
+    if (loading && !keepTable && (viewMode === 'table' || query.page === 1)) {
       return (
         <div className="empty-state" role="status">
           <span className="loading-spinner" />
@@ -246,7 +250,7 @@ function App() {
       onDelete: (goods: Goods) => void handleDeleteMany([goods])
     }
     return viewMode === 'table' ? (
-      <GoodsTable key={`${keyword}:${page}:${pageSize}:${query.sort?.field ?? ''}:${query.sort?.order ?? ''}`} {...viewProps} onDeleteMany={handleDeleteMany} deleting={deleting} onSelectionCountChange={setSelectedCount} sort={query.sort} onSortChange={setSort} />
+      <GoodsTable key={`${keyword}:${pageSize}`} {...viewProps} onDeleteMany={handleDeleteMany} deleting={deleting} loading={loading} selectionKey={`${query.page}:${query.sort?.field ?? ''}:${query.sort?.order ?? ''}`} onSelectionCountChange={setSelectedCount} sort={query.sort} onSortChange={setSort} />
     ) : (
       <>
         <GoodsGrid {...viewProps} />
