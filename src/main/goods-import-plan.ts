@@ -22,7 +22,8 @@ export function planGoodsImport(inputs: GoodsInput[], current: Goods[]): GoodsIm
     const existing = byArticle.get(input.articleNumber)
     input = { ...input, image: unchangedGoodsImage(input.image, existing?.imageUrl) ? { kind: 'keep' } : input.image }
     const colorsByCode = new Map(existing?.colors.map((color) => [color.code, color]))
-    const goodsChanged = !existing || input.image.kind !== 'keep' || input.name !== existing.name || input.unitPrice !== existing.unitPrice || input.volume !== existing.volume || input.weight !== existing.weight
+    const goodsChanged = !existing || input.image.kind !== 'keep' || input.name !== existing.name || input.unitPrice !== existing.unitPrice ||
+      input.cartonSize !== existing.cartonSize || input.volume !== existing.volume || input.weight !== existing.weight
     const colors = input.colors.map((color) => {
       const owner = codeOwners.get(color.code)
       if (owner && owner !== input.articleNumber) throw new Error(`颜色编码已被其他货品使用：${color.code}（所属货号：${owner}）`)
@@ -31,7 +32,7 @@ export function planGoodsImport(inputs: GoodsInput[], current: Goods[]): GoodsIm
       const colorHexSource = color.colorHexSource ?? (previous?.colorHex === color.colorHex ? previous.colorHexSource : 'input')
       const colorNameSource = color.colorNameSource ?? (previous?.colorName === color.colorName ? previous.colorNameSource : color.colorName ? 'input' : 'auto')
       const changed = !previous || color.image?.kind !== 'keep' || color.colorName !== previous.colorName || color.colorHex !== previous.colorHex || color.stock !== previous.stock ||
-        color.unitPrice !== previous.unitPrice || color.volume !== previous.volume || color.weight !== previous.weight || colorHexSource !== previous.colorHexSource || colorNameSource !== previous.colorNameSource
+        color.unitPrice !== previous.unitPrice || color.cartonSize !== previous.cartonSize || color.volume !== previous.volume || color.weight !== previous.weight || colorHexSource !== previous.colorHexSource || colorNameSource !== previous.colorNameSource
       const values = IMPORT_FIELDS.map((field) => {
         if (field.key === 'imageUrl') return imageValue(input.image, existing?.imageUrl)
         if (field.key === 'colorImageUrl') return imageValue(color.image, previous?.imageUrl)
@@ -40,9 +41,10 @@ export function planGoodsImport(inputs: GoodsInput[], current: Goods[]): GoodsIm
         if (field.key === 'colorHex') return color.colorHex
         if (field.key === 'colorStock') return color.stock
         if (field.key === 'colorUnitPrice') return color.unitPrice
+        if (field.key === 'colorCartonSize') return color.cartonSize
         if (field.key === 'colorVolume') return color.volume
         if (field.key === 'colorWeight') return color.weight
-        return input[field.key as 'articleNumber' | 'name' | 'unitPrice' | 'volume' | 'weight']
+        return input[field.key as 'articleNumber' | 'name' | 'unitPrice' | 'cartonSize' | 'volume' | 'weight']
       })
       const changes: ImportChange[] = []
       IMPORT_FIELDS.forEach((field, index) => {

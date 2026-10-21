@@ -11,8 +11,8 @@ interface Props {
   onExported: () => void
 }
 const DEFAULT_FIELDS: Record<ExportDimension, ExportField[]> = {
-  goods: ['articleNumber', 'name', 'imageUrl', 'unitPrice', 'volume', 'weight', 'stock', 'colorCount'],
-  color: ['articleNumber', 'name', 'code', 'colorName', 'colorHex', 'colorImageUrl', 'colorStock', 'colorUnitPrice', 'colorVolume', 'colorWeight']
+  goods: ['articleNumber', 'name', 'imageUrl', 'unitPrice', 'cartonSize', 'volume', 'weight', 'stock', 'colorCount'],
+  color: ['articleNumber', 'name', 'code', 'colorName', 'colorHex', 'colorImageUrl', 'colorStock', 'colorUnitPrice', 'colorCartonSize', 'colorVolume', 'colorWeight']
 }
 function matches(goods: Goods, keyword: string): boolean {
   const text = keyword.trim().toLowerCase()

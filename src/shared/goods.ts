@@ -1,5 +1,6 @@
 export interface GoodsAttributes {
   readonly unitPrice: number
+  readonly cartonSize: string
   readonly volume: number
   readonly weight: number
 }
@@ -113,3 +114,23 @@ export const GOODS_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif'] as c
 export const GOODS_IMAGE_MAX_BYTES = 10 * 1024 * 1024
 export const DEFAULT_COLOR_HEX = '#000000'
 export const MEASUREMENT_DECIMALS = 4
+export const CARTON_SIZE_MAX_LENGTH = 100
+
+const CARTON_SIZE_PATTERN = /^(?:\d+(?:\.\d{1,4})?|\.\d{1,4})\*(?:\d+(?:\.\d{1,4})?|\.\d{1,4})\*(?:\d+(?:\.\d{1,4})?|\.\d{1,4})$/
+
+export function normalizeCartonSize(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().replace(/\s+/g, '').replace(/[xX×]/g, '*')
+  if (normalized === '') return ''
+  if (normalized.length > CARTON_SIZE_MAX_LENGTH || !CARTON_SIZE_PATTERN.test(normalized)) return null
+  return normalized
+}
+
+export function volumeFromCartonSize(value: string): number | null {
+  const normalized = normalizeCartonSize(value)
+  if (normalized === null) return null
+  if (normalized === '') return 0
+  const volume = normalized.split('*').reduce((total, dimension) => total * Number(dimension), 1)
+  if (!Number.isFinite(volume) || volume > Number.MAX_SAFE_INTEGER) return null
+  return Number(volume.toFixed(MEASUREMENT_DECIMALS))
+}

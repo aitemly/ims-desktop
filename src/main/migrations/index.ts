@@ -8,6 +8,7 @@ import { up as addColorImages } from './006-add-color-images'
 import { up as addColorHexSource } from './007-add-color-hex-source'
 import { up as addColorNameSource } from './008-add-color-name-source'
 import { up as roundMeasurements } from './009-round-measurements'
+import { up as addCartonSizes } from './010-add-carton-sizes'
 
 interface Migration {
   version: number
@@ -60,6 +61,11 @@ const migrations: Migration[] = [
     version: 9,
     name: 'round-measurements',
     up: roundMeasurements
+  },
+  {
+    version: 10,
+    name: 'add-carton-sizes',
+    up: addCartonSizes
   }
 ]
 

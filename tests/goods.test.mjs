@@ -84,7 +84,7 @@ function call(channel, ...args) {
 function input(articleNumber, overrides = {}) {
   return {
     name: '测试货品', articleNumber, image: { kind: 'keep' },
-    unitPrice: 19.99, volume: 0.0012, weight: 0.125,
+    unitPrice: 19.99, cartonSize: '0.1*0.1*0.12', volume: 0.0012, weight: 0.125,
     colors: [{ code: `${articleNumber}-01`, colorName: '绿色', colorHex: '#28876C' }],
     ...overrides
   }
@@ -115,8 +115,8 @@ test('version 2 data survives migration with zero defaults; migrations are repea
       INSERT INTO products VALUES (1, '旧货品', 'OLD-001', 'old.png', '2026-10-19', '2026-10-19');
       INSERT INTO product_skus VALUES (1, 1, 'OLD-SKU', '红色', '#FF0000', 0);
     `)
-    assert.equal(runMigrations(database), 9)
-    assert.equal(runMigrations(database), 9)
+    assert.equal(runMigrations(database), 10)
+    assert.equal(runMigrations(database), 10)
     const goods = database.prepare('SELECT * FROM goods').get()
     const color = database.prepare('SELECT * FROM goods_colors').get()
     assert.equal(goods.name, '旧货品')
@@ -159,11 +159,11 @@ test('version 3 upgrades preserve values, identifiers, constraints, foreign keys
     `)
     const previousGoods = database.prepare('SELECT * FROM products').get()
     const previousColor = database.prepare('SELECT * FROM product_skus').get()
-    assert.equal(runMigrations(database), 9)
-    assert.equal(runMigrations(database), 9)
-    assert.deepEqual(database.prepare('SELECT * FROM goods').get(), previousGoods)
+    assert.equal(runMigrations(database), 10)
+    assert.equal(runMigrations(database), 10)
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods').get() }, { ...previousGoods, carton_size: '' })
     const { product_id: legacyId, ...previousColorFields } = previousColor
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId, image_file: null, color_hex_source: 'input', color_name_source: 'input' })
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId, image_file: null, color_hex_source: 'input', color_name_source: 'input', carton_size: '' })
     assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
     const foreignKey = database.prepare('PRAGMA foreign_key_list(goods_colors)').get()
     assert.equal(foreignKey.table, 'goods')
@@ -208,12 +208,12 @@ test('version 4 color migration preserves records, order, stock, code uniqueness
     `)
     const previousGoods = database.prepare('SELECT * FROM goods').get()
     const previousColors = database.prepare('SELECT * FROM goods_skus ORDER BY sort_order').all()
-    assert.equal(runMigrations(database), 9)
-    assert.equal(runMigrations(database), 9)
-    assert.deepEqual(database.prepare('SELECT * FROM goods').get(), previousGoods)
+    assert.equal(runMigrations(database), 10)
+    assert.equal(runMigrations(database), 10)
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods').get() }, { ...previousGoods, carton_size: '' })
     assert.deepEqual(
       database.prepare('SELECT * FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })),
-      previousColors.map((row) => ({ ...row, image_file: null, color_hex_source: 'input', color_name_source: 'input' }))
+      previousColors.map((row) => ({ ...row, image_file: null, color_hex_source: 'input', color_name_source: 'input', carton_size: '' }))
     )
     assert.equal(database.prepare('SELECT SUM(stock) AS stock FROM goods_colors WHERE goods_id = 41').get().stock, 20)
     assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name IN ('goods_skus', 'idx_goods_skus_goods_id')").get().count, 0)
@@ -251,9 +251,9 @@ test('version 5 color image migration keeps existing colors and defaults the new
         VALUES (1, 'EXISTING-COLOR', '原有颜色', '#28876C', 2, 11, 299, 0.002, 0.25);
     `)
     const previous = database.prepare('SELECT * FROM goods_colors').get()
-    assert.equal(runMigrations(database), 9)
-    assert.equal(runMigrations(database), 9)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previous, image_file: null, color_hex_source: 'input', color_name_source: 'input' })
+    assert.equal(runMigrations(database), 10)
+    assert.equal(runMigrations(database), 10)
+    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previous, image_file: null, color_hex_source: 'input', color_name_source: 'input', carton_size: '' })
   } finally {
     database.close()
   }
@@ -298,9 +298,9 @@ test('color provenance migration preserves existing black and custom values as m
       INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, image_file) VALUES
         (1, 'OLD-BLACK', '', '#000000', 0, 'kept.png'), (1, 'OLD-RED', '', '#FF0000', 1, NULL)`)
     const before = database.prepare('SELECT * FROM goods_colors ORDER BY id').all()
-    assert.equal(runMigrations(database), 9)
-    assert.equal(runMigrations(database), 9)
-    assert.deepEqual(database.prepare('SELECT * FROM goods_colors ORDER BY id').all().map((row) => ({ ...row })), before.map((row) => ({ ...row, color_hex_source: 'input', color_name_source: 'auto' })))
+    assert.equal(runMigrations(database), 10)
+    assert.equal(runMigrations(database), 10)
+    assert.deepEqual(database.prepare('SELECT * FROM goods_colors ORDER BY id').all().map((row) => ({ ...row })), before.map((row) => ({ ...row, color_hex_source: 'input', color_name_source: 'auto', carton_size: '' })))
     assert.throws(() => database.prepare("UPDATE goods_colors SET color_hex_source = 'invalid'").run())
   } finally { database.close() }
 })
@@ -399,8 +399,8 @@ test('color name source migration preserves existing names and allows automatic 
     database.exec(`INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '', 'OLD-NAMES', '', '');
       INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order) VALUES
         (1, 'CUSTOM-NAME', '客户指定色', '#FF0000', 0), (1, 'EMPTY-NAME', '', '#000000', 1)`)
-    assert.equal(runMigrations(database), 9)
-    assert.equal(runMigrations(database), 9)
+    assert.equal(runMigrations(database), 10)
+    assert.equal(runMigrations(database), 10)
     assert.deepEqual(database.prepare('SELECT color_name, color_name_source FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })), [
       { color_name: '客户指定色', color_name_source: 'input' }, { color_name: '', color_name_source: 'auto' }
     ])
@@ -424,8 +424,8 @@ test('measurement migration rounds goods and color values to four decimal places
       INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, volume, weight)
         VALUES (1, 'OLD-COLOR', '', '#000000', 0, 3.45678, 4.56789);
     `)
-    assert.equal(runMigrations(database), 9)
-    assert.equal(runMigrations(database), 9)
+    assert.equal(runMigrations(database), 10)
+    assert.equal(runMigrations(database), 10)
     assert.deepEqual({ ...database.prepare('SELECT volume, weight FROM goods').get() }, { volume: 1.2346, weight: 2.3457 })
     assert.deepEqual({ ...database.prepare('SELECT volume, weight FROM goods_colors').get() }, { volume: 3.4568, weight: 4.5679 })
   } finally { database.close() }
@@ -682,7 +682,7 @@ test('batch import is atomic and rechecks previewed records at confirmation', as
   for (const item of records) await call('remove', item.id)
 })
 
-test('Excel template preserves identifiers and import validates grouped colors, precision, duplicates and formulas', async () => {
+test('Excel template uses carton sizes, derives readonly preview volumes and validates grouped colors and formulas', async () => {
   const ExcelJS = (await import('exceljs')).default
   const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/src/main/goods-import.ts')
   const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
@@ -690,14 +690,15 @@ test('Excel template preserves identifiers and import validates grouped colors, 
   await workbook.xlsx.load(await importTemplateWorkbook())
   const sheet = workbook.getWorksheet('货品数据')
   assert.equal(sheet.getColumn(1).numFmt, '@')
-  for (const column of ['E', 'F', 'M', 'N']) assert.equal(sheet.getColumn(column).numFmt, '0.####', column)
+  for (const column of ['E', 'M']) assert.equal(sheet.getColumn(column).numFmt, '@', column)
+  for (const column of ['F', 'N']) assert.equal(sheet.getColumn(column).numFmt, '0.####', column)
   for (const column of ['D', 'L']) assert.equal(sheet.getColumn(column).numFmt, '0.00', column)
   assert.equal(sheet.getColumn('K').numFmt, '0')
-  assert.match(workbook.getWorksheet('填写说明').getCell('A5').value, /最多 4 位小数/)
-  assert.deepEqual(sheet.getRow(1).values.slice(1), ['货号', '货品名称', '货品主图', '货品单价（元）', '货品体积（cm³）', '货品重量（g）', '颜色编码', '颜色名称', '颜色色值', '颜色缩略图', '颜色库存', '颜色单价（元）', '颜色体积（cm³）', '颜色重量（g）'])
-  const row = ['001234', '导入货品', null, 12.34, 0.1234, 3.5, '00001', '红色', '#FF0000', null, 8, null, null, null]
+  assert.match(workbook.getWorksheet('填写说明').getCell('A5').value, /体积由箱规自动计算/)
+  assert.deepEqual(sheet.getRow(1).values.slice(1), ['货号', '货品名称', '货品主图', '货品单价（元）', '货品箱规（cm）', '货品重量（g）', '颜色编码', '颜色名称', '颜色色值', '颜色缩略图', '颜色库存', '颜色单价（元）', '颜色箱规（cm）', '颜色重量（g）'])
+  const row = ['001234', '导入货品', null, 12.34, '1*1*0.1234', 3.5, '00001', '红色', '#FF0000', null, 8, null, null, null]
   sheet.addRow(row)
-  sheet.addRow([...row.slice(0, 6), '00002', '蓝色', '#0000FF', null, 5, 9.99, 2, 3])
+  sheet.addRow([...row.slice(0, 6), '00002', '蓝色', '#0000FF', null, 5, 9.99, '1*1*2', 3])
   let parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
   assert.deepEqual(parsed.preview.issues, [])
   assert.equal(parsed.inputs.length, 1)
@@ -705,6 +706,9 @@ test('Excel template preserves identifiers and import validates grouped colors, 
   assert.equal(parsed.inputs[0].colors[0].code, '00001')
   assert.equal(parsed.inputs[0].colors[0].unitPrice, 12.34)
   assert.equal(parsed.inputs[0].colors[1].unitPrice, 9.99)
+  assert.equal(parsed.preview.rows[0].values[5], 0.1234)
+  assert.equal(parsed.preview.rows[0].values[14], 0.1234)
+  assert.equal(parsed.preview.rows[1].values[14], 2)
   assert.deepEqual((await importGoodsBatch(parsed.inputs)), { goodsCount: 1, colorCount: 2, createdGoodsCount: 1, updatedGoodsCount: 0, createdColorCount: 2, updatedColorCount: 0, unchangedRowCount: 0 })
   const saved = (await call('list')).find((item) => item.articleNumber === '001234')
   assert.equal(saved.stock, 13)
@@ -725,20 +729,33 @@ test('Excel template preserves identifiers and import validates grouped colors, 
   parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
   assert.match(parsed.preview.issues[0].message, /库存/)
   sheet.getCell('K3').value = 5
-  sheet.getCell('E3').value = 0.00001
+  sheet.getCell('E3').value = '1*1*0.00001'
   parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
-  assert.match(parsed.preview.issues[0].message, /货品体积最多保留 4 位小数/)
-  sheet.getCell('E3').value = 0.1234
-  sheet.getCell('M3').value = 0.00001
+  assert.match(parsed.preview.issues[0].message, /货品箱规.*最多保留 4 位小数/)
+  sheet.getCell('E3').value = '1*1*0.1234'
+  sheet.getCell('M3').value = '1*1*0.00001'
   parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
-  assert.match(parsed.preview.issues[0].message, /第 1 种颜色的体积最多保留 4 位小数/)
-  sheet.getCell('M3').value = 2
+  assert.match(parsed.preview.issues[0].message, /第 1 种颜色的箱规.*最多保留 4 位小数/)
+  sheet.getCell('M3').value = '1*1*2'
   sheet.getCell('G3').value = '00001'
   parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
   assert.match(parsed.preview.issues[0].message, /颜色编码重复/)
   sheet.getCell('G3').value = { formula: '1+1', result: 2 }
   parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
   assert.match(parsed.preview.issues[0].message, /不支持公式/)
+})
+
+test('legacy Excel volume columns are ignored in favor of carton sizes', async () => {
+  const ExcelJS = (await import('exceljs')).default
+  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const workbook = new ExcelJS.Workbook()
+  const sheet = workbook.addWorksheet('货品数据')
+  sheet.addRow(['货号', '颜色编码', '颜色色值', '货品箱规（cm）', '颜色箱规（cm）', '货品体积（cm³）', '颜色体积（cm³）'])
+  sheet.addRow(['LEGACY-EXCEL', 'LEGACY-EXCEL-A', '#FF0000', '1*1*2', '1*1*3', 999, 999])
+  const parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
+  assert.deepEqual(parsed.preview.issues, [])
+  assert.equal(parsed.inputs[0].volume, 2)
+  assert.equal(parsed.inputs[0].colors[0].volume, 3)
 })
 
 test('import upserts matched colors in place, appends new colors, preserves images and omitted colors, and skips unchanged writes', async () => {
@@ -863,8 +880,8 @@ test('Excel image import groups main pictures, previews thumbnails, generates au
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.load(await importTemplateWorkbook())
   const sheet = workbook.getWorksheet('货品数据')
-  sheet.addRow(['IMAGE-IMPORT', '', null, 0, 0, 0, 'IMAGE-IMPORT-A'])
-  sheet.addRow(['IMAGE-IMPORT', '', null, 0, 0, 0, 'IMAGE-IMPORT-B', '指定蓝', '#0000FF'])
+  sheet.addRow(['IMAGE-IMPORT', '', null, 0, '', 0, 'IMAGE-IMPORT-A'])
+  sheet.addRow(['IMAGE-IMPORT', '', null, 0, '', 0, 'IMAGE-IMPORT-B', '指定蓝', '#0000FF'])
   const id = workbook.addImage({ buffer: Buffer.from(uploadImage().data), extension: 'png' })
   for (const [col, row] of [[2, 2], [9, 1], [9, 2]]) sheet.addImage(id, { tl: { col: col + 0.1, row: row + 0.1 }, ext: { width: 50, height: 40 } })
   const bytes = Buffer.from(await workbook.xlsx.writeBuffer())
@@ -1391,7 +1408,7 @@ test('paged queries validate IPC input and bound page size', () => {
 })
 
 test('new color drafts copy current defaults, start with zero stock, and keep independent values', () => {
-  const defaults = { unitPrice: '19.99', volume: '0.0012', weight: '0.125' }
+  const defaults = { unitPrice: '19.99', cartonSize: '0.1*0.1*0.12', volume: '0.0012', weight: '0.125' }
   const first = createColorDraft(defaults)
   assert.equal(first.colorHex, '#000000')
   assert.equal(first.colorHexSource, 'auto')
@@ -1401,21 +1418,38 @@ test('new color drafts copy current defaults, start with zero stock, and keep in
   const second = createColorDraft(defaults)
   assert.equal(first.unitPrice, '19.99')
   assert.equal(second.unitPrice, '29.99')
+  assert.equal(second.cartonSize, '0.1*0.1*0.12')
   assert.equal(second.volume, '0.0012')
   assert.equal(second.weight, '0.125')
   assert.notEqual(first.key, second.key)
-  const existing = createColorDraft(defaults, { code: 'EXISTING', colorName: '白色', colorHex: '#FFFFFF', stock: 8, unitPrice: 0, volume: 0, weight: 0 })
+  const existing = createColorDraft(defaults, { code: 'EXISTING', colorName: '白色', colorHex: '#FFFFFF', stock: 8, unitPrice: 0, cartonSize: '', volume: 0, weight: 0 })
   assert.equal(existing.stock, '8')
   assert.equal(existing.unitPrice, '0')
   assert.equal(existing.volume, '0')
   assert.equal(existing.weight, '0')
   assert.equal(existing.colorHex, '#FFFFFF')
   assert.equal(existing.colorHexSource, 'input')
-  const automatic = createColorDraft(defaults, { colorHex: '#0055FF', colorHexSource: 'auto', unitPrice: 0, volume: 0, weight: 0, stock: 0 })
+  const automatic = createColorDraft(defaults, { colorHex: '#0055FF', colorHexSource: 'auto', unitPrice: 0, cartonSize: '', volume: 0, weight: 0, stock: 0 })
   assert.equal(automatic.colorHexSource, 'auto')
   const generated = createColorDraft(defaults, undefined, 'AUTO-001')
   assert.equal(generated.code, 'AUTO-001')
   assert.equal(generated.colorName, '黑色')
+})
+
+test('carton sizes normalize separators and calculate rounded volumes in drafts', async () => {
+  const { normalizeCartonSize, volumeFromCartonSize } = await server.ssrLoadModule('/src/shared/goods.ts')
+  const { withCartonSize } = await server.ssrLoadModule('/src/renderer/src/components/goods-drafts.ts')
+  assert.equal(normalizeCartonSize(' 75 × 44 x 74 '), '75*44*74')
+  assert.equal(volumeFromCartonSize('75*44*74'), 244200)
+  assert.equal(volumeFromCartonSize('1.1111*1.1111*1'), 1.2345)
+  assert.equal(volumeFromCartonSize(''), 0)
+  for (const value of ['75*44', '75*44*74*1', '-1*2*3', '1*2*three', '1.00001*2*3', '999999999999999999999*2*3']) {
+    assert.equal(volumeFromCartonSize(value), null, value)
+  }
+  const draft = { unitPrice: '19.99', cartonSize: '', volume: '0', weight: '0.125' }
+  assert.deepEqual(withCartonSize(draft, '75*44*74'), { ...draft, cartonSize: '75*44*74', volume: '244200' })
+  assert.equal(withCartonSize(draft, 'invalid').volume, '')
+  assert.equal(withCartonSize({ ...draft, cartonSize: '75*44*74', volume: '244200' }, '').volume, '0')
 })
 
 test('dominant color counts visible RGB pixels, preserves black and ignores fully transparent pixels', async () => {
@@ -1430,8 +1464,8 @@ test('dominant color counts visible RGB pixels, preserves black and ignores full
 
 test('create and list persist defaults, color overrides, exact cents and summed stock', async () => {
   const value = input('CREATE')
-  value.colors.push({ code: 'CREATE-02', colorName: '黑色', colorHex: '#000000', stock: 7, unitPrice: 0.29, volume: 0, weight: 1.5 })
-  value.colors.push({ code: 'CREATE-03', colorName: '白色', colorHex: '#FFFFFF', stock: 4, unitPrice: 0, volume: 0, weight: 0 })
+  value.colors.push({ code: 'CREATE-02', colorName: '黑色', colorHex: '#000000', stock: 7, unitPrice: 0.29, cartonSize: '0*0*0', volume: 999, weight: 1.5 })
+  value.colors.push({ code: 'CREATE-03', colorName: '白色', colorHex: '#FFFFFF', stock: 4, unitPrice: 0, cartonSize: '0*0*0', volume: 0, weight: 0 })
   const result = await call('create', value)
   assert.equal(result.ok, true)
   const goods = result.goods
@@ -1448,6 +1482,76 @@ test('create and list persist defaults, color overrides, exact cents and summed 
   const row = databaseModule.getDatabase().prepare('SELECT unit_price_cents FROM goods_colors WHERE code = ?').get('CREATE-02')
   assert.equal(row.unit_price_cents, 29)
   assert.deepEqual((await call('list')).find((item) => item.id === goods.id), goods)
+})
+
+test('carton sizes drive goods and color volumes, ignore manual volumes and survive undo', async () => {
+  const created = await call('create', input('CARTON', {
+    cartonSize: '75*44*74', volume: 1,
+    colors: [
+      { code: 'CARTON-A', colorName: '红色', colorHex: '#FF0000', cartonSize: '10*20*30', volume: 999 },
+      { code: 'CARTON-B', colorName: '蓝色', colorHex: '#0000FF', volume: 999 }
+    ]
+  }))
+  assert.equal(created.ok, true)
+  assert.equal(created.goods.cartonSize, '75*44*74')
+  assert.equal(created.goods.volume, 244200)
+  assert.equal(created.goods.colors[0].volume, 6000)
+  assert.equal(created.goods.colors[1].cartonSize, '75*44*74')
+  assert.equal(created.goods.colors[1].volume, 244200)
+  const changed = await call('update', created.goods.id, {
+    ...created.goods, image: { kind: 'keep' }, cartonSize: '1.1111*1.1111*1', volume: 999,
+    colors: created.goods.colors.map((color, index) => ({ ...color, cartonSize: index === 0 ? '' : color.cartonSize, volume: 999 }))
+  })
+  assert.equal(changed.ok, true)
+  assert.equal(changed.goods.volume, 1.2345)
+  assert.equal(changed.goods.colors[0].cartonSize, '')
+  assert.equal(changed.goods.colors[0].volume, 0)
+  assert.equal(changed.goods.colors[1].volume, 244200)
+  await call('remove', created.goods.id)
+  assert.equal((await call('undo')).ok, true)
+  assert.deepEqual((await call('list')).find((goods) => goods.id === created.goods.id), changed.goods)
+  const blank = await call('create', input('CARTON-BLANK', {
+    cartonSize: '', volume: 123,
+    colors: [{ code: 'CARTON-BLANK-A', colorName: '', colorHex: '#000000', cartonSize: '', volume: 456 }]
+  }))
+  assert.equal(blank.ok, true)
+  assert.equal(blank.goods.volume, 0)
+  assert.equal(blank.goods.colors[0].volume, 0)
+  for (const cartonSize of ['75*44', '-1*2*3', '1.00001*2*3', 'invalid']) {
+    const invalid = await call('update', blank.goods.id, { ...blank.goods, image: { kind: 'keep' }, cartonSize })
+    assert.equal(invalid.ok, false, cartonSize)
+    assert.match(invalid.message, /箱规/)
+  }
+  assert.deepEqual((await call('list')).find((goods) => goods.id === blank.goods.id), blank.goods)
+  await call('remove', created.goods.id)
+  await call('remove', blank.goods.id)
+})
+
+test('legacy blank carton sizes preserve historical volumes until a size is provided or cleared', async () => {
+  const created = await call('create', input('CARTON-LEGACY'))
+  databaseModule.getDatabase().prepare('UPDATE goods SET carton_size = ?, volume = ? WHERE id = ?').run('', 12.5, created.goods.id)
+  databaseModule.getDatabase().prepare('UPDATE goods_colors SET carton_size = ?, volume = ? WHERE goods_id = ?').run('', 12.5, created.goods.id)
+  const legacy = (await call('list')).find((goods) => goods.id === created.goods.id)
+  const preserved = await call('update', legacy.id, {
+    ...legacy, name: '历史体积保留', image: { kind: 'keep' }, volume: 999,
+    colors: legacy.colors.map((color) => ({ ...color, volume: 999 }))
+  })
+  assert.equal(preserved.ok, true)
+  assert.equal(preserved.goods.volume, 12.5)
+  assert.equal(preserved.goods.colors[0].volume, 12.5)
+  const calculated = await call('update', legacy.id, {
+    ...preserved.goods, image: { kind: 'keep' }, cartonSize: '75*44*74',
+    colors: preserved.goods.colors.map((color) => ({ ...color, cartonSize: '10*20*30' }))
+  })
+  assert.equal(calculated.goods.volume, 244200)
+  assert.equal(calculated.goods.colors[0].volume, 6000)
+  const cleared = await call('update', legacy.id, {
+    ...calculated.goods, image: { kind: 'keep' }, cartonSize: '',
+    colors: calculated.goods.colors.map((color) => ({ ...color, cartonSize: '' }))
+  })
+  assert.equal(cleared.goods.volume, 0)
+  assert.equal(cleared.goods.colors[0].volume, 0)
+  await call('remove', legacy.id)
 })
 
 test('article numbers are required and unique, while goods names may repeat', async () => {
@@ -1498,7 +1602,7 @@ test('editing and removing colors recomputes stock without overwriting existing 
   const created = await call('create', value)
   const existingColor = created.goods.colors[0]
   const updated = await call('update', created.goods.id, {
-    ...value, unitPrice: 35, volume: 2, weight: 3, stock: 999,
+    ...value, unitPrice: 35, cartonSize: '1*1*2', volume: 999, weight: 3, stock: 999,
     colors: [existingColor, { code: 'EDIT-02', colorName: '白色', colorHex: '#FFFFFF', stock: 3 }]
   })
   assert.equal(updated.ok, true)
@@ -1513,16 +1617,16 @@ test('editing and removing colors recomputes stock without overwriting existing 
   assert.equal(cleared.goods.stock, 0)
 })
 
-test('invalid numeric input is rejected without changing stored data', async () => {
+test('invalid numeric and carton input is rejected without changing stored data', async () => {
   const created = await call('create', input('VALIDATION'))
   const original = created.goods
   const invalidCases = [
     { unitPrice: -1 }, { unitPrice: 1.234 }, { unitPrice: Infinity }, { unitPrice: '12' },
-    { unitPrice: Number.MAX_SAFE_INTEGER }, { volume: -1 }, { volume: 0.00001 }, { volume: NaN }, { weight: 0.00001 },
+    { unitPrice: Number.MAX_SAFE_INTEGER }, { cartonSize: -1 }, { cartonSize: '1*2' }, { cartonSize: NaN }, { weight: 0.00001 },
     { colors: [] }, { colors: [null] },
     ...[-1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1].map((stock) => ({ colors: [{ ...original.colors[0], stock }] })),
     { colors: [{ ...original.colors[0], unitPrice: -1 }] },
-    { colors: [{ ...original.colors[0], volume: null }] },
+    { colors: [{ ...original.colors[0], cartonSize: null }] },
     { colors: [{ ...original.colors[0], weight: 0.00001 }] },
     { colors: [{ ...original.colors[0], stock: Number.MAX_SAFE_INTEGER }, { ...original.colors[0], code: 'OVERFLOW', stock: 1 }] }
   ]
@@ -1533,8 +1637,8 @@ test('invalid numeric input is rejected without changing stored data', async () 
   assert.deepEqual((await call('list')).find((item) => item.id === original.id), original)
 })
 
-test('forms and both goods views display saved attributes and readonly goods stock', async () => {
-  const result = await call('create', input('RENDER', { colors: [{ code: 'RENDER-01', colorName: '绿色', colorHex: '#28876C', stock: 12, unitPrice: 0.29, volume: 0.002, weight: 0.125 }] }))
+test('forms and both goods views display carton sizes and readonly computed volumes', async () => {
+  const result = await call('create', input('RENDER', { colors: [{ code: 'RENDER-01', colorName: '绿色', colorHex: '#28876C', stock: 12, unitPrice: 0.29, cartonSize: '1*1*0.002', volume: 999, weight: 0.125 }] }))
   const goods = result.goods
   const noop = () => {}
   const form = renderToStaticMarkup(createElement(GoodsForm, { goods, onClose: noop, onSaved: noop }))
@@ -1542,10 +1646,17 @@ test('forms and both goods views display saved attributes and readonly goods sto
   assert.ok(stockInput)
   assert.match(stockInput, /readonly=""/i)
   assert.match(stockInput, /value="12"/)
+  for (const label of ['货品体积（自动计算）', '颜色体积（自动计算）']) {
+    const volumeInput = form.match(new RegExp(`<input[^>]*aria-label="${label}"[^>]*>`))?.[0]
+    assert.ok(volumeInput)
+    assert.match(volumeInput, /readonly=""/i)
+  }
   assert.match(form, /value="0.29"/)
+  assert.match(form, /value="0.1\*0.1\*0.12"/)
+  assert.match(form, /value="1\*1\*0.002"/)
   assert.match(form, /value="0.002"/)
   assert.match(form, /value="0.125"/)
-  assert.equal(form.match(/step="0.0001"/g)?.length, 4)
+  assert.equal(form.match(/step="0.0001"/g)?.length, 2)
   assert.match(form, /颜色编码/)
   assert.match(form, /粘贴（⌘V）剪贴板/)
   assert.doesNotMatch(form, /SKU|Sku|sku/)
@@ -1554,19 +1665,22 @@ test('forms and both goods views display saved attributes and readonly goods sto
   const createForm = renderToStaticMarkup(createElement(GoodsForm, { goods: null, onClose: noop, onSaved: noop }))
   assert.match(createForm, /货号（唯一）/)
   assert.equal(createForm.match(/value="0"/g)?.length, 4)
-  assert.equal(createForm.match(/readOnly=""/g)?.length, 1, 'create form should only have the readonly stock summary')
+  assert.equal(createForm.match(/readOnly=""/g)?.length, 2, 'create form should have readonly stock and volume summaries')
   assert.ok(createForm.indexOf('货号（唯一）') < createForm.indexOf('货品名称'), 'article number should be the first goods field')
   for (const View of [GoodsTable, GoodsGrid]) {
     const html = renderToStaticMarkup(createElement(View, { goods: [goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
     assert.match(html, /单价（元）/)
+    assert.match(html, /箱规（cm）/)
     assert.match(html, /体积（cm³）/)
     assert.match(html, /重量（g）/)
     assert.match(html, /19.99/)
+    assert.match(html, />0\.1\*0\.1\*0\.12</)
     assert.match(html, />0\.0012</)
     assert.match(html, />0\.125</)
     assert.match(html, />12</)
     assert.doesNotMatch(html, /SKU|Sku|sku/)
     if (View === GoodsGrid) {
+      assert.match(html, />1\*1\*0\.002</)
       assert.match(html, />0\.002</)
       assert.match(html, /<h3[^>]*>RENDER<\/h3>/)
       assert.ok(html.indexOf('>RENDER</h3>') < html.indexOf('class="card-meta"'))

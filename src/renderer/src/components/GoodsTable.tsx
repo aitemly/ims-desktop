@@ -59,6 +59,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
             <th>颜色</th>
             <th className="numeric">库存</th>
             <th className="numeric">单价（元）</th>
+            <th>箱规（cm）</th>
             <th className="numeric">体积（cm³）</th>
             <th className="numeric">重量（g）</th>
             <th>更新时间</th>
@@ -110,6 +111,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
                   </td>
                   <td className="numeric">{goods.stock.toLocaleString('zh-CN')}</td>
                   <td className="numeric">{formatPrice(goods.unitPrice)}</td>
+                  <td className="mono">{goods.cartonSize || '—'}</td>
                   <td className="numeric">{formatMeasurement(goods.volume)}</td>
                   <td className="numeric">{formatMeasurement(goods.weight)}</td>
                   <td className="cell-time">
@@ -132,7 +134,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
                 </tr>
                 {expanded && (
                   <tr data-goods-owner-id={goods.id} className={`color-detail-row${selected.has(goods.id) ? ' selected' : ''}`} id={`color-detail-${goods.id}`}>
-                    <td colSpan={11}>
+                    <td colSpan={12}>
                       <table className="color-table">
                         <thead>
                           <tr>
@@ -141,6 +143,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
                             <th>颜色值</th>
                             <th className="numeric">库存</th>
                             <th className="numeric">单价（元）</th>
+                            <th>箱规（cm）</th>
                             <th className="numeric">体积（cm³）</th>
                             <th className="numeric">重量（g）</th>
                           </tr>
@@ -158,6 +161,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
                               <td className="mono muted">{color.imageUrl ? '图片色样' : color.colorHex}</td>
                               <td className="numeric">{color.stock.toLocaleString('zh-CN')}</td>
                               <td className="numeric">{formatPrice(color.unitPrice)}</td>
+                              <td className="mono">{color.cartonSize || '—'}</td>
                               <td className="numeric">{formatMeasurement(color.volume)}</td>
                               <td className="numeric">{formatMeasurement(color.weight)}</td>
                             </tr>

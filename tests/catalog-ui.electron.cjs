@@ -265,7 +265,7 @@ async function main() {
     const created = await handlers.get('goods:create')(null, {
       name: `测试货品 ${code}`, articleNumber: `UI-${code}`,
       image: index === 42 ? { kind: 'replace', extension: 'png', data: new Uint8Array(sampleImage) } : { kind: 'keep' },
-      unitPrice: 19.99, volume: 0.0012, weight: 0.125,
+      unitPrice: 19.99, cartonSize: '0.1*0.1*0.12', volume: 0.0012, weight: 0.125,
       colors: ['红色', '绿色', '蓝色'].map((colorName, color) => ({
         code: `COLOR-${code}-${color}`, colorName,
         colorHex: ['#FF0000', '#00FF00', '#0000FF'][color], stock: index + color,
@@ -784,6 +784,39 @@ async function main() {
     await delay(80)
   })
 
+  await check('carton inputs calculate readonly goods and color volumes and persist to both views', async () => {
+    await newColorForm('CARTON-UI')
+    await setInput('[aria-label="货品箱规"]', '75*44*74')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="货品体积（自动计算）"]').value), '244200')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="货品体积（自动计算）"]').readOnly), true)
+    await setInput('[aria-label="颜色箱规"]', '10*20*30')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色体积（自动计算）"]').value), '6000')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色体积（自动计算）"]').readOnly), true)
+    await screenshot('carton-volume-form')
+    await click('保存货品')
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'carton goods saved')
+    await idle()
+    await search('CARTON-UI')
+    await idle()
+    assert.match(await evaluate(() => document.querySelector('[data-goods-id]').textContent), /75\*44\*74/)
+    await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
+    assert.match(await evaluate(() => document.querySelector('.color-table').textContent), /10\*20\*30/)
+    await click('卡片')
+    await idle()
+    const cardText = await evaluate(() => document.querySelector('.goods-card').textContent)
+    assert.match(cardText, /75\*44\*74/)
+    assert.match(cardText, /10\*20\*30/)
+    await screenshot('carton-volume-card')
+    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'CARTON-UI')
+    assert.equal(saved.volume, 244200)
+    assert.equal(saved.colors[0].volume, 6000)
+    await handlers.get('goods:remove')(null, saved.id)
+    await click('列表')
+    await idle()
+    await search('')
+    await idle()
+  })
+
   const ExcelJS = require('exceljs')
 
   await check('export selects across pages, restricts fields, previews before saving and preserves snapshots after cancel', async () => {
@@ -953,8 +986,8 @@ async function main() {
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.readFile(savePath)
     const sheet = workbook.getWorksheet('货品数据')
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-01', '红色', '#FF0000', null, 5])
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-02', '蓝色', '#0000FF', null, -1])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, '1*1*0.0012', 0.125, '000TEST-01', '红色', '#FF0000', null, 5])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, '1*1*0.0012', 0.125, '000TEST-02', '蓝色', '#0000FF', null, -1])
     openPath = join(artifacts, 'import-test.xlsx')
     await workbook.xlsx.writeFile(openPath)
     await click('选择 Excel 文件')
@@ -992,10 +1025,10 @@ async function main() {
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.readFile(join(artifacts, 'import-template.xlsx'))
     const sheet = workbook.getWorksheet('货品数据')
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-01', '深红色', '#CC0000', null, 9])
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-02', '蓝色', '#0000FF', null, 6])
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-03', '白色', '#FFFFFF', null, 2])
-    sheet.addRow(['IMPORT-NEW', '新增货品', null, 12, 2, 3, 'IMPORT-NEW-01', '黑色', '#000000', null, 1])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, '1*1*0.0012', 0.125, '000TEST-01', '深红色', '#CC0000', null, 9])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, '1*1*0.0012', 0.125, '000TEST-02', '蓝色', '#0000FF', null, 6])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, '1*1*0.0012', 0.125, '000TEST-03', '白色', '#FFFFFF', null, 2])
+    sheet.addRow(['IMPORT-NEW', '新增货品', null, 12, '1*1*2', 3, 'IMPORT-NEW-01', '黑色', '#000000', null, 1])
     openPath = join(artifacts, 'import-update.xlsx')
     await workbook.xlsx.writeFile(openPath)
     await click('批量导入')

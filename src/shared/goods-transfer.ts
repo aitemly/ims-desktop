@@ -9,6 +9,7 @@ export const EXPORT_FIELDS = [
   { key: 'name', label: '货品名称', dimension: 'goods' },
   { key: 'imageUrl', label: '货品主图', dimension: 'goods', image: true },
   { key: 'unitPrice', label: '货品单价（元）', dimension: 'goods' },
+  { key: 'cartonSize', label: '货品箱规（cm）', dimension: 'goods' },
   { key: 'volume', label: '货品体积（cm³）', dimension: 'goods' },
   { key: 'weight', label: '货品重量（g）', dimension: 'goods' },
   { key: 'stock', label: '货品总库存', dimension: 'goods' },
@@ -21,6 +22,7 @@ export const EXPORT_FIELDS = [
   { key: 'colorImageUrl', label: '颜色缩略图', dimension: 'color', image: true },
   { key: 'colorStock', label: '颜色库存', dimension: 'color' },
   { key: 'colorUnitPrice', label: '颜色单价（元）', dimension: 'color' },
+  { key: 'colorCartonSize', label: '颜色箱规（cm）', dimension: 'color' },
   { key: 'colorVolume', label: '颜色体积（cm³）', dimension: 'color' },
   { key: 'colorWeight', label: '颜色重量（g）', dimension: 'color' }
 ] as const
@@ -95,6 +97,7 @@ export function exportValue(goods: Goods, color: Color | undefined, field: Expor
     case 'colorImageUrl': return color?.imageUrl ?? ''
     case 'colorStock': return color?.stock ?? 0
     case 'colorUnitPrice': return color?.unitPrice ?? 0
+    case 'colorCartonSize': return color?.cartonSize ?? ''
     case 'colorVolume': return color?.volume ?? 0
     case 'colorWeight': return color?.weight ?? 0
     default: return goods[field] ?? ''
@@ -104,6 +107,7 @@ export function exportValue(goods: Goods, color: Color | undefined, field: Expor
 export const IMPORT_FIELDS = EXPORT_FIELDS.filter((field) =>
   !['stock', 'colorCount', 'createdAt', 'updatedAt'].includes(field.key)
 )
+export const IMPORT_WRITABLE_FIELDS = IMPORT_FIELDS.filter((field) => field.key !== 'volume' && field.key !== 'colorVolume')
 
 export const IMPORT_IMAGE_MAX_TOTAL_BYTES = 80 * 1024 * 1024
 export function isImportImageField(key: string): boolean {
