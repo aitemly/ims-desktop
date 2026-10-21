@@ -4,6 +4,7 @@ import {
   GOODS_CHANNELS,
   GOODS_IMAGE_EXTENSIONS,
   GOODS_IMAGE_MAX_BYTES,
+  MEASUREMENT_DECIMALS,
   type Goods,
   type GoodsAttributes,
   type GoodsImageChange,
@@ -237,8 +238,8 @@ function normalizeAttributes(
 ): GoodsAttributes {
   return {
     unitPrice: requireNumber(input?.unitPrice, `${label}单价`, 2, Number.MAX_SAFE_INTEGER / 100),
-    volume: requireNumber(input?.volume, `${label}体积`, 6),
-    weight: requireNumber(input?.weight, `${label}重量`, 6)
+    volume: requireNumber(input?.volume, `${label}体积`, MEASUREMENT_DECIMALS),
+    weight: requireNumber(input?.weight, `${label}重量`, MEASUREMENT_DECIMALS)
   }
 }
 

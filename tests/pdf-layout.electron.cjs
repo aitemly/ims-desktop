@@ -82,6 +82,7 @@ async function main() {
           company: document.querySelector('.pdf-header').textContent,
           watermark: document.querySelector('.pdf-watermark span')?.textContent ?? null,
           footer: document.querySelector('.pdf-footer').textContent,
+          bodyText: document.body.textContent,
           watermarkPosition: document.querySelector('.pdf-watermark') ? getComputedStyle(document.querySelector('.pdf-watermark')).position : null,
           cards: [...document.querySelectorAll('.pdf-card')].map(card => ({
             title: card.querySelector('h2').textContent,
@@ -111,6 +112,11 @@ async function main() {
     assert.equal(geometry.cards.length, fixture.document.rows.length)
     assert.ok(geometry.company.includes(fixture.document.pdfOptions?.companyName ?? '遠成箱包'))
     assert.match(geometry.footer, /导出时间：\d{4}\/\d{2}\/\d{2}/)
+    if (fixture.name === 'mixed-images') {
+      assert.match(geometry.bodyText, /15\.24/)
+      assert.match(geometry.bodyText, /0\.125/)
+      assert.doesNotMatch(geometry.bodyText, /15\.2400|0\.1250/)
+    }
     assert.equal(geometry.watermark, fixture.document.pdfOptions?.watermarkEnabled === false ? null : '遠成箱包')
     if (geometry.watermark) assert.equal(geometry.watermarkPosition, 'fixed')
     for (const card of geometry.cards) {

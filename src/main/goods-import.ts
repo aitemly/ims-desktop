@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs'
 import { GOODS_IMAGE_EXTENSIONS, GOODS_IMAGE_MAX_BYTES, DEFAULT_COLOR_HEX, type GoodsInput, type GoodsImageChange } from '../shared/goods'
-import { IMPORT_FIELDS, IMPORT_IMAGE_MAX_TOTAL_BYTES, isImportImageField, exportValue, type ImportIssue, type ImportPreview, type ImportRow } from '../shared/goods-transfer'
+import { IMPORT_FIELDS, IMPORT_IMAGE_MAX_TOTAL_BYTES, isImportImageField, isMeasurementField, exportValue, type ImportIssue, type ImportPreview, type ImportRow } from '../shared/goods-transfer'
 import { colorNameFromHex } from '../shared/color-names'
 import { createImportImageInspector, validateImportArchive, type ImportImageInspector, type ImportImageInspection } from './goods-import-images'
 import { getDatabase } from './database'
@@ -178,8 +178,12 @@ export async function importTemplateWorkbook(): Promise<Buffer> {
   const sheet = workbook.addWorksheet('货品数据', { views: [{ state: 'frozen', ySplit: 1 }] })
   sheet.columns = IMPORT_FIELDS.map((field) => ({ header: field.label, key: field.key, width: 24 }))
   sheet.getRow(1).font = { bold: true }
-  // Identifiers are text, so leading zeros remain intact when users fill the template.
-  for (const field of IMPORT_FIELDS.filter((field) => !NUMERIC_FIELDS.has(field.key))) sheet.getColumn(field.key).numFmt = '@'
+  for (const field of IMPORT_FIELDS) {
+    const column = sheet.getColumn(field.key)
+    if (!NUMERIC_FIELDS.has(field.key)) column.numFmt = '@'
+    else if (isMeasurementField(field.key)) column.numFmt = '0.####'
+    else column.numFmt = field.key === 'colorStock' ? '0' : '0.00'
+  }
   const instructions = workbook.addWorksheet('填写说明')
   instructions.getColumn(1).width = 115
   for (const text of [
@@ -187,7 +191,7 @@ export async function importTemplateWorkbook(): Promise<Buffer> {
     '必填：货号、颜色编码；新增颜色填写颜色色值（#RRGGBB）或提供颜色缩略图自动提色。货号和颜色编码按文本填写以保留前导零。',
     '同一货号的货品名称、单价、体积、重量必须一致；颜色编码在全库内唯一。',
     '匹配已有记录时，空白字段或未提供的列保留原值；填写 0 可将数值更新为零。新增货品数值、颜色库存留空默认为 0，新增颜色单价、体积、重量留空继承货品值。',
-    '单价为元（最多 2 位小数）；体积为 cm³、重量为 g（最多 6 位小数）；库存为非负整数。',
+    '单价为元（最多 2 位小数）；体积为 cm³、重量为 g（最多 4 位小数）；库存为非负整数。',
     '图片：插入浮动图片，将左上角放在对应数据行的「货品主图」或「颜色缩略图」列内，每格一张。暂不支持置于单元格的图片、图片公式、路径和链接。',
     '同货号主图只需一行放图；多行放图时内容必须一致。空白图片保留原图，相同内容跳过；不能通过导入删除图片。支持 PNG、JPG、WebP、GIF，单张不超过 10 MB、4000 万像素，每批图片总大小不超过 80 MB。',
     '显式色值和名称优先；未填写且来源为自动时，随颜色图提取中央主色、匹配名称，手动来源保留。导出的图片是缩略图，回导不恢复原始分辨率。',

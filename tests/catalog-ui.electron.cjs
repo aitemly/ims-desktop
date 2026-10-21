@@ -265,7 +265,7 @@ async function main() {
     const created = await handlers.get('goods:create')(null, {
       name: `测试货品 ${code}`, articleNumber: `UI-${code}`,
       image: index === 42 ? { kind: 'replace', extension: 'png', data: new Uint8Array(sampleImage) } : { kind: 'keep' },
-      unitPrice: 19.99, volume: 0.001234, weight: 0.125,
+      unitPrice: 19.99, volume: 0.0012, weight: 0.125,
       colors: ['红色', '绿色', '蓝色'].map((colorName, color) => ({
         code: `COLOR-${code}-${color}`, colorName,
         colorHex: ['#FF0000', '#00FF00', '#0000FF'][color], stock: index + color,
@@ -888,8 +888,8 @@ async function main() {
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.readFile(savePath)
     const sheet = workbook.getWorksheet('货品数据')
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.001234, 0.125, '000TEST-01', '红色', '#FF0000', null, 5])
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.001234, 0.125, '000TEST-02', '蓝色', '#0000FF', null, -1])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-01', '红色', '#FF0000', null, 5])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-02', '蓝色', '#0000FF', null, -1])
     openPath = join(artifacts, 'import-test.xlsx')
     await workbook.xlsx.writeFile(openPath)
     await click('选择 Excel 文件')
@@ -903,6 +903,10 @@ async function main() {
     await waitFor(() => document.querySelector('.transfer-summary')?.textContent.includes('校验通过'), 'import preview')
     assert.equal((await handlers.get('goods:list')(null)).some((item) => item.articleNumber === '000TEST'), false)
     assert.equal(await evaluate(() => document.querySelectorAll('.transfer-import-table tbody tr').length), 2)
+    const importPreviewCells = await evaluate(() => [...document.querySelectorAll('.transfer-import-table tbody td')].map((cell) => cell.textContent))
+    assert.ok(importPreviewCells.includes('0.0012'))
+    assert.ok(importPreviewCells.includes('0.125'))
+    assert.ok(!importPreviewCells.includes('0.1250'))
     await screenshot('import-preview')
     await click('确认导入 1 件货品')
     await waitFor(() => !document.querySelector('.transfer-dialog'), 'import confirmed')
@@ -923,9 +927,9 @@ async function main() {
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.readFile(join(artifacts, 'import-template.xlsx'))
     const sheet = workbook.getWorksheet('货品数据')
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.001234, 0.125, '000TEST-01', '深红色', '#CC0000', null, 9])
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.001234, 0.125, '000TEST-02', '蓝色', '#0000FF', null, 6])
-    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.001234, 0.125, '000TEST-03', '白色', '#FFFFFF', null, 2])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-01', '深红色', '#CC0000', null, 9])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-02', '蓝色', '#0000FF', null, 6])
+    sheet.addRow(['000TEST', '批量导入测试', null, 8.88, 0.0012, 0.125, '000TEST-03', '白色', '#FFFFFF', null, 2])
     sheet.addRow(['IMPORT-NEW', '新增货品', null, 12, 2, 3, 'IMPORT-NEW-01', '黑色', '#000000', null, 1])
     openPath = join(artifacts, 'import-update.xlsx')
     await workbook.xlsx.writeFile(openPath)

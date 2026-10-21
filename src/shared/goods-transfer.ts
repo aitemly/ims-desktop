@@ -26,6 +26,9 @@ export const EXPORT_FIELDS = [
 ] as const
 
 export type ExportField = typeof EXPORT_FIELDS[number]['key']
+export function isMeasurementField(key: string): boolean {
+  return key === 'volume' || key === 'weight' || key === 'colorVolume' || key === 'colorWeight'
+}
 export interface ExportRequest {
   goodsIds: number[]
   dimension: ExportDimension
