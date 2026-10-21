@@ -1691,13 +1691,13 @@ test('forms and both goods views display carton sizes and readonly computed volu
     assert.match(html, /19.99/)
     assert.match(html, />75\*44\*74</)
     assert.match(html, />0\.2442</)
-    assert.match(html, /包装属性/)
     assert.match(html, /容量（个\/箱）/)
     assert.match(html, /所需箱数（箱）/)
     assert.match(html, />0\.125</)
     assert.match(html, />12</)
     assert.doesNotMatch(html, /SKU|Sku|sku/)
     if (View === GoodsGrid) {
+      assert.match(html, /包装属性/)
       assert.doesNotMatch(html.match(/<li class="card-color"[\s\S]*?<\/li>/)?.[0] ?? '', /箱规|体积|容量|所需箱数/)
       assert.match(html, /<h3[^>]*>RENDER<\/h3>/)
       assert.ok(html.indexOf('>RENDER</h3>') < html.indexOf('class="card-meta"'))
@@ -1708,6 +1708,7 @@ test('forms and both goods views display carton sizes and readonly computed volu
       assert.match(html, /RENDER-01/)
     } else {
       assert.ok(html.indexOf('>货号</th>') < html.indexOf('>货品名称</th>'))
+      assert.doesNotMatch(html, /包装属性/)
       assert.match(html, /<td class="cell-article mono">RENDER<\/td>/)
     }
   }

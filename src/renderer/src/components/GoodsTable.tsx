@@ -52,23 +52,20 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
       <table ref={tableRef} tabIndex={-1} className="goods-table selectable" aria-label="货品列表" {...tableEvents}>
         <thead>
           <tr>
-            <th rowSpan={2} className="col-toggle" aria-label="展开" />
-            <th rowSpan={2} className="col-image">主图</th>
-            <th rowSpan={2}>货号</th>
-            <th rowSpan={2}>货品名称</th>
-            <th rowSpan={2}>颜色</th>
-            <th rowSpan={2} className="numeric">库存</th>
-            <th rowSpan={2} className="numeric">单价（元）</th>
-            <th colSpan={5} scope="colgroup" className="packaging-group">包装属性</th>
-            <th rowSpan={2}>更新时间</th>
-            <th rowSpan={2} className="col-actions">操作</th>
-          </tr>
-          <tr className="packaging-columns">
+            <th className="col-toggle" aria-label="展开" />
+            <th className="col-image">主图</th>
+            <th>货号</th>
+            <th>货品名称</th>
+            <th>颜色</th>
+            <th className="numeric">库存</th>
+            <th className="numeric">单价（元）</th>
             <th>箱规（cm）</th>
             <th className="numeric">单箱体积（m³）</th>
             <th className="numeric">容量（个/箱）</th>
             <th className="numeric">所需箱数（箱）</th>
             <th className="numeric">重量（g）</th>
+            <th>更新时间</th>
+            <th className="col-actions">操作</th>
           </tr>
         </thead>
         <tbody>

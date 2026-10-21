@@ -1521,20 +1521,6 @@ input::placeholder {
   padding-top: 10px;
 }
 
-.goods-table > thead .packaging-group {
-  text-align: center;
-  padding-top: 6px;
-  padding-bottom: 6px;
-  line-height: 16px;
-  height: 29px;
-  border-left: 1px solid var(--border);
-  border-right: 1px solid var(--border);
-}
-
-.goods-table > thead .packaging-columns th {
-  top: 29px;
-}
-
 .field input[readonly] {
   background: var(--surface-raised);
   color: var(--accent);
