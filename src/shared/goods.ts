@@ -76,6 +76,7 @@ export interface GoodsOverview {
   stock: number
   colors: number
   images: number
+  totalValueCents: string
 }
 
 export interface GoodsPage {

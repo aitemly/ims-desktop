@@ -7,6 +7,11 @@ export function formatPrice(value: number): string {
   return priceFormat.format(value)
 }
 
+export function formatPriceCents(value: string): string {
+  const cents = BigInt(value)
+  return `${(cents / 100n).toLocaleString('zh-CN')}.${(cents % 100n).toString().padStart(2, '0')}`
+}
+
 export function formatMeasurement(value: number): string {
   return measurementFormat.format(value)
 }

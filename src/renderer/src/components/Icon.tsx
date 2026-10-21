@@ -1,5 +1,6 @@
 type IconName =
   | 'box'
+  | 'money'
   | 'grid'
   | 'list'
   | 'search'
@@ -18,6 +19,7 @@ type IconName =
   | 'download'
 
 const paths: Record<IconName, string> = {
+  money: 'M3 5h18v14H3zM7 9h.01M17 15h.01M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
   upload: 'M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6',
   download: 'M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5',
   box: 'm12 3 9 5-9 5-9-5 9-5Zm-9 5v9l9 5 9-5V8M12 13v9M7.5 5.5l9 5',

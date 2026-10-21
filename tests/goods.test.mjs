@@ -1249,7 +1249,8 @@ test('paged queries have stable ordering, complete colors, global totals and rec
       total: allGoods.length,
       images: allGoods.filter((goods) => goods.imageUrl).length,
       colors: allGoods.reduce((sum, goods) => sum + goods.colors.length, 0),
-      stock: allGoods.reduce((sum, goods) => sum + goods.stock, 0)
+      stock: allGoods.reduce((sum, goods) => sum + goods.stock, 0),
+      totalValueCents: allGoods.flatMap((goods) => goods.colors).reduce((sum, color) => sum + BigInt(Math.round(color.unitPrice * 100)) * BigInt(color.stock), 0n).toString()
     })
     await call('remove', created[0].id)
     const clamped = call('list-page', { page: 3, pageSize: 3, keyword: 'PAGING-' })
@@ -1259,6 +1260,54 @@ test('paged queries have stable ordering, complete colors, global totals and rec
   } finally {
     for (const goods of created) await call('remove', goods.id)
   }
+})
+
+test('catalog valuation uses color prices, stays global through search and paging, and follows stock, price, deletion and undo', async () => {
+  const baseline = BigInt(call('list-page', { page: 1, pageSize: 1 }).overview.totalValueCents)
+  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const value = input('VALUATION', { unitPrice: 999, colors: [
+    { code: 'VALUATION-A', colorName: '红色', colorHex: '#FF0000', unitPrice: 10.01, stock: 3 },
+    { code: 'VALUATION-B', colorName: '绿色', colorHex: '#00FF00', unitPrice: 0.10, stock: 7 },
+    { code: 'VALUATION-C', colorName: '白色', colorHex: '#FFFFFF', unitPrice: 0, stock: 900 },
+    { code: 'VALUATION-D', colorName: '蓝色', colorHex: '#0000FF', unitPrice: 50, stock: 0 }
+  ] })
+  const created = await call('create', value)
+  assert.equal(created.ok, true)
+  const read = (keyword = '', page = 1) => BigInt(call('list-page', { page, pageSize: 1, keyword }).overview.totalValueCents) - baseline
+  try {
+    assert.equal(read(), 3073n)
+    assert.equal(read('VALUATION'), 3073n)
+    assert.equal(read('missing-valuation'), 3073n)
+    assert.equal(read('', 2), 3073n)
+    const stocks = created.goods.colors.map((color, index) => ({ id: color.id, stock: index === 0 ? 4 : color.stock }))
+    assert.equal((await call('update-stock', created.goods.id, stocks)).ok, true)
+    assert.equal(read(), 4074n)
+    assert.equal((await call('undo')).ok, true)
+    assert.equal(read(), 3073n)
+    await importGoodsBatch([{ ...value, colors: [{ ...value.colors[0], unitPrice: 20.02 }] }])
+    assert.equal(read(), 6076n)
+    await call('remove', created.goods.id)
+    assert.equal(read(), 0n)
+    assert.equal((await call('undo')).ok, true)
+    assert.equal(read(), 6076n)
+  } finally { await call('remove', created.goods.id) }
+})
+
+test('catalog valuation preserves cents beyond the JavaScript safe range and SQLite integer range', async () => {
+  const baseline = BigInt(call('list-page', { page: 1, pageSize: 1 }).overview.totalValueCents)
+  const created = await call('create', input('VALUATION-LARGE', { colors: [
+    { code: 'VALUATION-LARGE-A', colorName: '', colorHex: '#000000', unitPrice: 90071992547409, stock: Number.MAX_SAFE_INTEGER }
+  ] }))
+  assert.equal(created.ok, true)
+  try {
+    const result = call('list-page', { page: 1, pageSize: 1 }).overview.totalValueCents
+    assert.equal(BigInt(result) - baseline, 9007199254740900n * 9007199254740991n)
+    const { formatPriceCents } = await server.ssrLoadModule('/src/renderer/src/components/GoodsAttributes.tsx')
+    assert.equal(formatPriceCents('0'), '0.00')
+    assert.equal(formatPriceCents('10'), '0.10')
+    assert.equal(formatPriceCents('123456789'), '1,234,567.89')
+    assert.equal(formatPriceCents('900719925474099312'), '9,007,199,254,740,993.12')
+  } finally { await call('remove', created.goods.id) }
 })
 
 test('paged search matches names and color codes across pages and treats wildcard characters literally', async () => {

@@ -144,10 +144,16 @@ function listGoodsPage(database: DatabaseSync, value: unknown): GoodsPage {
       (SELECT COUNT(*) FROM goods_colors) AS colors,
       (SELECT COALESCE(SUM(stock), 0) FROM goods_colors) AS stock
     FROM goods
-  `).get() as unknown as GoodsOverview
+  `).get() as unknown as Omit<GoodsOverview, 'totalValueCents'>
+  // Individual prices and stocks are valid integers, but their products and
+  // catalog sum can exceed both JavaScript's safe range and SQLite's int64.
+  const valuation = database.prepare('SELECT unit_price_cents, stock FROM goods_colors')
+  valuation.setReadBigInts(true)
+  let totalValueCents = 0n
+  for (const row of valuation.iterate()) totalValueCents += (row.unit_price_cents as bigint) * (row.stock as bigint)
   return {
     items: rows.map((row) => toGoods(row, colorsByGoods.get(row.id) ?? [])),
-    total, page, pageSize, overview: { ...overview }
+    total, page, pageSize, overview: { ...overview, totalValueCents: totalValueCents.toString() }
   }
 }
 

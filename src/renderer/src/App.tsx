@@ -3,6 +3,7 @@ import { APP_DISPLAY_NAME } from '../../shared/app-info'
 import type { Goods, GoodsPage } from '../../shared/goods'
 import { importSummaryText } from '../../shared/goods-transfer'
 import { GoodsForm } from './components/GoodsForm'
+import { formatPriceCents } from './components/GoodsAttributes'
 import { GoodsGrid } from './components/GoodsGrid'
 import { GoodsStockDialog } from './components/GoodsStockDialog'
 import { GoodsTable } from './components/GoodsTable'
@@ -43,7 +44,7 @@ function App() {
   const { keyword, viewMode, pageSize } = query
   const goods = data?.items ?? []
   const total = data?.total ?? 0
-  const overview = data?.overview ?? { total: 0, stock: 0, colors: 0, images: 0 }
+  const overview = data?.overview ?? { total: 0, stock: 0, colors: 0, images: 0, totalValueCents: '0' }
   const loading = data?.query !== query && failure?.query !== query
   const loadError = failure?.query === query ? failure.message : null
   const error = mutationError ?? loadError
@@ -291,6 +292,14 @@ function App() {
                 <small>全部货品的颜色库存合计</small>
               </div>
               <span className="stat-icon purple"><Icon name="grid" /></span>
+            </article>
+            <article className="overview-card overview-value">
+              <div>
+                <p>货品总值</p>
+                <strong title={overviewUnavailable ? undefined : `${formatPriceCents(overview.totalValueCents)} 元`}>{overviewUnavailable ? '—' : formatPriceCents(overview.totalValueCents)}<span>元</span></strong>
+                <small>全部颜色单价 × 对应库存之和</small>
+              </div>
+              <span className="stat-icon green"><Icon name="money" /></span>
             </article>
             <article className="overview-card">
               <div>

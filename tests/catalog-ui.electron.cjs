@@ -300,6 +300,52 @@ async function main() {
     await screenshot('list-initial')
   })
 
+  await check('catalog value shows global color-price totals, survives search and updates after stock changes and undo', async () => {
+    const all = await handlers.get('goods:list')(null)
+    const cents = all.flatMap((goods) => goods.colors).reduce((sum, color) => sum + BigInt(Math.round(color.unitPrice * 100)) * BigInt(color.stock), 0n)
+    const title = (value) => `${(value / 100n).toLocaleString('zh-CN')}.${(value % 100n).toString().padStart(2, '0')} 元`
+    const displayed = () => evaluate(() => document.querySelector('.overview-value strong').title)
+    assert.equal(await displayed(), title(cents))
+    assert.equal(await evaluate(() => document.querySelectorAll('.overview-card').length), 5)
+    await search('UI-0042')
+    await idle()
+    assert.equal(await displayed(), title(cents))
+    await search('')
+    await idle()
+    const goods = all[0]
+    assert.equal((await handlers.get('goods:update-stock')(null, goods.id, goods.colors.map((color, index) => ({ id: color.id, stock: color.stock + (index === 0 ? 1 : 0) })))).ok, true)
+    await click('下一页')
+    await idle()
+    assert.equal(await displayed(), title(cents + BigInt(Math.round(goods.colors[0].unitPrice * 100))))
+    assert.equal((await handlers.get('goods:undo')(null)).ok, true)
+    await click('上一页')
+    await idle()
+    assert.equal(await displayed(), title(cents))
+    // Restore the stable ordering used by pagination scenarios after the mutation.
+    databaseModule.getDatabase().prepare('UPDATE goods SET updated_at = ?').run('2026-10-20T00:00:00.000Z')
+    await search('UI-')
+    await idle()
+    await search('')
+    await idle()
+    await screenshot('catalog-value-1000x700')
+    for (const [width, height] of [[1440, 1000], [390, 640]]) {
+      window.setContentSize(width, height)
+      await delay(80)
+      const layout = await evaluate(() => {
+        document.querySelector('.overview-value').scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        const card = document.querySelector('.overview-value').getBoundingClientRect()
+        const amount = document.querySelector('.overview-value strong').getBoundingClientRect()
+        return { left: card.left, right: card.right, amountRight: amount.right, width: innerWidth, documentWidth: document.documentElement.scrollWidth, contentHeight: document.querySelector('.catalog-content').clientHeight }
+      })
+      assert.ok(layout.left >= 0 && layout.right <= layout.width, JSON.stringify(layout))
+      assert.ok(layout.amountRight <= layout.right && layout.documentWidth <= layout.width, JSON.stringify(layout))
+      assert.ok(layout.contentHeight > 40, JSON.stringify(layout))
+      await screenshot(`catalog-value-${width}x${height}`)
+    }
+    window.setContentSize(1000, 700)
+    await delay(80)
+  })
+
   await check('only the data area scrolls; table header and pagination stay visible', async () => {
     const before = await geometry()
     await scrollToBottom()
