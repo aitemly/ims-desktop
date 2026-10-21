@@ -34,6 +34,7 @@ interface GoodsRow {
   unit_price_cents: number
   carton_size: string
   volume: number
+  capacity: number
   weight: number
   created_at: string
   updated_at: string
@@ -50,15 +51,13 @@ interface ColorRow {
   image_file: string | null
   stock: number
   unit_price_cents: number
-  carton_size: string
-  volume: number
   weight: number
 }
 
 class GoodsValidationError extends Error {}
 
-const GOODS_COLUMNS = 'id, name, article_number, image_file, unit_price_cents, carton_size, volume, weight, created_at, updated_at'
-const COLOR_COLUMNS = 'id, goods_id, code, color_name, color_name_source, color_hex, color_hex_source, image_file, stock, unit_price_cents, carton_size, volume, weight'
+const GOODS_COLUMNS = 'id, name, article_number, image_file, unit_price_cents, carton_size, volume, capacity, weight, created_at, updated_at'
+const COLOR_COLUMNS = 'id, goods_id, code, color_name, color_name_source, color_hex, color_hex_source, image_file, stock, unit_price_cents, weight'
 const COLOR_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/
 
 function toColor(row: ColorRow): Color {
@@ -72,8 +71,6 @@ function toColor(row: ColorRow): Color {
     imageUrl: row.image_file ? goodsImageUrl(row.image_file) : null,
     stock: row.stock,
     unitPrice: row.unit_price_cents / 100,
-    cartonSize: row.carton_size,
-    volume: row.volume,
     weight: row.weight
   }
 }
@@ -87,6 +84,7 @@ function toGoods(row: GoodsRow, colors: Color[]): Goods {
     unitPrice: row.unit_price_cents / 100,
     cartonSize: row.carton_size,
     volume: row.volume,
+    capacity: row.capacity,
     weight: row.weight,
     stock: colors.reduce((total, color) => total + color.stock, 0),
     colors,
@@ -255,11 +253,12 @@ function normalizeAttributes(
     unitPrice: requireNumber(input?.unitPrice, `${label}单价`, 2, Number.MAX_SAFE_INTEGER / 100),
     cartonSize,
     volume: cartonSize === '' ? requireNumber(legacyVolume, `${label}体积`, MEASUREMENT_DECIMALS) : calculatedVolume,
+    capacity: requireNumber(input?.capacity, `${label}容量`, 0),
     weight: requireNumber(input?.weight, `${label}重量`, MEASUREMENT_DECIMALS)
   }
 }
 
-function normalizeColors(value: unknown, defaults: GoodsAttributes, previousColors: readonly Color[] = []): ColorInput[] {
+function normalizeColors(value: unknown, defaults: GoodsAttributes): ColorInput[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new GoodsValidationError('至少需要一种颜色')
   }
@@ -292,10 +291,6 @@ function normalizeColors(value: unknown, defaults: GoodsAttributes, previousColo
       throw new GoodsValidationError(`${label}记录重复`)
     }
     if (id !== undefined) ids.add(id)
-    const previous = previousColors.find((color) => id === undefined ? color.code === code : color.id === id)
-    const legacyVolume = previous?.cartonSize === ''
-      ? previous.volume
-      : !previous && defaults.cartonSize === '' ? defaults.volume : 0
     return {
       id,
       code,
@@ -305,15 +300,8 @@ function normalizeColors(value: unknown, defaults: GoodsAttributes, previousColo
       colorHexSource,
       image: normalizeImage(item.image === undefined ? { kind: 'keep' } : item.image, `${label}缩略图`),
       stock: requireNumber(item.stock === undefined ? 0 : item.stock, `${label}库存`, 0),
-      ...normalizeAttributes(
-        {
-          unitPrice: item.unitPrice === undefined ? defaults.unitPrice : item.unitPrice,
-          cartonSize: item.cartonSize === undefined ? previous?.cartonSize ?? defaults.cartonSize : item.cartonSize,
-          weight: item.weight === undefined ? defaults.weight : item.weight
-        },
-        label,
-        legacyVolume
-      )
+      unitPrice: requireNumber(item.unitPrice === undefined ? defaults.unitPrice : item.unitPrice, `${label}单价`, 2, Number.MAX_SAFE_INTEGER / 100),
+      weight: requireNumber(item.weight === undefined ? defaults.weight : item.weight, `${label}重量`, MEASUREMENT_DECIMALS)
     }
   })
   if (!Number.isSafeInteger(colors.reduce((total, color) => total + color.stock, 0))) {
@@ -327,6 +315,7 @@ function normalizeInput(value: unknown, existing?: Goods): GoodsInput {
   const attributes = normalizeAttributes({
     unitPrice: input?.unitPrice,
     cartonSize: input?.cartonSize === undefined ? existing?.cartonSize ?? '' : input.cartonSize,
+    capacity: input?.capacity === undefined ? existing?.capacity ?? 0 : input.capacity,
     weight: input?.weight
   }, '货品', existing?.cartonSize === '' ? existing.volume : 0)
   return {
@@ -334,7 +323,7 @@ function normalizeInput(value: unknown, existing?: Goods): GoodsInput {
     articleNumber: requireText(input?.articleNumber, '货号', 100),
     image: normalizeImage(input?.image),
     ...attributes,
-    colors: normalizeColors(input?.colors, attributes, existing?.colors)
+    colors: normalizeColors(input?.colors, attributes)
   }
 }
 
@@ -387,31 +376,31 @@ export async function importGoodsBatch(values: unknown[], expectedBaseline?: str
       }
       const now = new Date().toISOString()
       const insert = database.prepare(`INSERT INTO goods
-        (name, article_number, image_file, unit_price_cents, carton_size, volume, weight, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      const updateGoods = database.prepare('UPDATE goods SET name = ?, unit_price_cents = ?, carton_size = ?, volume = ?, weight = ?, updated_at = ?, image_file = ? WHERE id = ?')
-      const updateColor = database.prepare('UPDATE goods_colors SET color_name = ?, color_name_source = ?, color_hex = ?, color_hex_source = ?, stock = ?, unit_price_cents = ?, carton_size = ?, volume = ?, weight = ?, image_file = ? WHERE id = ?')
-      const insertColor = database.prepare(`INSERT INTO goods_colors (goods_id, code, color_name, color_name_source, color_hex, color_hex_source, sort_order, stock, unit_price_cents, carton_size, volume, weight, image_file)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        (name, article_number, image_file, unit_price_cents, carton_size, volume, capacity, weight, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      const updateGoods = database.prepare('UPDATE goods SET name = ?, unit_price_cents = ?, carton_size = ?, volume = ?, capacity = ?, weight = ?, updated_at = ?, image_file = ? WHERE id = ?')
+      const updateColor = database.prepare('UPDATE goods_colors SET color_name = ?, color_name_source = ?, color_hex = ?, color_hex_source = ?, stock = ?, unit_price_cents = ?, weight = ?, image_file = ? WHERE id = ?')
+      const insertColor = database.prepare(`INSERT INTO goods_colors (goods_id, code, color_name, color_name_source, color_hex, color_hex_source, sort_order, stock, unit_price_cents, weight, image_file)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       for (const [index, { input, existing, goodsChanged, colors }] of plan.items.entries()) {
         const images = staged[index]
         if (!existing) {
-          const result = insert.run(input.name, input.articleNumber, images.main, Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.weight, now, now)
+          const result = insert.run(input.name, input.articleNumber, images.main, Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.capacity, input.weight, now, now)
           insertColors(database, Number(result.lastInsertRowid), colors.map(({ input: color }, i) => ({ ...color, imageFile: images.colors[i] })))
           continue
         }
         if (!goodsChanged && colors.every((color) => !color.changed)) continue
         const mainFile = input.image.kind === 'replace' ? images.main : existing.imageUrl ? goodsImageFileName(existing.imageUrl) : null
         if (input.image.kind === 'replace' && existing.imageUrl) obsolete.push(goodsImageFileName(existing.imageUrl))
-        if (goodsChanged) updateGoods.run(input.name, Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.weight, now, mainFile, existing.id)
+        if (goodsChanged) updateGoods.run(input.name, Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.capacity, input.weight, now, mainFile, existing.id)
         else database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(now, existing.id)
         let sortOrder = (database.prepare('SELECT COALESCE(MAX(sort_order), -1) AS last FROM goods_colors WHERE goods_id = ?').get(existing.id) as { last: number }).last
         for (const [i, { input: color, existing: previous, changed }] of colors.entries()) {
           if (!changed) continue
           const imageFile = color.image?.kind === 'replace' ? images.colors[i] : previous?.imageUrl ? goodsImageFileName(previous.imageUrl) : null
           if (color.image?.kind === 'replace' && previous?.imageUrl) obsolete.push(goodsImageFileName(previous.imageUrl))
-          if (previous) updateColor.run(color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, color.stock, Math.round(color.unitPrice * 100), color.cartonSize, color.volume, color.weight, imageFile, previous.id)
-          else insertColor.run(existing.id, color.code, color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, ++sortOrder, color.stock, Math.round(color.unitPrice * 100), color.cartonSize, color.volume, color.weight, imageFile)
+          if (previous) updateColor.run(color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, color.stock, Math.round(color.unitPrice * 100), color.weight, imageFile, previous.id)
+          else insertColor.run(existing.id, color.code, color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, ++sortOrder, color.stock, Math.round(color.unitPrice * 100), color.weight, imageFile)
         }
       }
       return { ...plan.summary, goodsCount: plan.summary.createdGoodsCount + plan.summary.updatedGoodsCount, colorCount: plan.summary.createdColorCount + plan.summary.updatedColorCount }
@@ -478,13 +467,13 @@ interface SavedColor extends ColorInput {
 
 function insertColors(database: DatabaseSync, goodsId: number, colors: SavedColor[]): void {
   const insert = database.prepare(
-    `INSERT INTO goods_colors (id, goods_id, code, color_name, color_name_source, color_hex, color_hex_source, sort_order, stock, unit_price_cents, carton_size, volume, weight, image_file)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO goods_colors (id, goods_id, code, color_name, color_name_source, color_hex, color_hex_source, sort_order, stock, unit_price_cents, weight, image_file)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
   colors.forEach((color, index) => {
     insert.run(
       color.id ?? null, goodsId, color.code, color.colorName, color.colorNameSource ?? (color.colorName ? 'input' : 'auto'), color.colorHex, color.colorHexSource ?? 'input', index,
-      color.stock, Math.round(color.unitPrice * 100), color.cartonSize, color.volume, color.weight, color.imageFile
+      color.stock, Math.round(color.unitPrice * 100), color.weight, color.imageFile
     )
   })
 }
@@ -549,12 +538,12 @@ async function createGoods(input: GoodsInput): Promise<Goods> {
       const now = new Date().toISOString()
       const result = database
         .prepare(
-          `INSERT INTO goods (name, article_number, image_file, unit_price_cents, carton_size, volume, weight, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO goods (name, article_number, image_file, unit_price_cents, carton_size, volume, capacity, weight, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           input.name, input.articleNumber, staged.main,
-          Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.weight, now, now
+          Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.capacity, input.weight, now, now
         )
       const goodsId = Number(result.lastInsertRowid)
       insertColors(database, goodsId, colors)
@@ -594,10 +583,10 @@ async function updateGoods(id: number, input: GoodsInput): Promise<Goods> {
         input.image.kind === 'replace' ? staged.main : input.image.kind === 'remove' ? null : existing.image_file
       database
         .prepare(`UPDATE goods SET name = ?, article_number = ?, image_file = ?, unit_price_cents = ?,
-                  carton_size = ?, volume = ?, weight = ?, updated_at = ? WHERE id = ?`)
+                  carton_size = ?, volume = ?, capacity = ?, weight = ?, updated_at = ? WHERE id = ?`)
         .run(
           input.name, input.articleNumber, nextImageFile,
-          Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.weight, new Date().toISOString(), id
+          Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.capacity, input.weight, new Date().toISOString(), id
         )
       database.prepare('DELETE FROM goods_colors WHERE goods_id = ?').run(id)
       insertColors(database, id, colors)
@@ -685,11 +674,11 @@ function undoDelete(operation: Extract<UndoOperation, { kind: 'delete' }>): Good
         }
       }
       database.prepare(
-        `INSERT INTO goods (id, name, article_number, image_file, unit_price_cents, carton_size, volume, weight, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO goods (id, name, article_number, image_file, unit_price_cents, carton_size, volume, capacity, weight, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         goods.id, goods.name, goods.article_number, goods.image_file,
-        goods.unit_price_cents, goods.carton_size, goods.volume, goods.weight, goods.created_at, goods.updated_at
+        goods.unit_price_cents, goods.carton_size, goods.volume, goods.capacity, goods.weight, goods.created_at, goods.updated_at
       )
       insertColors(database, goods.id, colors.map((color) => ({
         id: color.id,
@@ -700,8 +689,6 @@ function undoDelete(operation: Extract<UndoOperation, { kind: 'delete' }>): Good
         colorHexSource: color.color_hex_source,
         stock: color.stock,
         unitPrice: color.unit_price_cents / 100,
-        cartonSize: color.carton_size,
-        volume: color.volume,
         weight: color.weight,
         imageFile: color.image_file
       })))

@@ -1,4 +1,4 @@
-import type { Color, Goods } from './goods'
+import { cartonsForStock, type Color, type Goods } from './goods'
 import type { PdfExportOptions } from './pdf-export'
 
 export type ExportDimension = 'goods' | 'color'
@@ -10,7 +10,9 @@ export const EXPORT_FIELDS = [
   { key: 'imageUrl', label: '货品主图', dimension: 'goods', image: true },
   { key: 'unitPrice', label: '货品单价（元）', dimension: 'goods' },
   { key: 'cartonSize', label: '货品箱规（cm）', dimension: 'goods' },
-  { key: 'volume', label: '货品体积（cm³）', dimension: 'goods' },
+  { key: 'volume', label: '货品体积（m³）', dimension: 'goods' },
+  { key: 'capacity', label: '货品容量（个/箱）', dimension: 'goods' },
+  { key: 'cartonCount', label: '所需箱数（箱）', dimension: 'goods' },
   { key: 'weight', label: '货品重量（g）', dimension: 'goods' },
   { key: 'stock', label: '货品总库存', dimension: 'goods' },
   { key: 'colorCount', label: '颜色数量', dimension: 'goods' },
@@ -22,14 +24,12 @@ export const EXPORT_FIELDS = [
   { key: 'colorImageUrl', label: '颜色缩略图', dimension: 'color', image: true },
   { key: 'colorStock', label: '颜色库存', dimension: 'color' },
   { key: 'colorUnitPrice', label: '颜色单价（元）', dimension: 'color' },
-  { key: 'colorCartonSize', label: '颜色箱规（cm）', dimension: 'color' },
-  { key: 'colorVolume', label: '颜色体积（cm³）', dimension: 'color' },
   { key: 'colorWeight', label: '颜色重量（g）', dimension: 'color' }
 ] as const
 
 export type ExportField = typeof EXPORT_FIELDS[number]['key']
 export function isMeasurementField(key: string): boolean {
-  return key === 'volume' || key === 'weight' || key === 'colorVolume' || key === 'colorWeight'
+  return key === 'volume' || key === 'weight' || key === 'colorWeight'
 }
 export interface ExportRequest {
   goodsIds: number[]
@@ -97,17 +97,16 @@ export function exportValue(goods: Goods, color: Color | undefined, field: Expor
     case 'colorImageUrl': return color?.imageUrl ?? ''
     case 'colorStock': return color?.stock ?? 0
     case 'colorUnitPrice': return color?.unitPrice ?? 0
-    case 'colorCartonSize': return color?.cartonSize ?? ''
-    case 'colorVolume': return color?.volume ?? 0
+    case 'cartonCount': return cartonsForStock(goods.stock, goods.capacity) ?? ''
     case 'colorWeight': return color?.weight ?? 0
     default: return goods[field] ?? ''
   }
 }
 
 export const IMPORT_FIELDS = EXPORT_FIELDS.filter((field) =>
-  !['stock', 'colorCount', 'createdAt', 'updatedAt'].includes(field.key)
+  !['stock', 'cartonCount', 'colorCount', 'createdAt', 'updatedAt'].includes(field.key)
 )
-export const IMPORT_WRITABLE_FIELDS = IMPORT_FIELDS.filter((field) => field.key !== 'volume' && field.key !== 'colorVolume')
+export const IMPORT_WRITABLE_FIELDS = IMPORT_FIELDS.filter((field) => field.key !== 'volume')
 
 export const IMPORT_IMAGE_MAX_TOTAL_BYTES = 80 * 1024 * 1024
 export function isImportImageField(key: string): boolean {

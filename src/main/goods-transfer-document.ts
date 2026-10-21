@@ -20,7 +20,7 @@ const escapeHtml = (value: string | number) => String(value).replace(/[&<>"']/g,
 export const fieldDefinition = (key: ExportField) => EXPORT_FIELDS.find((field) => field.key === key)!
 export const isImageField = (key: ExportField) => 'image' in fieldDefinition(key)
 const isDateField = (key: ExportField) => key === 'createdAt' || key === 'updatedAt'
-const decimalPlaces = (key: ExportField) => key === 'stock' || key === 'colorCount' ? 0 : isMeasurementField(key) ? MEASUREMENT_DECIMALS : 2
+const decimalPlaces = (key: ExportField) => ['stock', 'colorCount', 'capacity', 'cartonCount'].includes(key) ? 0 : isMeasurementField(key) ? MEASUREMENT_DECIMALS : 2
 const numberFormat = (key: ExportField) => isMeasurementField(key) ? `0.${'#'.repeat(MEASUREMENT_DECIMALS)}` : decimalPlaces(key) === 0 ? '0' : `0.${'0'.repeat(decimalPlaces(key))}`
 const pad = (value: number) => String(value).padStart(2, '0')
 const workbookPalette = {

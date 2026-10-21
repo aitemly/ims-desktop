@@ -7,7 +7,7 @@ import { getDatabase } from './database'
 import { listGoods, previewGoodsBatch, validateGoodsBatch } from './goods'
 
 export const IMPORT_HEADERS = IMPORT_WRITABLE_FIELDS.map((field) => field.label)
-const NUMERIC_FIELDS = new Set(['unitPrice', 'weight', 'colorStock', 'colorUnitPrice', 'colorWeight'])
+const NUMERIC_FIELDS = new Set(['unitPrice', 'capacity', 'weight', 'colorStock', 'colorUnitPrice', 'colorWeight'])
 const ARTICLE_INDEX = IMPORT_FIELDS.findIndex((field) => field.key === 'articleNumber')
 const CODE_INDEX = IMPORT_FIELDS.findIndex((field) => field.key === 'code')
 
@@ -95,10 +95,6 @@ export async function parseImport(buffer: Buffer, inspectorFactory: () => Import
           values[field.key] = exportValue(existing, existingColor, field.key)
           continue
         }
-        if ((text === null || text === '') && field.key === 'colorCartonSize' && !existingColor) {
-          values[field.key] = values.cartonSize ?? ''
-          continue
-        }
         if (NUMERIC_FIELDS.has(field.key)) {
           const fallback = field.key.startsWith('color') && field.key !== 'colorStock'
             ? values[field.key.slice(5, 6).toLowerCase() + field.key.slice(6)] ?? 0 : 0
@@ -108,9 +104,9 @@ export async function parseImport(buffer: Buffer, inspectorFactory: () => Import
       }
       const input: GoodsInput = {
         articleNumber: String(values.articleNumber), name: String(values.name), image: pictures.get(`${rowNumber}:imageUrl`)?.image ?? { kind: 'keep' },
-        unitPrice: Number(values.unitPrice), cartonSize: String(values.cartonSize), volume: existing?.volume ?? 0, weight: Number(values.weight),
+        unitPrice: Number(values.unitPrice), cartonSize: String(values.cartonSize), volume: existing?.volume ?? 0, capacity: Number(values.capacity), weight: Number(values.weight),
         colors: [{ code: String(values.code), colorName: String(values.colorName), colorHex: String(values.colorHex), image: pictures.get(`${rowNumber}:colorImageUrl`)?.image,
-          stock: Number(values.colorStock), unitPrice: Number(values.colorUnitPrice), cartonSize: String(values.colorCartonSize), volume: existingColor?.volume ?? existing?.volume ?? 0, weight: Number(values.colorWeight) }]
+          stock: Number(values.colorStock), unitPrice: Number(values.colorUnitPrice), weight: Number(values.colorWeight) }]
       }
       const color = input.colors[0]
       const explicit = (label: string) => {
@@ -132,8 +128,8 @@ export async function parseImport(buffer: Buffer, inspectorFactory: () => Import
       codes.add(input.colors[0].code)
       const previous = groups.get(input.articleNumber)
       if (previous) {
-        if (['name', 'unitPrice', 'cartonSize', 'weight'].some((key) => previous.input[key as keyof GoodsInput] !== checked[key as keyof GoodsInput])) {
-          throw new Error(`同一货号的货品名称、单价、箱规和重量必须一致（与第 ${previous.row} 行冲突）`)
+        if (['name', 'unitPrice', 'cartonSize', 'capacity', 'weight'].some((key) => previous.input[key as keyof GoodsInput] !== checked[key as keyof GoodsInput])) {
+          throw new Error(`同一货号的货品名称、单价、箱规、容量和重量必须一致（与第 ${previous.row} 行冲突）`)
         }
         if (checked.image.kind === 'replace') {
           if (previous.input.image.kind === 'replace' && !Buffer.from(previous.input.image.data).equals(checked.image.data)) throw new Error(`同一货号的货品主图必须一致（与第 ${previous.imageRow} 行冲突）`)
@@ -186,16 +182,16 @@ export async function importTemplateWorkbook(): Promise<Buffer> {
     const column = sheet.getColumn(field.key)
     if (!NUMERIC_FIELDS.has(field.key)) column.numFmt = '@'
     else if (isMeasurementField(field.key)) column.numFmt = '0.####'
-    else column.numFmt = field.key === 'colorStock' ? '0' : '0.00'
+    else column.numFmt = ['colorStock', 'capacity'].includes(field.key) ? '0' : '0.00'
   }
   const instructions = workbook.addWorksheet('填写说明')
   instructions.getColumn(1).width = 115
   for (const text of [
     '在「货品数据」工作表填写，一行代表一种颜色；同一货号的多种颜色分行填写。',
     '必填：货号、颜色编码；新增颜色填写颜色色值（#RRGGBB）或提供颜色缩略图自动提色。货号和颜色编码按文本填写以保留前导零。',
-    '同一货号的货品名称、单价、箱规、重量必须一致；颜色编码在全库内唯一。',
-    '匹配已有记录时，空白字段或未提供的列保留原值；填写 0 可将数值更新为零。新增货品数值、颜色库存留空默认为 0，新增颜色单价、箱规、重量留空继承货品值。',
-    '箱规按 长*宽*高 填写，例如 75*44*74，尺寸单位 cm、最多 4 位小数；体积由箱规自动计算（cm³，最多 4 位小数），无需填写。重量单位为 g（最多 4 位小数），库存为非负整数。',
+    '同一货号的货品名称、单价、箱规、容量、重量必须一致；颜色编码在全库内唯一。',
+    '匹配已有记录时，空白字段或未提供的列保留原值；填写 0 可将数值更新为零。新增货品数值、颜色库存留空默认为 0，新增颜色单价、重量留空继承货品值。',
+    '箱规按 长*宽*高 填写，例如 75*44*74，尺寸单位 cm、最多 4 位小数；体积由箱规自动计算（m³，最多 4 位小数），无需填写。容量为每箱可装的货品个数，填非负整数，0 表示未设置；所需箱数按总库存除以容量向上取整。重量单位为 g（最多 4 位小数），库存为非负整数。',
     '图片：插入浮动图片，将左上角放在对应数据行的「货品主图」或「颜色缩略图」列内，每格一张。暂不支持置于单元格的图片、图片公式、路径和链接。',
     '同货号主图只需一行放图；多行放图时内容必须一致。空白图片保留原图，相同内容跳过；不能通过导入删除图片。支持 PNG、JPG、WebP、GIF，单张不超过 10 MB、4000 万像素，每批图片总大小不超过 80 MB。',
     '显式色值和名称优先；未填写且来源为自动时，随颜色图提取中央主色、匹配名称，手动来源保留。导出的图片是缩略图，回导不恢复原始分辨率。',

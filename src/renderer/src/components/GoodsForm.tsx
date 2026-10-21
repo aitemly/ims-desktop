@@ -4,6 +4,7 @@ import {
   GOODS_IMAGE_MAX_BYTES,
   DEFAULT_COLOR_HEX,
   CARTON_SIZE_MAX_LENGTH,
+  cartonsForStock,
   type Goods,
   type GoodsImageChange,
   type GoodsInput
@@ -30,16 +31,16 @@ const CLIPBOARD_MIME_EXTENSIONS: Record<string, string> = {
   'image/gif': 'gif'
 }
 interface AttributeField {
-  key: 'unitPrice' | 'cartonSize' | 'volume' | 'weight'
+  key: 'cartonSize' | 'volume' | 'capacity' | 'weight'
   label: string
   step?: string
   max?: number
   readOnly?: boolean
 }
 const ATTRIBUTE_FIELDS: readonly AttributeField[] = [
-  { key: 'unitPrice', label: '单价（元）', step: '0.01', max: Number.MAX_SAFE_INTEGER / 100 },
   { key: 'cartonSize', label: '箱规（长*宽*高，cm）' },
-  { key: 'volume', label: '体积（cm³，自动计算）', readOnly: true },
+  { key: 'volume', label: '体积（m³，自动计算）', readOnly: true },
+  { key: 'capacity', label: '容量（个/箱）', step: '1', max: Number.MAX_SAFE_INTEGER },
   { key: 'weight', label: '重量（g）', step: '0.0001', max: Number.MAX_SAFE_INTEGER }
 ]
 
@@ -306,9 +307,10 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
         unitPrice: Number(attributes.unitPrice),
         cartonSize: attributes.cartonSize,
         volume: Number(attributes.volume),
+        capacity: Number(attributes.capacity),
         weight: Number(attributes.weight),
         image,
-        colors: await Promise.all(colors.map(async ({ id, code, colorName, colorNameSource, colorHex, colorHexSource, stock, unitPrice, cartonSize, volume, weight, newImage, imageRemoved }) => ({
+        colors: await Promise.all(colors.map(async ({ id, code, colorName, colorNameSource, colorHex, colorHexSource, stock, unitPrice, weight, newImage, imageRemoved }) => ({
           id,
           code,
           colorName,
@@ -320,8 +322,6 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
             : imageRemoved ? { kind: 'remove' as const } : { kind: 'keep' as const },
           stock: Number(stock),
           unitPrice: Number(unitPrice),
-          cartonSize,
-          volume: Number(volume),
           weight: Number(weight)
         })))
       }
@@ -404,54 +404,78 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
 
           <section className="form-fields">
             <h3 className="form-section-title">基本信息</h3>
-            <label className="field">
-              <span>{goods ? '货号（创建后不可修改）' : '货号（唯一）'}</span>
-              <input
-                className="mono"
-                placeholder="例如：BG-2026-001"
-                value={articleNumber}
-                onChange={(event) => setArticleNumber(event.target.value)}
-                maxLength={100}
-                readOnly={Boolean(goods)}
-                required
-              />
-            </label>
-            <label className="field">
-              <span>货品名称（选填）</span>
-              <input
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="例如：轻量日常帆布包"
-                maxLength={200}
-              />
-            </label>
+            <div className="basic-fields">
+              <label className="field">
+                <span>{goods ? '货号（创建后不可修改）' : '货号（唯一）'}</span>
+                <input
+                  className="mono"
+                  placeholder="例如：BG-2026-001"
+                  value={articleNumber}
+                  onChange={(event) => setArticleNumber(event.target.value)}
+                  maxLength={100}
+                  readOnly={Boolean(goods)}
+                  required
+                />
+              </label>
+              <label className="field">
+                <span>货品名称（选填）</span>
+                <input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="例如：轻量日常帆布包"
+                  maxLength={200}
+                />
+              </label>
+            </div>
 
             <div className="attribute-fields">
               <label className="field">
                 <span>货品库存（自动汇总）</span>
                 <input type="number" value={stock} readOnly aria-label="货品库存" />
               </label>
-              {ATTRIBUTE_FIELDS.map(({ key, label, step, max, readOnly }) => (
-                <label key={key} className="field">
-                  <span>{label}</span>
+              <label className="field">
+                <span>单价（元）</span>
+                <input
+                  type="number" min="0" max={Number.MAX_SAFE_INTEGER / 100} step="0.01"
+                  value={attributes.unitPrice}
+                  onChange={(event) => setAttributes((current) => ({ ...current, unitPrice: event.target.value }))}
+                  required
+                />
+              </label>
+            </div>
+            <section className="packaging-section" aria-label="货品包装属性">
+              <h3 className="form-section-title">包装属性</h3>
+              <p className="form-help">箱规为批量装货的包装箱尺寸；容量为每箱个数，0 表示未设置。</p>
+              <div className="attribute-fields">
+                {ATTRIBUTE_FIELDS.map(({ key, label, step, max, readOnly }) => (
+                  <label key={key} className="field">
+                    <span>{label}</span>
+                    <input
+                      type={key === 'cartonSize' ? 'text' : 'number'}
+                      min={key === 'cartonSize' ? undefined : 0}
+                      max={max}
+                      step={step}
+                      maxLength={key === 'cartonSize' ? CARTON_SIZE_MAX_LENGTH : undefined}
+                      placeholder={key === 'cartonSize' ? '例如：75*44*74' : undefined}
+                      aria-label={key === 'cartonSize' ? '货品箱规' : key === 'volume' ? '货品体积（自动计算）' : key === 'capacity' ? '货品容量' : undefined}
+                      value={attributes[key]}
+                      readOnly={readOnly}
+                      onChange={readOnly ? undefined : (event) => setAttributes((current) => key === 'cartonSize'
+                        ? withCartonSize(current, event.target.value)
+                        : { ...current, [key]: event.target.value })}
+                      required={key !== 'cartonSize'}
+                    />
+                  </label>
+                ))}
+                <label className="field">
+                  <span>所需箱数（自动计算）</span>
                   <input
-                    type={key === 'cartonSize' ? 'text' : 'number'}
-                    min={key === 'cartonSize' ? undefined : 0}
-                    max={max}
-                    step={step}
-                    maxLength={key === 'cartonSize' ? CARTON_SIZE_MAX_LENGTH : undefined}
-                    placeholder={key === 'cartonSize' ? '例如：75*44*74' : undefined}
-                    aria-label={key === 'cartonSize' ? '货品箱规' : key === 'volume' ? '货品体积（自动计算）' : undefined}
-                    value={attributes[key]}
-                    readOnly={readOnly}
-                    onChange={readOnly ? undefined : (event) => setAttributes((current) => key === 'cartonSize'
-                      ? withCartonSize(current, event.target.value)
-                      : { ...current, [key]: event.target.value })}
-                    required={key !== 'cartonSize'}
+                    aria-label="所需箱数" title="各颜色总库存合计 ÷ 容量，向上取整"
+                    value={cartonsForStock(stock, Number(attributes.capacity)) ?? '—'} readOnly
                   />
                 </label>
-              ))}
-            </div>
+              </div>
+            </section>
 
             <div className="color-editor">
               <div className="color-editor-header">
@@ -470,7 +494,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                   <Icon name="plus" /> 添加颜色
                 </button>
               </div>
-              <p className="form-help">添加颜色前需先填写货号，颜色编码按「货号-序号」自动生成，新增颜色可修改；新增颜色自动填入当前货品单价、箱规和重量，体积由箱规自动计算，库存默认为 0。</p>
+              <p className="form-help">添加颜色前需先填写货号，颜色编码按「货号-序号」自动生成，新增颜色可修改；新增颜色自动填入当前货品单价和重量，库存默认为 0。</p>
               {colors.length === 0 && <p className="color-editor-empty">先填写货品默认属性，再添加第一种颜色。</p>}
               {colors.map((color, index) => (
                 <div key={color.key} className="color-editor-item" data-color-key={color.key}>
@@ -574,26 +598,16 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                         required
                       />
                     </label>
-                    {ATTRIBUTE_FIELDS.map(({ key, label, step, max, readOnly }) => (
+                    {(['unitPrice', 'weight'] as const).map((key) => (
                       <label key={key} className="field">
-                        <span>{label}</span>
+                        <span>{key === 'unitPrice' ? '单价（元）' : '重量（g）'}</span>
                         <input
-                          type={key === 'cartonSize' ? 'text' : 'number'}
-                          min={key === 'cartonSize' ? undefined : 0}
-                          max={max}
-                          step={step}
-                          maxLength={key === 'cartonSize' ? CARTON_SIZE_MAX_LENGTH : undefined}
-                          placeholder={key === 'cartonSize' ? '例如：75*44*74' : undefined}
-                          aria-label={key === 'cartonSize' ? '颜色箱规' : key === 'volume' ? '颜色体积（自动计算）' : undefined}
+                          type="number" min="0"
+                          max={key === 'unitPrice' ? Number.MAX_SAFE_INTEGER / 100 : Number.MAX_SAFE_INTEGER}
+                          step={key === 'unitPrice' ? '0.01' : '0.0001'}
                           value={color[key]}
-                          readOnly={readOnly}
-                          onChange={readOnly ? undefined : (event) => {
-                            const value = event.target.value
-                            updateColor(color.key, key === 'cartonSize'
-                              ? { cartonSize: value, volume: withCartonSize(color, value).volume }
-                              : { [key]: value })
-                          }}
-                          required={key !== 'cartonSize'}
+                          onChange={(event) => updateColor(color.key, { [key]: event.target.value })}
+                          required
                         />
                       </label>
                     ))}

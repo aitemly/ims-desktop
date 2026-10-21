@@ -947,8 +947,16 @@ input::placeholder {
 
 .goods-table {
   width: 100%;
-  min-width: 1200px;
+  min-width: 1400px;
   border-spacing: 0;
+}
+
+.catalog-content:has(.goods-table) {
+  scroll-padding-top: 72px;
+}
+
+.goods-table .swatch-row {
+  flex-wrap: nowrap;
 }
 
 .goods-table th, .goods-table td {
@@ -1023,6 +1031,10 @@ input::placeholder {
 .goods-table td.mono {
   font-size: 10px;
   overflow-wrap: anywhere;
+}
+
+.goods-table > tbody > tr > td.mono {
+  white-space: nowrap;
 }
 
 .cell-time {
@@ -1449,6 +1461,44 @@ input::placeholder {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
+}
+
+.packaging-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.packaging-title {
+  margin: 0 0 10px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.basic-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.form-fields > .packaging-section {
+  margin-top: 0;
+  padding-top: 10px;
+}
+
+.goods-table > thead .packaging-group {
+  text-align: center;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  line-height: 16px;
+  height: 29px;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+.goods-table > thead .packaging-columns th {
+  top: 29px;
 }
 
 .field input[readonly] {

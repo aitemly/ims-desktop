@@ -53,15 +53,18 @@ async function main() {
     return { wide: draw(480, 280, false), portrait: draw(240, 480, false), color: draw(320, 320, true) };
   })()`)
   canvasWindow.destroy()
-  const fields = ['articleNumber', 'name', 'imageUrl', 'code', 'colorName', 'colorHex', 'colorImageUrl', 'colorStock', 'colorUnitPrice', 'colorVolume', 'colorWeight', 'updatedAt']
+  const fields = ['articleNumber', 'name', 'imageUrl', 'code', 'colorName', 'colorHex', 'colorImageUrl', 'colorStock', 'colorUnitPrice', 'colorWeight', 'updatedAt']
   const fixtures = [
     { name: 'mixed-images', document: { title: '颜色明细', format: 'pdf', fields,
       rows: Array.from({ length: 6 }, (_, index) => [
         `PDF-${index + 1}`, index === 1 ? '通勤手提包 / 加长肩带款，展示纵向图片和较长货品名称的换行效果' : '日常通勤手提包',
         index === 2 || index === 4 ? '' : index % 2 ? images.portrait : images.wide,
         `BAG-${index + 1}-BLUE`, '雾蓝格纹', ['#75899F', '#FFFFFF', '#000000', '#ff0000', '#00a86b', '#FBBF24'][index], index === 3 || index === 4 ? '' : images.color,
-        120 + index, 29.9, 15.24, .125, '2026-10-20T06:08:09.000Z'
+        120 + index, 29.9, .125, '2026-10-20T06:08:09.000Z'
       ]), cardTitles: Array.from({ length: 6 }, (_, index) => `PDF-${index + 1} · BAG-${index + 1}-BLUE · 雾蓝格纹`) } },
+    { name: 'goods-packaging', document: { title: '货品包装属性', format: 'pdf',
+      fields: ['articleNumber', 'cartonSize', 'volume', 'capacity', 'cartonCount', 'weight'],
+      rows: [['PACKAGING-PDF', '75*44*74', 0.2442, 12, 3, 15.24]] } },
     { name: 'images-only', document: { title: '图片资料', format: 'pdf', fields: ['colorImageUrl', 'imageUrl'],
       rows: [[images.color, images.wide], ['', images.portrait], [images.color, ''], ['', '']],
       cardTitles: ['主图和颜色图', '仅主图（纵向）', '仅颜色图', '缺图的紧凑提示'] } },
@@ -113,9 +116,14 @@ async function main() {
     assert.ok(geometry.company.includes(fixture.document.pdfOptions?.companyName ?? '遠成箱包'))
     assert.match(geometry.footer, /导出时间：\d{4}\/\d{2}\/\d{2}/)
     if (fixture.name === 'mixed-images') {
-      assert.match(geometry.bodyText, /15\.24/)
       assert.match(geometry.bodyText, /0\.125/)
       assert.doesNotMatch(geometry.bodyText, /15\.2400|0\.1250/)
+    }
+    if (fixture.name === 'goods-packaging') {
+      assert.match(geometry.bodyText, /货品体积（m³）0\.2442/)
+      assert.match(geometry.bodyText, /货品容量（个\/箱）12/)
+      assert.match(geometry.bodyText, /所需箱数（箱）3/)
+      assert.match(geometry.bodyText, /货品重量（g）15\.24/)
     }
     assert.equal(geometry.watermark, fixture.document.pdfOptions?.watermarkEnabled === false ? null : '遠成箱包')
     if (geometry.watermark) assert.equal(geometry.watermarkPosition, 'fixed')
