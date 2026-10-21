@@ -698,7 +698,7 @@ test('Excel template imports goods packaging, validates capacity and ignores obs
   for (const column of ['G', 'N']) assert.equal(sheet.getColumn(column).numFmt, '0.####')
   for (const column of ['D', 'M']) assert.equal(sheet.getColumn(column).numFmt, '0.00')
   for (const column of ['F', 'L']) assert.equal(sheet.getColumn(column).numFmt, '0')
-  assert.match(workbook.getWorksheet('填写说明').getCell('A5').value, /体积由箱规自动计算（m³/)
+  assert.match(workbook.getWorksheet('填写说明').getCell('A5').value, /单箱体积由箱规自动计算（m³/)
   assert.deepEqual(sheet.getRow(1).values.slice(1), ['货号', '货品名称', '货品主图', '货品单价（元）', '货品箱规（cm）', '货品容量（个/箱）', '货品重量（g）', '颜色编码', '颜色名称', '颜色色值', '颜色缩略图', '颜色库存', '颜色单价（元）', '颜色重量（g）'])
   const row = ['001234', '导入货品', null, 12.34, '75*44*74', 12, 3.5, '00001', '红色', '#FF0000', null, 8, null, null]
   sheet.addRow(row)
@@ -1658,7 +1658,7 @@ test('forms and both goods views display carton sizes and readonly computed volu
   assert.ok(stockInput)
   assert.match(stockInput, /readonly=""/i)
   assert.match(stockInput, /value="12"/)
-  for (const label of ['货品体积（自动计算）', '所需箱数']) {
+  for (const label of ['货品单箱体积（自动计算）', '所需箱数']) {
     const volumeInput = form.match(new RegExp(`<input[^>]*aria-label="${label}"[^>]*>`))?.[0]
     assert.ok(volumeInput)
     assert.match(volumeInput, /readonly=""/i)
@@ -1686,7 +1686,7 @@ test('forms and both goods views display carton sizes and readonly computed volu
     const html = renderToStaticMarkup(createElement(View, { goods: [goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
     assert.match(html, /单价（元）/)
     assert.match(html, /箱规（cm）/)
-    assert.match(html, /体积（m³）/)
+    assert.match(html, /单箱体积（m³）/)
     assert.match(html, /重量（g）/)
     assert.match(html, /19.99/)
     assert.match(html, />75\*44\*74</)

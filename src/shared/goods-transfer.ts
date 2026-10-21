@@ -10,7 +10,7 @@ export const EXPORT_FIELDS = [
   { key: 'imageUrl', label: '货品主图', dimension: 'goods', image: true },
   { key: 'unitPrice', label: '货品单价（元）', dimension: 'goods' },
   { key: 'cartonSize', label: '货品箱规（cm）', dimension: 'goods' },
-  { key: 'volume', label: '货品体积（m³）', dimension: 'goods' },
+  { key: 'volume', label: '货品单箱体积（m³）', dimension: 'goods' },
   { key: 'capacity', label: '货品容量（个/箱）', dimension: 'goods' },
   { key: 'cartonCount', label: '所需箱数（箱）', dimension: 'goods' },
   { key: 'weight', label: '货品重量（g）', dimension: 'goods' },

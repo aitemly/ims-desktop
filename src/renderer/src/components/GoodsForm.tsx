@@ -41,7 +41,7 @@ interface AttributeField {
 }
 const ATTRIBUTE_FIELDS: readonly AttributeField[] = [
   { key: 'cartonSize', label: '箱规（cm）', help: '批量装货的包装箱尺寸，按长*宽*高填写，例如 75*44*74。尺寸单位为 cm，最多 4 位小数。' },
-  { key: 'volume', label: '体积（m³）', help: '由箱规自动换算为立方米，最多保留 4 位小数，无需填写。', readOnly: true },
+  { key: 'volume', label: '单箱体积（m³）', help: '单个包装箱的体积，由箱规自动换算为立方米，最多保留 4 位小数，无需填写。', readOnly: true },
   { key: 'capacity', label: '容量（个/箱）', help: '一箱可装的货品个数，填写非负整数；0 表示未设置。', step: '1', max: Number.MAX_SAFE_INTEGER },
   { key: 'weight', label: '重量（g）', help: '重量单位为 g，最多保留 4 位小数。新增颜色会默认填入此重量。', step: '0.0001', max: Number.MAX_SAFE_INTEGER }
 ]
@@ -451,7 +451,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                       step={step}
                       maxLength={key === 'cartonSize' ? CARTON_SIZE_MAX_LENGTH : undefined}
                       placeholder={key === 'cartonSize' ? '例如：75*44*74' : undefined}
-                      aria-label={key === 'cartonSize' ? '货品箱规' : key === 'volume' ? '货品体积（自动计算）' : key === 'capacity' ? '货品容量' : undefined}
+                      aria-label={key === 'cartonSize' ? '货品箱规' : key === 'volume' ? '货品单箱体积（自动计算）' : key === 'capacity' ? '货品容量' : undefined}
                       value={attributes[key]}
                       readOnly={readOnly}
                       onChange={readOnly ? undefined : (event) => setAttributes((current) => key === 'cartonSize'

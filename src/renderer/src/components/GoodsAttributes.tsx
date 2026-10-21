@@ -29,7 +29,7 @@ export function GoodsAttributes({ value }: { value: (Attributes | ColorAttribute
         <h4 className="packaging-title">包装属性</h4>
         <dl className="goods-attributes">
           <div><dt>箱规（cm）</dt><dd>{value.cartonSize || '—'}</dd></div>
-          <div><dt>体积（m³）</dt><dd>{formatMeasurement(value.volume)}</dd></div>
+          <div><dt>单箱体积（m³）</dt><dd>{formatMeasurement(value.volume)}</dd></div>
           <div><dt>容量（个/箱）</dt><dd>{value.capacity || '—'}</dd></div>
           <div><dt>所需箱数（箱）</dt><dd>{cartonsForStock(value.stock, value.capacity) ?? '—'}</dd></div>
           <div><dt>重量（g）</dt><dd>{formatMeasurement(value.weight)}</dd></div>

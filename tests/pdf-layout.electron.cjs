@@ -120,7 +120,7 @@ async function main() {
       assert.doesNotMatch(geometry.bodyText, /15\.2400|0\.1250/)
     }
     if (fixture.name === 'goods-packaging') {
-      assert.match(geometry.bodyText, /货品体积（m³）0\.2442/)
+      assert.match(geometry.bodyText, /货品单箱体积（m³）0\.2442/)
       assert.match(geometry.bodyText, /货品容量（个\/箱）12/)
       assert.match(geometry.bodyText, /所需箱数（箱）3/)
       assert.match(geometry.bodyText, /货品重量（g）15\.24/)

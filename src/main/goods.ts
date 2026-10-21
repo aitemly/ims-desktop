@@ -270,7 +270,7 @@ function normalizeAttributes(
   return {
     unitPrice: requireNumber(input?.unitPrice, `${label}单价`, 2, Number.MAX_SAFE_INTEGER / 100),
     cartonSize,
-    volume: cartonSize === '' ? requireNumber(legacyVolume, `${label}体积`, MEASUREMENT_DECIMALS) : calculatedVolume,
+    volume: cartonSize === '' ? requireNumber(legacyVolume, `${label}单箱体积`, MEASUREMENT_DECIMALS) : calculatedVolume,
     capacity: requireNumber(input?.capacity, `${label}容量`, 0),
     weight: requireNumber(input?.weight, `${label}重量`, MEASUREMENT_DECIMALS)
   }

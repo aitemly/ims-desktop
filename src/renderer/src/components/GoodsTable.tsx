@@ -65,7 +65,7 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
           </tr>
           <tr className="packaging-columns">
             <th>箱规（cm）</th>
-            <th className="numeric">体积（m³）</th>
+            <th className="numeric">单箱体积（m³）</th>
             <th className="numeric">容量（个/箱）</th>
             <th className="numeric">所需箱数（箱）</th>
             <th className="numeric">重量（g）</th>
