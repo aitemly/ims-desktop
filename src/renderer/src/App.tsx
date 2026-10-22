@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_DISPLAY_NAME } from '../../shared/app-info'
-import type { Goods, GoodsPage } from '../../shared/goods'
+import type { Goods, GoodsPage, GoodsSort } from '../../shared/goods'
 import { importSummaryText } from '../../shared/goods-transfer'
 import { GoodsForm } from './components/GoodsForm'
 import { formatPriceCents } from './components/GoodsAttributes'
@@ -22,12 +22,17 @@ interface CatalogQuery {
   page: number
   pageSize: number
   revision: number
+  sort: GoodsSort | null
 }
 
 const GRID_PAGE_SIZE = 24
 
+function sameSort(a: GoodsSort | null, b: GoodsSort | null): boolean {
+  return (a?.field ?? null) === (b?.field ?? null) && (a?.order ?? null) === (b?.order ?? null)
+}
+
 function App() {
-  const [query, setQuery] = useState<CatalogQuery>({ keyword: '', viewMode: 'table', page: 1, pageSize: 10, revision: 0 })
+  const [query, setQuery] = useState<CatalogQuery>({ keyword: '', viewMode: 'table', page: 1, pageSize: 10, revision: 0, sort: null })
   const [data, setData] = useState<(GoodsPage & { query: CatalogQuery }) | null>(null)
   const [failure, setFailure] = useState<{ query: CatalogQuery; message: string } | null>(null)
   const [mutationError, setMutationError] = useState<string | null>(null)
@@ -63,13 +68,15 @@ function App() {
     void window.goodsApi.listPage({
       page: query.page,
       pageSize: query.viewMode === 'grid' ? GRID_PAGE_SIZE : query.pageSize,
-      keyword: query.keyword
+      keyword: query.keyword,
+      sort: query.sort ?? undefined
     }).then((result) => {
       if (cancelled) return
       setData((previous) => {
         const append = query.viewMode === 'grid' && query.page > 1 && previous !== null &&
           previous.query.viewMode === 'grid' && previous.query.keyword === query.keyword &&
-          previous.query.revision === query.revision && previous.page + 1 === result.page
+          previous.query.revision === query.revision && sameSort(previous.query.sort, query.sort) &&
+          previous.page + 1 === result.page
         return { ...result, items: append ? [...previous.items, ...result.items] : result.items, query }
       })
     }).catch((cause: unknown) => {
@@ -82,7 +89,7 @@ function App() {
 
   useEffect(() => {
     contentRef.current?.scrollTo({ top: 0 })
-  }, [keyword, viewMode, pageSize, viewMode === 'table' ? query.page : 1, query.revision])
+  }, [keyword, viewMode, pageSize, viewMode === 'table' ? query.page : 1, query.revision, query.sort])
 
   useEffect(() => {
     if (viewMode !== 'grid' || loading || loadError || !hasMore || !loadMoreRef.current) return
@@ -101,6 +108,10 @@ function App() {
 
   function setViewMode(viewMode: ViewMode) {
     setQuery((current) => current.viewMode === viewMode ? current : { ...current, viewMode, page: 1 })
+  }
+
+  function setSort(sort: GoodsSort | null) {
+    setQuery((current) => sameSort(current.sort, sort) ? current : { ...current, sort, page: 1 })
   }
 
   function retry() {
@@ -177,7 +188,11 @@ function App() {
   }
 
   function renderContent() {
-    if (loading && (viewMode === 'table' || query.page === 1)) {
+    // Keep the table mounted while changing its order or page, so its header
+    // focus and horizontal scroll position survive the request.
+    const keepTable = viewMode === 'table' && data?.query.viewMode === 'table' && goods.length > 0 &&
+      data.query.keyword === keyword && data.query.pageSize === pageSize && data.query.revision === query.revision
+    if (loading && !keepTable && (viewMode === 'table' || query.page === 1)) {
       return (
         <div className="empty-state" role="status">
           <span className="loading-spinner" />
@@ -235,7 +250,7 @@ function App() {
       onDelete: (goods: Goods) => void handleDeleteMany([goods])
     }
     return viewMode === 'table' ? (
-      <GoodsTable key={`${keyword}:${page}:${pageSize}`} {...viewProps} onDeleteMany={handleDeleteMany} deleting={deleting} onSelectionCountChange={setSelectedCount} />
+      <GoodsTable key={`${keyword}:${pageSize}`} {...viewProps} onDeleteMany={handleDeleteMany} deleting={deleting} loading={loading} selectionKey={`${query.page}:${query.sort?.field ?? ''}:${query.sort?.order ?? ''}`} onSelectionCountChange={setSelectedCount} sort={query.sort} onSortChange={setSort} />
     ) : (
       <>
         <GoodsGrid {...viewProps} />

@@ -17,6 +17,9 @@ type IconName =
   | 'help'
   | 'upload'
   | 'download'
+  | 'sort'
+  | 'arrowUp'
+  | 'arrowDown'
 
 const paths: Record<IconName, string> = {
   help: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9.1 9a3 3 0 0 1 5.8 1c0 2-3 2-3 4M12 17h.01',
@@ -36,7 +39,10 @@ const paths: Record<IconName, string> = {
   check: 'm5 12 4 4L19 6',
   edit: 'm16 3 5 5-12 12-6 1 1-6L16 3Zm-3 3 5 5',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
-  alert: 'M12 8v5M12 17h.01M10.3 3.9 1.8 18.6A1.6 1.6 0 0 0 3.2 21h17.6a1.6 1.6 0 0 0 1.4-2.4L13.7 3.9a2 2 0 0 0-3.4 0Z'
+  alert: 'M12 8v5M12 17h.01M10.3 3.9 1.8 18.6A1.6 1.6 0 0 0 3.2 21h17.6a1.6 1.6 0 0 0 1.4-2.4L13.7 3.9a2 2 0 0 0-3.4 0Z',
+  sort: 'M8 9l4-4 4 4M8 15l4 4 4-4',
+  arrowUp: 'M12 20V5M5 12l7-7 7 7',
+  arrowDown: 'M12 4v15M5 12l7 7 7-7'
 }
 
 export function Icon({ name, className = '' }: { name: IconName; className?: string }) {

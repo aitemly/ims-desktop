@@ -24,6 +24,7 @@ let server
 let databaseModule
 let artifacts
 let failNextPage = false
+let pageDelay = 40
 let simulatedPageFailure
 const expectedFailures = []
 const requests = []
@@ -222,7 +223,7 @@ async function main() {
             const query = args[1]
             requests.push(query)
             // Keep requests in flight to exercise duplicate-load guards and stale responses.
-            await delay(query.keyword === 'slow-no-match' ? 250 : 40)
+            await delay(query.keyword === 'slow-no-match' ? 250 : pageDelay)
             if (failNextPage && query.page > 1) {
               failNextPage = false
               simulatedPageFailure = new Error('Simulated page failure')
@@ -298,6 +299,102 @@ async function main() {
     assert.ok(before.content.height > 40)
     assert.ok(before.footer.bottom <= before.viewport.height)
     await screenshot('list-initial')
+  })
+
+  await check('hex-only import updates automatic names and stale stock undo preserves imported stock through real IPC', async () => {
+    const ExcelJS = require('exceljs')
+    const created = await handlers.get('goods:create')(null, {
+      articleNumber: 'REVIEW-FIX-UI', name: '撤销与自动名称回归', image: { kind: 'keep' },
+      unitPrice: 1, cartonSize: '', capacity: 0, weight: 0,
+      colors: [
+        { code: 'REVIEW-AUTO', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', stock: 10 },
+        { code: 'REVIEW-MANUAL', colorName: '客户指定', colorNameSource: 'input', colorHex: '#FF0000', stock: 4 }
+      ]
+    })
+    assert.equal(created.ok, true)
+    try {
+      await search('REVIEW-FIX-UI')
+      await idle()
+      await evaluate(() => [...document.querySelectorAll('[data-goods-id] .col-actions button')].find((button) => button.textContent.trim() === '库存').click())
+      await waitFor(() => !!document.querySelector('.stock-dialog[open]'), 'stock dialog opened')
+      await setInput('.stock-field input', '20')
+      await click('保存库存')
+      await waitFor(() => !document.querySelector('.stock-dialog'), 'stock update saved')
+      await idle()
+      const workbook = new ExcelJS.Workbook()
+      const sheet = workbook.addWorksheet('货品数据')
+      sheet.addRow(['货号', '颜色编码', '颜色色值', '颜色库存'])
+      sheet.addRow(['REVIEW-FIX-UI', 'REVIEW-AUTO', '#0000FF', 30])
+      sheet.addRow(['REVIEW-FIX-UI', 'REVIEW-MANUAL', '#0000FF', 4])
+      openPath = join(artifacts, 'review-hex-stock.xlsx')
+      await workbook.xlsx.writeFile(openPath)
+      await click('批量导入')
+      await click('选择 Excel 文件')
+      await waitFor(() => document.querySelectorAll('[data-import-action]').length === 2, 'hex-only import preview')
+      assert.match(await evaluate(() => document.querySelector('[data-import-action]').textContent), /红色.*蓝色/)
+      await click('确认导入 1 件货品')
+      await waitFor(() => !document.querySelector('.transfer-dialog'), 'hex-only import saved')
+      await idle()
+      const imported = (await handlers.get('goods:list')(null)).find((goods) => goods.id === created.goods.id)
+      assert.equal(imported.colors[0].id, created.goods.colors[0].id)
+      assert.equal(imported.colors[0].colorName, '蓝色')
+      assert.equal(imported.colors[0].colorNameSource, 'auto')
+      assert.equal(imported.colors[1].colorName, '客户指定')
+      assert.equal(imported.colors[1].colorNameSource, 'input')
+      await evaluate(() => document.querySelector('.catalog-content').focus())
+      await shortcut('Z')
+      await waitFor(() => document.querySelector('.toast')?.textContent.includes('库存已发生变化'), 'stale undo rejected')
+      assert.deepEqual((await handlers.get('goods:list')(null)).find((goods) => goods.id === created.goods.id), imported)
+      await screenshot('hex-import-stale-undo')
+    } finally {
+      openPath = null
+      await handlers.get('goods:remove')(null, created.goods.id)
+      await search('')
+      await idle()
+    }
+  })
+
+  await check('sorting retains the header, horizontal scroll and focus while clearing page selection', async () => {
+    await click('下一页')
+    await idle()
+    await evaluate(() => document.querySelector('.catalog-content').focus())
+    await shortcut('A')
+    assert.equal(await selectedCount(), 10)
+    await contextMenu(0)
+    const left = await evaluate(() => {
+      const content = document.querySelector('.catalog-content')
+      content.scrollLeft = 300
+      window.__sortHeader = [...document.querySelectorAll('.sort-button')].find((button) => button.textContent.includes('更新时间'))
+      window.__sortHeader.focus({ preventScroll: true })
+      return content.scrollLeft
+    })
+    assert.ok(left > 0)
+    pageDelay = 200
+    try {
+      for (const order of ['ascending', 'descending', 'none']) {
+        await evaluate(() => window.__sortHeader.click())
+        await waitFor(() => document.querySelector('.catalog-content').getAttribute('aria-busy') === 'true', 'sorting in progress')
+        assert.equal(await evaluate(() => window.__sortHeader.isConnected), true, 'header stays mounted during sorting')
+        assert.equal(await selectedCount(), 0, 'sorting clears the previous page selection')
+        assert.equal(await evaluate(() => document.querySelector('[role="menu"]') === null), true)
+        assert.equal(await evaluate(() => [...document.querySelectorAll('[data-goods-id] .col-actions button')].every((button) => button.disabled)), true)
+        await shortcut('A')
+        assert.equal(await selectedCount(), 0, 'loading rows cannot be selected')
+        await idle()
+        assert.equal(await evaluate(() => document.activeElement === window.__sortHeader), true, 'focus stays on the same header button')
+        assert.equal(await evaluate(() => document.querySelector('.catalog-content').scrollLeft), left)
+        assert.equal(await evaluate(() => window.__sortHeader.closest('th').getAttribute('aria-sort')), order)
+        assert.equal(requests[requests.length - 1].page, 1)
+        assert.equal(await selectedCount(), 0)
+      }
+    } finally {
+      pageDelay = 40
+      await evaluate(() => {
+        delete window.__sortHeader
+        document.querySelector('.catalog-content').scrollLeft = 0
+      })
+    }
+    await screenshot('sort-preserves-header')
   })
 
   await check('catalog value shows global color-price totals, survives search and updates after stock changes and undo', async () => {
@@ -810,11 +907,13 @@ async function main() {
     await search('CARTON-UI')
     await idle()
     assert.match(await evaluate(() => document.querySelector('[data-goods-id]').textContent), /75\*44\*74/)
-    assert.match(await evaluate(() => document.querySelector('.goods-table > thead').textContent), /包装属性.*单箱体积（m³）.*容量（个\/箱）.*所需箱数/)
+    assert.match(await evaluate(() => document.querySelector('.goods-table > thead').textContent), /箱规（cm）.*单箱体积（m³）.*容量（个\/箱）.*所需箱数（箱）.*重量（g）/)
+    assert.doesNotMatch(await evaluate(() => document.querySelector('.goods-table > thead').textContent), /包装属性/)
     await evaluate(() => document.querySelector('[data-goods-id] .col-toggle button').click())
     assert.doesNotMatch(await evaluate(() => document.querySelector('.color-table').textContent), /箱规|体积/)
     await screenshot('goods-packaging-table')
-    await click('库存')
+    await evaluate(() => [...document.querySelectorAll('[data-goods-id] .col-actions button')]
+      .find((button) => button.textContent.trim() === '库存').click())
     await setInput('.stock-field input', '24')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="库存所需箱数"]').textContent), '2')
     await click('保存库存')
@@ -1628,6 +1727,62 @@ async function main() {
     await idle()
     window.setContentSize(1000, 700)
     await delay(80)
+  })
+
+  await check('sortable headers order the catalog by article number, stock, price and update time', async () => {
+    const database = databaseModule.getDatabase()
+    const articles = async () => evaluate(() => [...document.querySelectorAll('[data-goods-id] .cell-article')].map((node) => node.textContent.trim()))
+    const sortState = async (name) => evaluate((name) => {
+      const cell = [...document.querySelectorAll('.goods-table > thead th')].find((cell) => cell.textContent.includes(name))
+      return cell ? cell.getAttribute('aria-sort') : null
+    }, name)
+    const clickSort = async (name) => {
+      await evaluate((name) => {
+        const cell = [...document.querySelectorAll('.goods-table > thead th')].find((cell) => cell.textContent.includes(name))
+        const button = cell?.querySelector('button')
+        if (!button) throw new Error(`Sortable header unavailable: ${name}`)
+        button.click()
+      }, name)
+      await delay(150)
+      await idle()
+    }
+    // The seeded catalog shares one update timestamp, so the id tiebreaker decides the order.
+    const expected = (expression, direction) => database.prepare(
+      `SELECT g.article_number FROM goods g WHERE instr(lower(g.article_number), 'ui-0') > 0 ORDER BY ${expression} ${direction}, g.id ${direction}`
+    ).all().map((row) => row.article_number)
+    const stockExpression = '(SELECT COALESCE(SUM(stock), 0) FROM goods_colors WHERE goods_id = g.id)'
+    // Restrict the catalog to the seeded goods so other scenarios cannot change the rows.
+    await search('UI-0')
+    await idle()
+    assert.equal(await sortState('货号'), 'none')
+    await clickSort('货号')
+    assert.equal(await sortState('货号'), 'ascending')
+    assert.deepEqual(await articles(), expected('g.article_number COLLATE NOCASE', 'ASC').slice(0, 100))
+    assert.deepEqual(requests[requests.length - 1].sort, { field: 'articleNumber', order: 'asc' })
+    await clickSort('货号')
+    assert.equal(await sortState('货号'), 'descending')
+    assert.deepEqual(await articles(), expected('g.article_number COLLATE NOCASE', 'DESC').slice(0, 100))
+    assert.deepEqual(requests[requests.length - 1].sort, { field: 'articleNumber', order: 'desc' })
+    await clickSort('库存')
+    assert.equal(await sortState('库存'), 'ascending')
+    assert.equal(await sortState('货号'), 'none')
+    assert.deepEqual(await articles(), expected(stockExpression, 'ASC').slice(0, 100))
+    await clickSort('单价')
+    assert.deepEqual(await articles(), expected('g.unit_price_cents', 'ASC').slice(0, 100))
+    await clickSort('更新时间')
+    assert.equal(await sortState('更新时间'), 'ascending')
+    assert.deepEqual(await articles(), expected('g.updated_at', 'ASC').slice(0, 100))
+    await clickSort('更新时间')
+    assert.equal(await sortState('更新时间'), 'descending')
+    assert.deepEqual(await articles(), expected('g.updated_at', 'DESC').slice(0, 100))
+    assert.deepEqual(requests[requests.length - 1].sort, { field: 'updatedAt', order: 'desc' })
+    await screenshot('goods-sorted')
+    // A third click clears the sort and restores the default newest-first order.
+    await clickSort('更新时间')
+    assert.equal(await sortState('更新时间'), 'none')
+    assert.deepEqual(await articles(), expected('g.updated_at', 'DESC').slice(0, 100))
+    await search('')
+    await idle()
   })
 
   assert.deepEqual(rendererErrors, [])

@@ -970,6 +970,42 @@ input::placeholder {
   white-space: nowrap;
 }
 
+.goods-table > thead th .sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.goods-table > thead th.numeric .sort-button {
+  margin-left: auto;
+}
+
+.goods-table > thead th .sort-button:hover {
+  color: var(--text);
+}
+
+.goods-table > thead th .sort-icon {
+  width: 12px;
+  height: 12px;
+  opacity: .4;
+}
+
+.goods-table > thead th[aria-sort="ascending"] .sort-button,
+.goods-table > thead th[aria-sort="descending"] .sort-button {
+  color: var(--accent);
+}
+
+.goods-table > thead th[aria-sort="ascending"] .sort-icon,
+.goods-table > thead th[aria-sort="descending"] .sort-icon {
+  opacity: 1;
+}
+
 .goods-table > tbody > tr {
   transition: background .15s;
 }
@@ -1519,20 +1555,6 @@ input::placeholder {
 .form-fields > .packaging-section {
   margin-top: 0;
   padding-top: 10px;
-}
-
-.goods-table > thead .packaging-group {
-  text-align: center;
-  padding-top: 6px;
-  padding-bottom: 6px;
-  line-height: 16px;
-  height: 29px;
-  border-left: 1px solid var(--border);
-  border-right: 1px solid var(--border);
-}
-
-.goods-table > thead .packaging-columns th {
-  top: 29px;
 }
 
 .field input[readonly] {
