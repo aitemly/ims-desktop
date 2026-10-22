@@ -1527,6 +1527,115 @@ input::placeholder {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+.carton-size-input {
+  position: relative;
+  min-width: 0;
+}
+
+.carton-size-input input {
+  padding-right: 36px;
+}
+
+.carton-size-toggle {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 6px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.carton-size-toggle:hover,
+.carton-size-toggle[aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.carton-size-toggle .icon {
+  width: 14px;
+  height: 14px;
+  transform: rotate(90deg);
+  transition: transform .15s;
+}
+
+.carton-size-toggle[aria-expanded='true'] .icon {
+  transform: rotate(-90deg);
+}
+
+.carton-size-menu {
+  position: fixed;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(15 23 42 / 12%);
+}
+
+.carton-size-menu-heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px 9px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.carton-size-options {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-top: 4px;
+}
+
+.carton-size-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.carton-size-option .mono {
+  overflow-wrap: anywhere;
+}
+
+.carton-size-option.active,
+.carton-size-option[aria-selected='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.carton-size-option .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.carton-size-empty {
+  padding: 12px 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
 .attribute-fields {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

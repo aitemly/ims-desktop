@@ -114,6 +114,16 @@ export function listGoods(database: DatabaseSync): Goods[] {
   return goodsRows.map((row) => toGoods(row, colorsByGoods.get(row.id) ?? []))
 }
 
+export function listCartonSizes(database: DatabaseSync): string[] {
+  const rows = database.prepare("SELECT DISTINCT carton_size FROM goods WHERE carton_size <> ''").all()
+  const sizes = new Set<string>()
+  for (const row of rows) {
+    const size = normalizeCartonSize(row.carton_size)
+    if (size && volumeFromCartonSize(size) !== null) sizes.add(size)
+  }
+  return [...sizes].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+}
+
 // Sort expressions are fixed SQL, never user input; the request only picks one of them.
 const GOODS_SORT_EXPRESSIONS: Record<GoodsSortField, string> = {
   articleNumber: 'article_number COLLATE NOCASE',
@@ -804,6 +814,7 @@ async function toMutationResult(work: () => Promise<Goods>): Promise<GoodsMutati
 export function registerGoodsHandlers(): void {
   ipcMain.handle(GOODS_CHANNELS.list, () => listGoods(getDatabase()))
   ipcMain.handle(GOODS_CHANNELS.listPage, (_event, query: unknown) => listGoodsPage(getDatabase(), query))
+  ipcMain.handle(GOODS_CHANNELS.listCartonSizes, () => listCartonSizes(getDatabase()))
   ipcMain.handle(GOODS_CHANNELS.create, (_event, input: unknown) =>
     toMutationResult(() => createGoods(normalizeInput(input)))
   )

@@ -109,6 +109,7 @@ export interface GoodsPage {
 export interface GoodsBridge {
   list(): Promise<Goods[]>
   listPage(query: GoodsPageQuery): Promise<GoodsPage>
+  listCartonSizes(): Promise<string[]>
   create(input: GoodsInput): Promise<GoodsMutationResult>
   update(id: number, input: GoodsInput): Promise<GoodsMutationResult>
   updateStock(id: number, stocks: ColorStockInput[]): Promise<GoodsMutationResult>
@@ -120,6 +121,7 @@ export interface GoodsBridge {
 export const GOODS_CHANNELS = {
   list: 'goods:list',
   listPage: 'goods:list-page',
+  listCartonSizes: 'goods:list-carton-sizes',
   create: 'goods:create',
   update: 'goods:update',
   updateStock: 'goods:update-stock',
