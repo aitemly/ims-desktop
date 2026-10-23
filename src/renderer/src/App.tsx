@@ -154,7 +154,9 @@ function App() {
   useEffect(() => {
     function handleKeydown(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || event.shiftKey) return
+      // Block undo while any modal (dialogs or the aria-modal ImageViewer overlay) is open.
       if (editing || stockEditing || transfer) return
+      if (document.querySelector('dialog[open], [aria-modal="true"]')) return
       const target = event.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
       event.preventDefault()
@@ -250,7 +252,7 @@ function App() {
       onDelete: (goods: Goods) => void handleDeleteMany([goods])
     }
     return viewMode === 'table' ? (
-      <GoodsTable key={`${keyword}:${pageSize}`} {...viewProps} onDeleteMany={handleDeleteMany} deleting={deleting} loading={loading} selectionKey={`${query.page}:${query.sort?.field ?? ''}:${query.sort?.order ?? ''}`} onSelectionCountChange={setSelectedCount} sort={query.sort} onSortChange={setSort} />
+      <GoodsTable key={`${keyword}:${pageSize}`} {...viewProps} onDeleteMany={handleDeleteMany} deleting={deleting} loading={loading} selectionKey={`${query.page}:${query.sort?.field ?? ''}:${query.sort?.order ?? ''}:${query.revision}`} onSelectionCountChange={setSelectedCount} sort={query.sort} onSortChange={setSort} />
     ) : (
       <>
         <GoodsGrid {...viewProps} />
