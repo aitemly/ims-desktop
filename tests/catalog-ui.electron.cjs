@@ -6,7 +6,7 @@ const { access, mkdtemp, readFile, readdir, writeFile, rm } = require('node:fs/p
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
 const { fileURLToPath } = require('node:url')
-const { app, BrowserWindow, ipcMain, net, protocol, nativeImage, session } = require('electron')
+const { app, BrowserWindow, ipcMain, net, protocol, nativeImage, nativeTheme, session } = require('electron')
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'ims-image', privileges: { standard: true, secure: true } }])
 app.disableHardwareAcceleration()
@@ -112,6 +112,15 @@ async function newColorForm(articleNumber) {
   await setInput('input[placeholder="例如：BG-2026-001"]', articleNumber)
   await click('添加颜色')
   await waitFor(() => !!document.querySelector('.color-editor-item'), 'new color added')
+}
+
+async function openCartonOptions() {
+  await evaluate(() => {
+    const input = document.querySelector('[aria-label="货品箱规"]')
+    input.scrollIntoView({ block: 'center' })
+    if (input.getAttribute('aria-expanded') !== 'true') document.querySelector('[aria-label="选择已有箱规"]').click()
+  })
+  await waitFor(() => !!document.querySelector('[role="listbox"][aria-label="已有箱规"]'), 'carton options open')
 }
 
 async function idle() {
@@ -884,6 +893,125 @@ async function main() {
     await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
     window.setContentSize(1000, 700)
     await delay(80)
+  })
+
+  await check('carton size suggestions use all valid database values while manual entry and validation remain available', async () => {
+    const ids = []
+    const theme = nativeTheme.themeSource
+    try {
+      // Native focus/blur events require a visible Electron window.
+      window.show()
+      window.focus()
+      for (const [index, size] of ['75*44*74', '75*44*74', '10*20*30'].entries()) {
+        const articleNumber = `CARTON-OPTION-${index}`
+        const result = await handlers.get('goods:create')(null, {
+          name: '箱规选项', articleNumber, image: { kind: 'keep' },
+          unitPrice: 0, cartonSize: size, capacity: 0, weight: 0,
+          colors: [{ code: articleNumber, colorName: '', colorHex: '#000000', stock: 0 }]
+        })
+        assert.equal(result.ok, true)
+        ids.push(result.goods.id)
+      }
+      // Simulate malformed historical data; it must not be offered as a suggestion.
+      databaseModule.getDatabase().prepare('UPDATE goods SET carton_size = ? WHERE id = ?').run('1*2', ids[2])
+      await search('no-carton-option-match')
+      await idle()
+      assert.equal(await evaluate(() => document.querySelectorAll('[data-goods-id]').length), 0)
+      await newColorForm('CARTON-MANUAL-UI')
+      await openCartonOptions()
+      await waitFor(() => document.querySelectorAll('.carton-size-option').length === 2, 'global carton size suggestions')
+      const options = await evaluate(() => [...document.querySelectorAll('.carton-size-option')].map((option) => option.textContent))
+      assert.deepEqual(options, ['0.1*0.1*0.12', '75*44*74'])
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="货品箱规"]').readOnly), false)
+      const optionPoint = await evaluate(() => {
+        const box = document.querySelectorAll('.carton-size-option')[1].getBoundingClientRect()
+        return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }
+      })
+      await mouse('mouseDown', optionPoint)
+      await mouse('mouseUp', optionPoint)
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="货品箱规"]').value), options[1])
+      assert.equal(await evaluate(() => !!document.querySelector('.carton-size-menu')), false)
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="货品单箱体积（自动计算）"]').value), '0.2442')
+      // Keyboard navigation selects without submitting; Escape closes only the menu.
+      await setInput('[aria-label="货品箱规"]', '')
+      await evaluate(() => document.querySelector('[aria-label="货品箱规"]').focus())
+      for (const key of ['ArrowDown', 'ArrowDown', 'Enter']) {
+        await evaluate((key) => document.querySelector('[aria-label="货品箱规"]').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })), key)
+      }
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="货品箱规"]').value), options[1])
+      assert.equal(await evaluate(() => !!document.querySelector('.carton-size-menu')), false)
+      await openCartonOptions()
+      assert.equal(await evaluate(() => document.querySelector('.carton-size-option[aria-selected="true"]').textContent), options[1])
+      await evaluate(() => document.querySelector('[aria-label="货品箱规"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+      assert.equal(await evaluate(() => !!document.querySelector('.carton-size-menu')), false)
+      assert.equal(await evaluate(() => !!document.querySelector('.goods-dialog[open]')), true)
+      await setInput('[aria-label="货品箱规"]', '75')
+      assert.equal(await evaluate(() => document.querySelectorAll('.carton-size-option').length), 1)
+      await setInput('[aria-label="货品箱规"]', '99')
+      assert.match(await evaluate(() => document.querySelector('.carton-size-empty').textContent), /手动输入/)
+      for (const invalid of ['1*2', '1.00001*2*3']) {
+        await setInput('[aria-label="货品箱规"]', invalid)
+        await click('保存货品')
+        await waitFor(() => document.querySelector('.form-error')?.textContent.includes('箱规格式'), 'manual carton format validation')
+        assert.ok(!(await handlers.get('goods:list')(null)).some((goods) => goods.articleNumber === 'CARTON-MANUAL-UI'))
+      }
+      await setInput('[aria-label="货品箱规"]', '63.5x42X28')
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="货品单箱体积（自动计算）"]').value), '0.0747')
+      await click('保存货品')
+      await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'manual carton saved')
+      await idle()
+      const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'CARTON-MANUAL-UI')
+      ids.push(saved.id)
+      assert.equal(saved.cartonSize, '63.5*42*28')
+      await search('CARTON-MANUAL-UI')
+      await idle()
+      await evaluate(() => [...document.querySelectorAll('[data-goods-id] .col-actions button')].find((button) => button.textContent.trim() === '编辑').click())
+      await openCartonOptions()
+      await waitFor(() => [...document.querySelectorAll('.carton-size-option')].some((option) => option.textContent === '63.5*42*28'), 'edit form refreshes carton suggestions')
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="货品箱规"]').value), '63.5*42*28')
+      await screenshot('goods-carton-suggestions')
+      for (const [width, height] of [[390, 700], [800, 500]]) {
+        window.setContentSize(width, height)
+        await delay(80)
+        await openCartonOptions()
+        const bounds = await evaluate(() => {
+          const input = document.querySelector('[aria-label="货品箱规"]').getBoundingClientRect()
+          const element = document.querySelector('.carton-size-menu')
+          const menu = element.getBoundingClientRect()
+          return { left: menu.left, right: menu.right, top: menu.top, bottom: menu.bottom,
+            styleTop: element.style.top, dialogScrollTop: element.closest('dialog').scrollTop, dialogTop: element.closest('dialog').getBoundingClientRect().top,
+            width: menu.width, inputWidth: input.width, inputTop: input.top, inputBottom: input.bottom, viewportWidth: innerWidth, viewportHeight: innerHeight,
+            visible: !!document.elementFromPoint(menu.left + 12, menu.top + 12)?.closest('.carton-size-menu') }
+        })
+        assert.equal(bounds.visible, true, JSON.stringify(bounds))
+        assert.ok(bounds.left >= 0 && bounds.right <= bounds.viewportWidth && bounds.top >= 0 && bounds.bottom <= bounds.viewportHeight, JSON.stringify(bounds))
+        assert.ok(Math.abs(bounds.width - bounds.inputWidth) <= 1, JSON.stringify(bounds))
+        assert.ok(bounds.top >= bounds.inputBottom + 4 || bounds.bottom <= bounds.inputTop - 4, JSON.stringify(bounds))
+        await screenshot(`goods-carton-suggestions-${width}`)
+        if (width === 390) {
+          nativeTheme.themeSource = 'dark'
+          await delay(80)
+          await screenshot('goods-carton-suggestions-dark')
+          nativeTheme.themeSource = theme
+        }
+      }
+      window.setContentSize(1000, 700)
+      await delay(80)
+      await evaluate(() => document.querySelector('[aria-label="货品容量"]').focus())
+      assert.equal(await evaluate(() => !!document.querySelector('.carton-size-menu')), false)
+      await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+      await handlers.get('goods:remove')(null, ids.pop())
+      await click('新增货品')
+      await openCartonOptions()
+      await waitFor(() => document.querySelectorAll('.carton-size-option').length > 0, 'carton suggestions refreshed after deletion')
+      assert.equal(await evaluate(() => [...document.querySelectorAll('.carton-size-option')].some((option) => option.textContent === '63.5*42*28')), false)
+      await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
+    } finally {
+      nativeTheme.themeSource = theme
+      for (const id of ids) await handlers.get('goods:remove')(null, id)
+      await search('')
+      await idle()
+    }
   })
 
   await check('goods packaging calculates cubic meters and cartons, persists and follows stock changes', async () => {

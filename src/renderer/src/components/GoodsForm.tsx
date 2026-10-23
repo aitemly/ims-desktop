@@ -3,7 +3,6 @@ import {
   GOODS_IMAGE_EXTENSIONS,
   GOODS_IMAGE_MAX_BYTES,
   DEFAULT_COLOR_HEX,
-  CARTON_SIZE_MAX_LENGTH,
   cartonsForStock,
   type Goods,
   type GoodsImageChange,
@@ -13,6 +12,7 @@ import { GoodsThumb } from './GoodsVisuals'
 import { Icon } from './Icon'
 import { ColorImagePicker } from './ColorImagePicker'
 import { FieldHelp } from './FieldHelp'
+import { CartonSizeInput } from './CartonSizeInput'
 import { attributeDraft, createColorDraft, withCartonSize, withColorHex, type AttributeDraft, type ColorDraft } from './goods-drafts'
 import { extractCenterColor } from './dominant-color'
 
@@ -40,7 +40,7 @@ interface AttributeField {
   readOnly?: boolean
 }
 const ATTRIBUTE_FIELDS: readonly AttributeField[] = [
-  { key: 'cartonSize', label: '箱规（cm）', help: '批量装货的包装箱尺寸，按长*宽*高填写，例如 75*44*74。尺寸单位为 cm，最多 4 位小数。' },
+  { key: 'cartonSize', label: '箱规（cm）', help: '可从数据库已有箱规中选择，也可手动填写批量装货的包装箱尺寸，格式为长*宽*高，例如 75*44*74。尺寸单位为 cm，最多 4 位小数。' },
   { key: 'volume', label: '单箱体积（m³）', help: '单个包装箱的体积，由箱规自动换算为立方米，最多保留 4 位小数，无需填写。', readOnly: true },
   { key: 'capacity', label: '容量（个/箱）', help: '一箱可装的货品个数，填写非负整数；0 表示未设置。', step: '1', max: Number.MAX_SAFE_INTEGER },
   { key: 'weight', label: '重量（g）', help: '重量单位为 g，最多保留 4 位小数。新增颜色会默认填入此重量。', step: '0.0001', max: Number.MAX_SAFE_INTEGER }
@@ -78,6 +78,8 @@ function nextColorCode(articleNumber: string, colors: Array<Pick<ColorDraft, 'co
 export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [cartonSizes, setCartonSizes] = useState<string[]>([])
+  const [cartonSizesError, setCartonSizesError] = useState(false)
   const [name, setName] = useState(goods?.name ?? '')
   const [articleNumber, setArticleNumber] = useState(goods?.articleNumber ?? '')
   const [attributes, setAttributes] = useState<AttributeDraft>(() => attributeDraft(goods ?? undefined))
@@ -96,6 +98,16 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   useEffect(() => {
     dialogRef.current?.showModal()
     return () => colorImageJobs.current.clear()
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    void window.goodsApi.listCartonSizes().then((sizes) => {
+      if (!cancelled) setCartonSizes(sizes)
+    }).catch(() => {
+      if (!cancelled) setCartonSizesError(true)
+    })
+    return () => { cancelled = true }
   }, [])
 
   // 新增颜色后滚动到该颜色区块并聚焦编码输入框
@@ -444,21 +456,22 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                 {ATTRIBUTE_FIELDS.map(({ key, label, help, step, max, readOnly }) => (
                   <label key={key} className="field">
                     <span className="field-heading">{label}<FieldHelp label={label}>{help}</FieldHelp></span>
-                    <input
-                      type={key === 'cartonSize' ? 'text' : 'number'}
-                      min={key === 'cartonSize' ? undefined : 0}
+                    {key === 'cartonSize' ? <CartonSizeInput
+                      value={attributes.cartonSize}
+                      options={cartonSizes}
+                      onChange={(value) => setAttributes((current) => withCartonSize(current, value))}
+                    /> : <input
+                      type="number"
+                      min={0}
                       max={max}
                       step={step}
-                      maxLength={key === 'cartonSize' ? CARTON_SIZE_MAX_LENGTH : undefined}
-                      placeholder={key === 'cartonSize' ? '例如：75*44*74' : undefined}
-                      aria-label={key === 'cartonSize' ? '货品箱规' : key === 'volume' ? '货品单箱体积（自动计算）' : key === 'capacity' ? '货品容量' : undefined}
+                      aria-label={key === 'volume' ? '货品单箱体积（自动计算）' : key === 'capacity' ? '货品容量' : undefined}
                       value={attributes[key]}
                       readOnly={readOnly}
-                      onChange={readOnly ? undefined : (event) => setAttributes((current) => key === 'cartonSize'
-                        ? withCartonSize(current, event.target.value)
-                        : { ...current, [key]: event.target.value })}
-                      required={key !== 'cartonSize'}
-                    />
+                      onChange={readOnly ? undefined : (event) => setAttributes((current) => ({ ...current, [key]: event.target.value }))}
+                      required
+                    />}
+                    {key === 'cartonSize' && cartonSizesError && <small role="status">箱规选项加载失败，可手动输入</small>}
                   </label>
                 ))}
                 <label className="field">

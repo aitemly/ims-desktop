@@ -647,7 +647,7 @@ test('color thumbnails appear in the form and both views; plain colors keep thei
 })
 
 test('preload and IPC expose the goods API and mutation results', async () => {
-  assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:list-page', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:remove-many', 'goods:undo'])
+  assert.deepEqual([...handlers.keys()], ['goods:list', 'goods:list-page', 'goods:list-carton-sizes', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:remove-many', 'goods:undo'])
   assert.deepEqual([...exposed.keys()], ['runtime', 'goodsApi', 'goodsTransferApi'])
   const api = exposed.get('goodsApi')
   const created = await api.create(input('BRIDGE'))
@@ -660,6 +660,7 @@ test('preload and IPC expose the goods API and mutation results', async () => {
   const page = await api.listPage({ page: 1, pageSize: 20, keyword: 'BRIDGE' })
   assert.deepEqual(page.items, [created.goods])
   assert.equal(page.total, 1)
+  assert.ok((await api.listCartonSizes()).includes(created.goods.cartonSize))
   await api.remove(created.goods.id)
   assert.ok(!(await api.list()).some((goods) => goods.id === created.goods.id))
 })
@@ -1506,6 +1507,43 @@ test('new color drafts copy current defaults, start with zero stock, and keep in
   const generated = createColorDraft(defaults, undefined, 'AUTO-001')
   assert.equal(generated.code, 'AUTO-001')
   assert.equal(generated.colorName, '黑色')
+})
+
+test('carton size suggestions normalize and deduplicate all valid database values', async () => {
+  const { listCartonSizes } = await server.ssrLoadModule('/src/main/goods.ts')
+  const database = new DatabaseSync(':memory:')
+  try {
+    runMigrations(database)
+    assert.deepEqual(listCartonSizes(database), [])
+    const insert = database.prepare("INSERT INTO goods (name, article_number, created_at, updated_at, carton_size) VALUES ('箱规', ?, '', '', ?)")
+    const sizes = ['', ' ', '75*44*74', '75*44*74', ' 75 × 44 x 74 ', '10*20*30', '2*3*4', '.5*2.1234*3',
+      '0*0*0', 'invalid', '1*2', '-1*2*3', '1.00001*2*3', '9'.repeat(101) + '*1*1', '9'.repeat(30) + '*1*1']
+    sizes.forEach((size, index) => insert.run(`SUGGEST-${index}`, size))
+    assert.deepEqual(listCartonSizes(database), ['.5*2.1234*3', '0*0*0', '2*3*4', '10*20*30', '75*44*74'])
+  } finally {
+    database.close()
+  }
+})
+
+test('carton size suggestions reflect creates, updates, removals and undo through IPC', async () => {
+  const api = exposed.get('goodsApi')
+  const original = '81*82*83'
+  const replacement = '91*92*93'
+  const create = await api.create(input('CARTON-SUGGEST', { cartonSize: original }))
+  assert.equal(create.ok, true)
+  try {
+    assert.ok((await api.listCartonSizes()).includes(original))
+    const update = await api.update(create.goods.id, { ...create.goods, image: { kind: 'keep' }, cartonSize: replacement })
+    assert.equal(update.ok, true)
+    assert.ok(!(await api.listCartonSizes()).includes(original))
+    assert.ok((await api.listCartonSizes()).includes(replacement))
+    await api.remove(create.goods.id)
+    assert.ok(!(await api.listCartonSizes()).includes(replacement))
+    assert.equal((await api.undo()).ok, true)
+    assert.ok((await api.listCartonSizes()).includes(replacement))
+  } finally {
+    if ((await api.list()).some((goods) => goods.id === create.goods.id)) await api.remove(create.goods.id)
+  }
 })
 
 test('carton sizes normalize separators and calculate rounded volumes in drafts', async () => {
