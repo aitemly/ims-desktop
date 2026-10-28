@@ -1,4 +1,3 @@
-import { ipcMain } from 'electron'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   GOODS_CHANNELS,
@@ -25,6 +24,7 @@ import {
   type GoodsUndoResult
 } from '../shared/goods'
 import { getDatabase } from './database'
+import { protectedHandle } from './auth-guard'
 import { deleteGoodsImage, goodsImageFileName, goodsImageUrl, restoreGoodsImage, saveGoodsImage, trashGoodsImage } from './goods-images'
 import { planGoodsImport } from './goods-import-plan'
 import { IMPORT_IMAGE_MAX_TOTAL_BYTES, type ImportResult } from '../shared/goods-transfer'
@@ -812,28 +812,28 @@ async function toMutationResult(work: () => Promise<Goods>): Promise<GoodsMutati
 }
 
 export function registerGoodsHandlers(): void {
-  ipcMain.handle(GOODS_CHANNELS.list, () => listGoods(getDatabase()))
-  ipcMain.handle(GOODS_CHANNELS.listPage, (_event, query: unknown) => listGoodsPage(getDatabase(), query))
-  ipcMain.handle(GOODS_CHANNELS.listCartonSizes, () => listCartonSizes(getDatabase()))
-  ipcMain.handle(GOODS_CHANNELS.create, (_event, input: unknown) =>
+  protectedHandle(GOODS_CHANNELS.list, () => listGoods(getDatabase()))
+  protectedHandle(GOODS_CHANNELS.listPage, (_event, query: unknown) => listGoodsPage(getDatabase(), query))
+  protectedHandle(GOODS_CHANNELS.listCartonSizes, () => listCartonSizes(getDatabase()))
+  protectedHandle(GOODS_CHANNELS.create, (_event, input: unknown) =>
     toMutationResult(() => createGoods(normalizeInput(input)))
   )
-  ipcMain.handle(GOODS_CHANNELS.update, (_event, id: unknown, input: unknown) =>
+  protectedHandle(GOODS_CHANNELS.update, (_event, id: unknown, input: unknown) =>
     toMutationResult(async () => {
       const goodsId = requireId(id)
       const existing = getGoods(getDatabase(), goodsId)
       return updateGoods(goodsId, normalizeInput(input, existing))
     })
   )
-  ipcMain.handle(GOODS_CHANNELS.updateStock, (_event, id: unknown, stocks: unknown) =>
+  protectedHandle(GOODS_CHANNELS.updateStock, (_event, id: unknown, stocks: unknown) =>
     toMutationResult(() => updateColorStocks(requireId(id), normalizeStocks(stocks)))
   )
-  ipcMain.handle(GOODS_CHANNELS.remove, (_event, id: unknown) => removeGoods([requireId(id)]))
-  ipcMain.handle(GOODS_CHANNELS.removeMany, (_event, ids: unknown) => {
+  protectedHandle(GOODS_CHANNELS.remove, (_event, id: unknown) => removeGoods([requireId(id)]))
+  protectedHandle(GOODS_CHANNELS.removeMany, (_event, ids: unknown) => {
     if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100) {
       throw new GoodsValidationError('每批需选择 1–100 件货品')
     }
     return removeGoods([...new Set(ids.map((id) => requireId(id)))])
   })
-  ipcMain.handle(GOODS_CHANNELS.undo, () => undoLastOperation())
+  protectedHandle(GOODS_CHANNELS.undo, () => undoLastOperation())
 }

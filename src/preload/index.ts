@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { AUTH_CHANNELS, type AuthBridge, type AuthSession } from '../shared/auth'
 import { GOODS_CHANNELS, type GoodsBridge } from '../shared/goods'
 import type { RuntimeBridge } from '../shared/runtime'
 import { TRANSFER_CHANNELS, type GoodsTransferBridge } from '../shared/goods-transfer'
@@ -8,6 +9,18 @@ const runtime: RuntimeBridge = {
     electron: process.versions.electron ?? 'unknown',
     chrome: process.versions.chrome ?? 'unknown',
     node: process.versions.node ?? 'unknown'
+  }
+}
+
+const authApi: AuthBridge = {
+  getSession: () => ipcRenderer.invoke(AUTH_CHANNELS.getSession),
+  login: (input) => ipcRenderer.invoke(AUTH_CHANNELS.login, input),
+  changePassword: (input) => ipcRenderer.invoke(AUTH_CHANNELS.changePassword, input),
+  logout: () => ipcRenderer.invoke(AUTH_CHANNELS.logout),
+  onSessionChanged: (listener) => {
+    const wrapped = (_event: unknown, session: AuthSession) => listener(session)
+    ipcRenderer.on(AUTH_CHANNELS.sessionChanged, wrapped)
+    return () => ipcRenderer.removeListener(AUTH_CHANNELS.sessionChanged, wrapped)
   }
 }
 
@@ -24,6 +37,7 @@ const goodsApi: GoodsBridge = {
 }
 
 contextBridge.exposeInMainWorld('runtime', runtime)
+contextBridge.exposeInMainWorld('authApi', authApi)
 contextBridge.exposeInMainWorld('goodsApi', goodsApi)
 
 const goodsTransferApi: GoodsTransferBridge = {
