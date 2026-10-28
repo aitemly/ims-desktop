@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { after, before, test } from 'node:test'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { createServer } from 'vite'
 
@@ -308,6 +311,134 @@ test('IPC guard rejects unauthenticated and password-change-required calls befor
     assert.equal(sideEffects, 1)
   } finally {
     database.close()
+  }
+})
+
+test('password length boundaries are enforced at exactly 8 and 128 characters', async () => {
+  const database = migratedDatabase()
+  try {
+    const service = new AuthService(database)
+    const row = () => ({ ...database.prepare('SELECT * FROM auth_user').get() })
+    const sender = new FakeSender(11)
+    await service.login(sender, { username: 'admin', password: '1234546' })
+
+    const original = row()
+    const short = await service.changePassword(sender, {
+      currentPassword: '1234546', newPassword: 'a'.repeat(7), confirmPassword: 'a'.repeat(7)
+    })
+    assert.equal(short.error.code, 'INVALID_INPUT')
+    assert.equal(short.error.field, 'newPassword')
+    assert.deepEqual(row(), original)
+
+    const eight = 'b'.repeat(8)
+    assert.equal((await service.changePassword(sender, {
+      currentPassword: '1234546', newPassword: eight, confirmPassword: eight
+    })).ok, true)
+
+    const second = new FakeSender(12)
+    assert.equal((await service.login(second, { username: 'admin', password: eight })).ok, true)
+    const long = 'c'.repeat(128)
+    assert.equal((await service.changePassword(second, {
+      currentPassword: eight, newPassword: long, confirmPassword: long
+    })).ok, true)
+    assert.equal((await service.login(new FakeSender(13), { username: 'admin', password: long })).ok, true)
+
+    const overlongLogin = new FakeSender(14)
+    assert.equal((await service.login(overlongLogin, {
+      username: 'admin', password: 'd'.repeat(129)
+    })).error.code, 'INVALID_INPUT')
+    assert.deepEqual(service.getSession(overlongLogin), { status: 'unauthenticated' })
+
+    const third = new FakeSender(15)
+    await service.login(third, { username: 'admin', password: long })
+    const overlongChange = await service.changePassword(third, {
+      currentPassword: long, newPassword: 'e'.repeat(129), confirmPassword: 'e'.repeat(129)
+    })
+    assert.equal(overlongChange.error.code, 'INVALID_INPUT')
+    assert.equal(await verifyPassword(long, row().password_hash), true)
+  } finally {
+    database.close()
+  }
+})
+
+test('successive rotations invalidate every earlier password and stale sessions survive restarts', async () => {
+  const database = migratedDatabase()
+  try {
+    const service = new AuthService(database)
+    const first = new FakeSender(20)
+    assert.equal((await service.login(first, { username: 'admin', password: '1234546' })).ok, true)
+    assert.equal((await service.changePassword(first, {
+      currentPassword: '1234546', newPassword: 'rotation-one', confirmPassword: 'rotation-one'
+    })).ok, true)
+
+    const second = new FakeSender(21)
+    assert.equal((await service.login(second, { username: 'admin', password: 'rotation-one' })).ok, true)
+    assert.equal((await service.changePassword(second, {
+      currentPassword: 'rotation-one', newPassword: 'rotation-two', confirmPassword: 'rotation-two'
+    })).ok, true)
+
+    const row = database.prepare('SELECT * FROM auth_user').get()
+    assert.equal(row.password_version, 3)
+    assert.equal(row.must_change_password, 0)
+    for (const password of ['1234546', 'rotation-one']) {
+      assert.equal((await service.login(new FakeSender(22), { username: 'admin', password })).error.code, 'INVALID_CREDENTIALS')
+      assert.equal(await verifyPassword(password, row.password_hash), false)
+    }
+    assert.equal((await service.login(new FakeSender(23), { username: 'admin', password: 'rotation-two' })).ok, true)
+
+    assert.deepEqual(service.getSession(first), { status: 'unauthenticated' })
+    assert.deepEqual(first.sent.at(-1), { channel: AUTH_CHANNELS.sessionChanged, payload: { status: 'unauthenticated' } })
+    assert.deepEqual(service.getSession(second), { status: 'authenticated', username: 'admin' })
+
+    const changed = { ...database.prepare('SELECT * FROM auth_user').get() }
+    createAuthUser(database)
+    assert.equal(runMigrations(database), 12)
+    assert.deepEqual({ ...database.prepare('SELECT * FROM auth_user').get() }, changed)
+    assert.equal((await service.login(new FakeSender(24), { username: 'admin', password: 'rotation-two' })).ok, true)
+  } finally {
+    database.close()
+  }
+})
+
+test('whitespace-only usernames never authenticate', async () => {
+  const database = migratedDatabase()
+  try {
+    const service = new AuthService(database)
+    const sender = new FakeSender(25)
+    for (const username of ['', '   ', '\t', 'admin ']) {
+      const result = await service.login(sender, { username, password: '1234546' })
+      if (username === 'admin ') {
+        assert.equal(result.ok, true)
+      } else {
+        assert.equal(result.error.code, 'INVALID_INPUT')
+      }
+    }
+    assert.deepEqual(service.getSession(sender), { status: 'password-change-required', username: 'admin' })
+  } finally {
+    database.close()
+  }
+})
+
+test('auth sources never log passwords, session ids or the initial password', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const extensions = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'])
+  const files = []
+  const walk = (directory) => {
+    for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
+      const relative = join(directory, entry.name)
+      if (entry.isDirectory()) walk(relative)
+      else if (extensions.has(entry.name.slice(entry.name.lastIndexOf('.')))) files.push(relative)
+    }
+  }
+  walk('src')
+
+  const sensitiveLog = /console\.(log|info|warn|error|debug)\s*\((?:[^()]|\([^()]*\))*\b(password|password_hash|passwordHash|sessionId|session_id|currentPassword|newPassword)\b/i
+  for (const file of files) {
+    const content = readFileSync(join(root, file), 'utf8')
+    assert.equal(sensitiveLog.test(content), false, `${file} logs sensitive auth data`)
+    if (!file.endsWith('migrations/012-create-auth-user.ts')) {
+      assert.equal(content.includes('1234546'), false, `${file} embeds the initial password`)
+    }
   }
 })
 
