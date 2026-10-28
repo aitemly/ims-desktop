@@ -63,14 +63,17 @@ export function CartonSizeInput({ value, options, onChange }: CartonSizeInputPro
       if (event.target instanceof Node && menuRef.current?.contains(event.target)) return
       positionMenu()
     }
+    function closeMenu() {
+      setOpen(false)
+    }
     positionMenu()
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('scroll', scroll, true)
-    window.addEventListener('resize', positionMenu)
+    window.addEventListener('resize', closeMenu)
     return () => {
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('scroll', scroll, true)
-      window.removeEventListener('resize', positionMenu)
+      window.removeEventListener('resize', closeMenu)
     }
   }, [open, matches.length])
 
