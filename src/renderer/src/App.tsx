@@ -12,6 +12,7 @@ import { ImageViewerHost } from './components/ImageViewer'
 import { GoodsExportDialog } from './components/GoodsExportDialog'
 import { GoodsImportDialog } from './components/GoodsImportDialog'
 import { useOverlayScrollbar } from './components/useOverlayScrollbar'
+import { AuthGate } from './components/AuthGate'
 
 type ViewMode = 'table' | 'grid'
 type Editing = { goods: Goods | null } | null
@@ -31,8 +32,10 @@ function sameSort(a: GoodsSort | null, b: GoodsSort | null): boolean {
   return (a?.field ?? null) === (b?.field ?? null) && (a?.order ?? null) === (b?.order ?? null)
 }
 
-function App() {
+function GoodsWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
   const [query, setQuery] = useState<CatalogQuery>({ keyword: '', viewMode: 'table', page: 1, pageSize: 10, revision: 0, sort: null })
+  const [loggingOut, setLoggingOut] = useState(false)
+  const [logoutError, setLogoutError] = useState<string | null>(null)
   const [data, setData] = useState<(GoodsPage & { query: CatalogQuery }) | null>(null)
   const [failure, setFailure] = useState<{ query: CatalogQuery; message: string } | null>(null)
   const [mutationError, setMutationError] = useState<string | null>(null)
@@ -52,7 +55,7 @@ function App() {
   const overview = data?.overview ?? { total: 0, stock: 0, colors: 0, stockVolume: null, stockCartons: null, totalValueCents: '0' }
   const loading = data?.query !== query && failure?.query !== query
   const loadError = failure?.query === query ? failure.message : null
-  const error = mutationError ?? loadError
+  const error = logoutError ?? mutationError ?? loadError
   const page = data?.page ?? 1
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const hasMore = data !== null && data.page * data.pageSize < total
@@ -114,7 +117,24 @@ function App() {
     setQuery((current) => sameSort(current.sort, sort) ? current : { ...current, sort, page: 1 })
   }
 
+  async function handleLogout() {
+    if (loggingOut) return
+    setLogoutError(null)
+    setLoggingOut(true)
+    try {
+      await onLogout()
+    } catch {
+      setLogoutError('退出登录失败，请重试')
+    } finally {
+      setLoggingOut(false)
+    }
+  }
+
   function retry() {
+    if (logoutError) {
+      void handleLogout()
+      return
+    }
     if (mutationError) {
       reload()
       return
@@ -274,7 +294,12 @@ function App() {
             <Icon name="chevron" />
             <span>货品管理</span>
           </div>
-          <span className="local-badge"><i className="status-dot" /> 本地模式</span>
+          <div className="topbar-actions">
+            <span className="local-badge"><i className="status-dot" /> 本地模式</span>
+            <button type="button" className="button topbar-logout" disabled={loggingOut} onClick={() => void handleLogout()}>
+              {loggingOut ? '正在退出…' : '退出登录'}
+            </button>
+          </div>
         </header>
 
         <main className="content" id="main-content">
@@ -465,6 +490,10 @@ function App() {
       <ImageViewerHost />
     </div>
   )
+}
+
+function App() {
+  return <AuthGate>{(onLogout) => <GoodsWorkspace onLogout={onLogout} />}</AuthGate>
 }
 
 export default App

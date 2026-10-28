@@ -26,6 +26,9 @@ let artifacts
 let failNextPage = false
 let pageDelay = 40
 let simulatedPageFailure
+let loginDelay = 0
+let failNextLogin = false
+let failNextSession = false
 const expectedFailures = []
 const requests = []
 const handlers = new Map()
@@ -34,7 +37,26 @@ const rendererErrors = []
 let savePath = null
 let openPath = null
 let saveDialogCalls = 0
+let authenticatedEvent
+const INITIAL_PASSWORD = '1234546'
+const UI_PASSWORD = 'ui-test-password-2026'
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
+
+function createAuthenticatedEvent() {
+  const sender = {
+    id: 10001,
+    send() {},
+    isDestroyed() { return false },
+    once() { return sender },
+    removeListener() { return sender }
+  }
+  return { sender }
+}
+
+async function loginWithPassword(password) {
+  await setInput('input[name="password"]', password)
+  await click('登录')
+}
 
 function evaluate(fn, ...args) {
   return window.webContents.executeJavaScript(`(${fn})(${args.map((arg) => JSON.stringify(arg)).join(',')})`)
@@ -228,6 +250,17 @@ async function main() {
       handle(name, handler) {
         handlers.set(name, handler)
         ipcMain.handle(name, async (...args) => {
+          if (name === 'auth:get-session' && failNextSession) {
+            failNextSession = false
+            throw new Error('Simulated session query failure')
+          }
+          if (name === 'auth:login') {
+            await delay(loginDelay)
+            if (failNextLogin) {
+              failNextLogin = false
+              throw new Error('Simulated login transport failure')
+            }
+          }
           if (name === 'goods:list-page') {
             const query = args[1]
             requests.push(query)
@@ -261,6 +294,9 @@ async function main() {
   })
   databaseModule = await server.ssrLoadModule('/src/main/database.ts')
   databaseModule.initializeDatabase()
+  const authModule = await server.ssrLoadModule('/src/main/auth.ts')
+  const authService = new authModule.AuthService(databaseModule.getDatabase())
+  authModule.registerAuthHandlers(authService)
   const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
   goodsModule.registerGoodsHandlers()
   const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
@@ -270,9 +306,111 @@ async function main() {
   const sampleImage = nativeImage.createFromBitmap(Buffer.from([0, 0, 255, 255]), { width: 1, height: 1 }).toPNG()
   assert.equal(nativeImage.createFromBuffer(sampleImage).isEmpty(), false)
 
+  window = new BrowserWindow({
+    width: 1000, height: 700, show: false, useContentSize: true,
+    webPreferences: {
+      preload: resolve(__dirname, '../out/preload/index.js'),
+      partition: 'ims-catalog-ui',
+      contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false
+    }
+  })
+  window.webContents.on('console-message', (event) => {
+    if (event.level === 'error' && !event.message.includes('Simulated page failure')) rendererErrors.push(event.message)
+  })
+  failNextSession = true
+  await window.loadFile(resolve(__dirname, '../out/renderer/index.html'))
+  await check('session query failure stays locked and offers a working retry', async () => {
+    await waitFor(() => document.body.textContent.includes('无法确认登录状态'), 'session query failure')
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog, .goods-table')), false)
+    assert.equal(requests.length, 0)
+    await click('重新检查')
+  })
+  await waitFor(() => !!document.querySelector('input[name="password"]'), 'login page')
+
+  await check('initial screen requires login without mounting or requesting the catalog', async () => {
+    assert.equal(await evaluate(() => document.querySelector('input[name="username"]').value), 'admin')
+    assert.equal(await evaluate(() => document.querySelector('input[name="password"]').value), '')
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog, .goods-table')), false)
+    assert.equal(requests.length, 0)
+    await screenshot('login-initial')
+  })
+
+  await check('login disables duplicate submits and reports transport failures without exposing details', async () => {
+    loginDelay = 150
+    failNextLogin = true
+    try {
+      await loginWithPassword('not-the-password')
+      await waitFor(() => document.querySelector('.auth-submit')?.getAttribute('aria-busy') === 'true', 'login pending state')
+      assert.equal(await evaluate(() => document.querySelector('.auth-submit').disabled), true)
+      assert.equal(await evaluate(() => document.querySelector('input[name="password"]').disabled), true)
+      await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('登录失败，请检查应用状态后重试'), 'login transport failure')
+      assert.equal(await evaluate(() => document.querySelector('input[name="password"]').value), '')
+      assert.doesNotMatch(await evaluate(() => document.querySelector('.auth-error').textContent), /Simulated|transport|Error/)
+    } finally {
+      loginDelay = 0
+      failNextLogin = false
+    }
+  })
+
+  await check('invalid credentials stay on login and the first valid login forces password change', async () => {
+    await loginWithPassword('incorrect-password')
+    await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('用户名或密码错误'), 'invalid credentials feedback')
+    assert.equal(await evaluate(() => document.querySelector('input[name="username"]').value), 'admin')
+    assert.equal(await evaluate(() => document.querySelector('input[name="password"]').value), '')
+    await loginWithPassword(INITIAL_PASSWORD)
+    await waitFor(() => !!document.querySelector('input[name="newPassword"]'), 'forced password change')
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog, .goods-table')), false)
+    assert.equal(requests.length, 0)
+    await assert.rejects(evaluate(() => window.goodsApi.list()), /PASSWORD_CHANGE_REQUIRED|UNAUTHENTICATED/)
+    assert.equal(await evaluate(() => !!document.querySelector('input[name="newPassword"]')), true)
+    await screenshot('password-change-required')
+  })
+
+  await check('password change validates input and enters the workspace only after success', async () => {
+    await setInput('input[name="currentPassword"]', INITIAL_PASSWORD)
+    await setInput('input[name="newPassword"]', '1234567')
+    await setInput('input[name="confirmPassword"]', '1234567')
+    await click('确认更新')
+    await waitFor(() => document.querySelector('#new-password-error')?.textContent.includes('8–128'), 'short password feedback')
+    await setInput('input[name="newPassword"]', UI_PASSWORD)
+    await setInput('input[name="confirmPassword"]', 'different-password')
+    await click('确认更新')
+    await waitFor(() => document.querySelector('#confirm-password-error')?.textContent.includes('不一致'), 'password mismatch feedback')
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog')), false)
+    await setInput('input[name="currentPassword"]', 'wrong-current-password')
+    await setInput('input[name="confirmPassword"]', UI_PASSWORD)
+    await click('确认更新')
+    await waitFor(() => document.querySelector('#current-password-error')?.textContent.includes('当前密码错误'), 'current password failure')
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog')), false)
+    await setInput('input[name="currentPassword"]', INITIAL_PASSWORD)
+    await click('确认更新')
+    await waitFor(() => !!document.querySelector('.catalog-content'), 'catalog after password change')
+    await idle()
+  })
+
+  await check('logout, old-password rejection, new-password login and session invalidation follow auth state', async () => {
+    await click('退出登录')
+    await waitFor(() => !!document.querySelector('input[name="password"]'), 'login after logout')
+    await loginWithPassword(INITIAL_PASSWORD)
+    await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('用户名或密码错误'), 'old password rejected')
+    await loginWithPassword(UI_PASSWORD)
+    await waitFor(() => !!document.querySelector('.catalog-content'), 'new password enters catalog directly')
+    await idle()
+    await handlers.get('auth:logout')({ sender: window.webContents })
+    await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('登录状态已失效'), 'session invalidation feedback')
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog')), false)
+    await loginWithPassword(UI_PASSWORD)
+    await waitFor(() => !!document.querySelector('.catalog-content'), 'catalog after session renewal')
+    await idle()
+  })
+
+  authenticatedEvent = createAuthenticatedEvent()
+  const authenticated = await handlers.get('auth:login')(authenticatedEvent, { username: 'admin', password: UI_PASSWORD })
+  assert.equal(authenticated.ok, true)
+  assert.equal(authenticated.value.status, 'authenticated')
   for (let index = 1; index <= 101; index++) {
     const code = String(index).padStart(4, '0')
-    const created = await handlers.get('goods:create')(null, {
+    const created = await handlers.get('goods:create')(authenticatedEvent, {
       name: `测试货品 ${code}`, articleNumber: `UI-${code}`,
       image: index === 42 ? { kind: 'replace', extension: 'png', data: new Uint8Array(sampleImage) } : { kind: 'keep' },
       unitPrice: 19.99, cartonSize: '0.1*0.1*0.12', volume: 0.0012, weight: 0.125,
@@ -286,18 +424,9 @@ async function main() {
   }
   // Equal timestamps also verify the id tie-breaker used for paging.
   databaseModule.getDatabase().prepare('UPDATE goods SET updated_at = ?').run('2026-10-20T00:00:00.000Z')
-  window = new BrowserWindow({
-    width: 1000, height: 700, show: false, useContentSize: true,
-    webPreferences: {
-      preload: resolve(__dirname, '../out/preload/index.js'),
-      partition: 'ims-catalog-ui',
-      contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false
-    }
-  })
-  window.webContents.on('console-message', (event) => {
-    if (event.level === 'error' && !event.message.includes('Simulated page failure')) rendererErrors.push(event.message)
-  })
-  await window.loadFile(resolve(__dirname, '../out/renderer/index.html'))
+  const reloaded = new Promise((done) => window.webContents.once('did-finish-load', done))
+  window.webContents.reload()
+  await reloaded
   await idle()
 
   await check('list starts at 10 rows with full totals and first/last-page controls', async () => {
@@ -312,7 +441,7 @@ async function main() {
 
   await check('hex-only import updates automatic names and stale stock undo preserves imported stock through real IPC', async () => {
     const ExcelJS = require('exceljs')
-    const created = await handlers.get('goods:create')(null, {
+    const created = await handlers.get('goods:create')(authenticatedEvent, {
       articleNumber: 'REVIEW-FIX-UI', name: '撤销与自动名称回归', image: { kind: 'keep' },
       unitPrice: 1, cartonSize: '', capacity: 0, weight: 0,
       colors: [
@@ -344,7 +473,7 @@ async function main() {
       await click('确认导入 1 件货品')
       await waitFor(() => !document.querySelector('.transfer-dialog'), 'hex-only import saved')
       await idle()
-      const imported = (await handlers.get('goods:list')(null)).find((goods) => goods.id === created.goods.id)
+      const imported = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.id === created.goods.id)
       assert.equal(imported.colors[0].id, created.goods.colors[0].id)
       assert.equal(imported.colors[0].colorName, '蓝色')
       assert.equal(imported.colors[0].colorNameSource, 'auto')
@@ -353,11 +482,11 @@ async function main() {
       await evaluate(() => document.querySelector('.catalog-content').focus())
       await shortcut('Z')
       await waitFor(() => document.querySelector('.toast')?.textContent.includes('库存已发生变化'), 'stale undo rejected')
-      assert.deepEqual((await handlers.get('goods:list')(null)).find((goods) => goods.id === created.goods.id), imported)
+      assert.deepEqual((await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.id === created.goods.id), imported)
       await screenshot('hex-import-stale-undo')
     } finally {
       openPath = null
-      await handlers.get('goods:remove')(null, created.goods.id)
+      await handlers.get('goods:remove')(authenticatedEvent, created.goods.id)
       await search('')
       await idle()
     }
@@ -407,7 +536,7 @@ async function main() {
   })
 
   await check('catalog value shows global color-price totals, survives search and updates after stock changes and undo', async () => {
-    const all = await handlers.get('goods:list')(null)
+    const all = await handlers.get('goods:list')(authenticatedEvent)
     const cents = all.flatMap((goods) => goods.colors).reduce((sum, color) => sum + BigInt(Math.round(color.unitPrice * 100)) * BigInt(color.stock), 0n)
     const title = (value) => `${(value / 100n).toLocaleString('zh-CN')}.${(value % 100n).toString().padStart(2, '0')} 元`
     const displayed = () => evaluate(() => document.querySelector('.overview-value strong').title)
@@ -424,11 +553,11 @@ async function main() {
     await search('')
     await idle()
     const goods = all[0]
-    assert.equal((await handlers.get('goods:update-stock')(null, goods.id, goods.colors.map((color, index) => ({ id: color.id, stock: color.stock + (index === 0 ? 1 : 0) })))).ok, true)
+    assert.equal((await handlers.get('goods:update-stock')(authenticatedEvent, goods.id, goods.colors.map((color, index) => ({ id: color.id, stock: color.stock + (index === 0 ? 1 : 0) })))).ok, true)
     await click('下一页')
     await idle()
     assert.equal(await displayed(), title(cents + BigInt(Math.round(goods.colors[0].unitPrice * 100))))
-    assert.equal((await handlers.get('goods:undo')(null)).ok, true)
+    assert.equal((await handlers.get('goods:undo')(authenticatedEvent)).ok, true)
     await click('上一页')
     await idle()
     assert.equal(await displayed(), title(cents))
@@ -667,17 +796,17 @@ async function main() {
     })
     assert.equal(await selectedCount(), 10)
     assert.match(await evaluate(() => window.__deleteConfirmation), /10 件货品及其全部颜色/)
-    assert.equal((await handlers.get('goods:list')(null)).length, 101)
+    assert.equal((await handlers.get('goods:list')(authenticatedEvent)).length, 101)
     await contextMenu(0)
     await evaluate(() => { window.confirm = () => true; document.querySelector('[role="menuitem"]').click() })
     await waitFor(() => document.querySelector('.catalog-footer').textContent.includes('共 91 件货品'), 'bulk delete refresh')
-    assert.equal((await handlers.get('goods:list')(null)).length, 91)
+    assert.equal((await handlers.get('goods:list')(authenticatedEvent)).length, 91)
     assert.equal(await selectedCount(), 0)
     await evaluate(() => document.querySelector('.catalog-content').focus())
     await shortcut('Z')
     await waitFor(() => document.querySelector('.catalog-footer').textContent.includes('共 101 件货品'), 'bulk undo refresh')
     await idle()
-    assert.equal((await handlers.get('goods:list')(null)).length, 101)
+    assert.equal((await handlers.get('goods:list')(authenticatedEvent)).length, 101)
     assert.equal(await evaluate(() => document.querySelector('.cell-article').textContent), 'UI-0101')
     window.setContentSize(1000, 700)
     await delay(80)
@@ -904,7 +1033,7 @@ async function main() {
       window.focus()
       for (const [index, size] of ['75*44*74', '75*44*74', '10*20*30'].entries()) {
         const articleNumber = `CARTON-OPTION-${index}`
-        const result = await handlers.get('goods:create')(null, {
+        const result = await handlers.get('goods:create')(authenticatedEvent, {
           name: '箱规选项', articleNumber, image: { kind: 'keep' },
           unitPrice: 0, cartonSize: size, capacity: 0, weight: 0,
           colors: [{ code: articleNumber, colorName: '', colorHex: '#000000', stock: 0 }]
@@ -953,14 +1082,14 @@ async function main() {
         await setInput('[aria-label="货品箱规"]', invalid)
         await click('保存货品')
         await waitFor(() => document.querySelector('.form-error')?.textContent.includes('箱规格式'), 'manual carton format validation')
-        assert.ok(!(await handlers.get('goods:list')(null)).some((goods) => goods.articleNumber === 'CARTON-MANUAL-UI'))
+        assert.ok(!(await handlers.get('goods:list')(authenticatedEvent)).some((goods) => goods.articleNumber === 'CARTON-MANUAL-UI'))
       }
       await setInput('[aria-label="货品箱规"]', '63.5x42X28')
       assert.equal(await evaluate(() => document.querySelector('[aria-label="货品单箱体积（自动计算）"]').value), '0.0747')
       await click('保存货品')
       await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'manual carton saved')
       await idle()
-      const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'CARTON-MANUAL-UI')
+      const saved = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === 'CARTON-MANUAL-UI')
       ids.push(saved.id)
       assert.equal(saved.cartonSize, '63.5*42*28')
       await search('CARTON-MANUAL-UI')
@@ -1000,7 +1129,7 @@ async function main() {
       await evaluate(() => document.querySelector('[aria-label="货品容量"]').focus())
       assert.equal(await evaluate(() => !!document.querySelector('.carton-size-menu')), false)
       await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
-      await handlers.get('goods:remove')(null, ids.pop())
+      await handlers.get('goods:remove')(authenticatedEvent, ids.pop())
       await click('新增货品')
       await openCartonOptions()
       await waitFor(() => document.querySelectorAll('.carton-size-option').length > 0, 'carton suggestions refreshed after deletion')
@@ -1008,7 +1137,7 @@ async function main() {
       await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
     } finally {
       nativeTheme.themeSource = theme
-      for (const id of ids) await handlers.get('goods:remove')(null, id)
+      for (const id of ids) await handlers.get('goods:remove')(authenticatedEvent, id)
       await search('')
       await idle()
     }
@@ -1059,12 +1188,12 @@ async function main() {
     assert.match(cardText, /所需箱数（箱）2/)
     await evaluate(() => { const content = document.querySelector('.catalog-content'); content.scrollTop = content.scrollHeight })
     await screenshot('goods-packaging-card')
-    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'CARTON-UI')
+    const saved = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === 'CARTON-UI')
     assert.equal(saved.volume, 0.2442)
     assert.equal(saved.capacity, 12)
     assert.equal('volume' in saved.colors[0], false)
     assert.equal('cartonSize' in saved.colors[0], false)
-    await handlers.get('goods:remove')(null, saved.id)
+    await handlers.get('goods:remove')(authenticatedEvent, saved.id)
     await click('列表')
     await idle()
     await search('')
@@ -1091,14 +1220,14 @@ async function main() {
       await evaluate((field) => [...document.querySelectorAll('.transfer-fields label')].find((label) => label.textContent === field).click(), field)
     }
     const selectedArticle = await evaluate(() => document.querySelector('.transfer-goods-list strong').textContent)
-    const goods = (await handlers.get('goods:list')(null)).find((item) => item.articleNumber === selectedArticle)
+    const goods = (await handlers.get('goods:list')(authenticatedEvent)).find((item) => item.articleNumber === selectedArticle)
     const before = saveDialogCalls
     await click('预览导出数据')
     await waitFor(() => !!document.querySelector('iframe[title="导出数据预览"]'), 'Excel preview')
     await waitForExportPreview()
     assert.equal(saveDialogCalls, before)
     await screenshot('export-excel-preview')
-    await handlers.get('goods:update-stock')(null, goods.id, goods.colors.map((color) => ({ id: color.id, stock: color.stock + 100 })))
+    await handlers.get('goods:update-stock')(authenticatedEvent, goods.id, goods.colors.map((color) => ({ id: color.id, stock: color.stock + 100 })))
     savePath = null
     await click('确认导出 Excel')
     await waitFor(() => document.querySelector('.transfer-dialog .primary')?.disabled === false, 'save canceled')
@@ -1116,13 +1245,13 @@ async function main() {
   })
 
   await check('card export creates a PDF from the color preview with embedded images and no local URLs', async () => {
-    const goods = (await handlers.get('goods:list')(null)).find((item) => item.articleNumber === 'UI-0042')
+    const goods = (await handlers.get('goods:list')(authenticatedEvent)).find((item) => item.articleNumber === 'UI-0042')
     const webp = await evaluate(() => {
       const canvas = document.createElement('canvas'); canvas.width = 8; canvas.height = 8
       const context = canvas.getContext('2d'); context.fillStyle = '#0055FF'; context.fillRect(0, 0, 8, 8)
       return canvas.toDataURL('image/webp').split(',')[1]
     })
-    const updated = await handlers.get('goods:update')(null, goods.id, {
+    const updated = await handlers.get('goods:update')(authenticatedEvent, goods.id, {
       ...goods, image: { kind: 'keep' }, colors: goods.colors.map((color, index) => ({ ...color,
         image: index === 1 ? { kind: 'replace', extension: 'gif', data: new Uint8Array(Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')) }
           : index === 2 ? { kind: 'replace', extension: 'webp', data: new Uint8Array(Buffer.from(webp, 'base64')) } : { kind: 'keep' }
@@ -1186,7 +1315,7 @@ async function main() {
     assert.match(printOptions.footerTemplate, /class="pageNumber"/)
     assert.match(printOptions.footerTemplate, /class="totalPages"/)
     // Create a longer document as a regression check for pagination and final records.
-    const all = await handlers.get('goods:list')(null)
+    const all = await handlers.get('goods:list')(authenticatedEvent)
     const prepared = await transferModule.prepareExportDocument({ goodsIds: all.slice(0, 12).map((item) => item.id), dimension: 'color', format: 'pdf',
       fields: ['articleNumber', 'name', 'code', 'colorName', 'colorHex', 'colorImageUrl', 'colorStock', 'colorUnitPrice', 'colorWeight'] })
     await writeFile(join(artifacts, 'multipage-colors.pdf'), await transferModule.printDocumentPdf(prepared.html))
@@ -1250,13 +1379,13 @@ async function main() {
     await click('选择 Excel 文件')
     await waitFor(() => !!document.querySelector('.import-issues'), 'import validation errors')
     assert.equal(await evaluate(() => document.querySelector('.transfer-dialog .dialog-footer .primary').disabled), true)
-    assert.equal((await handlers.get('goods:list')(null)).some((item) => item.articleNumber === '000TEST'), false)
+    assert.equal((await handlers.get('goods:list')(authenticatedEvent)).some((item) => item.articleNumber === '000TEST'), false)
     await screenshot('import-errors')
     sheet.getCell('L3').value = 6
     await workbook.xlsx.writeFile(openPath)
     await click('重新选择文件')
     await waitFor(() => document.querySelector('.transfer-summary')?.textContent.includes('校验通过'), 'import preview')
-    assert.equal((await handlers.get('goods:list')(null)).some((item) => item.articleNumber === '000TEST'), false)
+    assert.equal((await handlers.get('goods:list')(authenticatedEvent)).some((item) => item.articleNumber === '000TEST'), false)
     assert.equal(await evaluate(() => document.querySelectorAll('.transfer-import-table tbody tr').length), 2)
     const importPreviewCells = await evaluate(() => [...document.querySelectorAll('.transfer-import-table tbody td')].map((cell) => cell.textContent))
     assert.ok(importPreviewCells.includes('0.0012'))
@@ -1266,7 +1395,7 @@ async function main() {
     await click('确认导入 1 件货品')
     await waitFor(() => !document.querySelector('.transfer-dialog'), 'import confirmed')
     await idle()
-    const imported = (await handlers.get('goods:list')(null)).filter((item) => item.articleNumber === '000TEST')
+    const imported = (await handlers.get('goods:list')(authenticatedEvent)).filter((item) => item.articleNumber === '000TEST')
     assert.equal(imported.length, 1)
     assert.equal(imported[0].stock, 11)
     assert.equal(imported[0].colors[0].unitPrice, 8.88)
@@ -1278,7 +1407,7 @@ async function main() {
   await check('import previews old/new values, updates by article and color code, appends colors, and skips unchanged rows', async () => {
     window.setContentSize(1440, 1000)
     await delay(80)
-    const original = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === '000TEST')
+    const original = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === '000TEST')
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.readFile(join(artifacts, 'import-template.xlsx'))
     const sheet = workbook.getWorksheet('货品数据')
@@ -1294,27 +1423,27 @@ async function main() {
     assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[data-import-action]')].map((row) => row.dataset.importAction)), ['update', 'unchanged', 'create-color', 'create-goods'])
     assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[data-import-action="update"] .import-changed')].map((cell) => cell.textContent)), ['红色 → 深红色', '#FF0000 → #CC0000', '5 → 9'])
     assert.match(await evaluate(() => document.querySelector('.import-body').textContent), /新增 1 件货品、2 种颜色.*更新 1 件货品、1 种颜色.*跳过 1 行/)
-    assert.deepEqual((await handlers.get('goods:list')(null)).find((goods) => goods.id === original.id), original)
+    assert.deepEqual((await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.id === original.id), original)
     await screenshot('import-update-preview')
     await evaluate(() => { document.querySelector('.import-table-wrap').scrollLeft = 700 })
     await screenshot('import-update-color-changes')
     await click('确认导入 2 件货品')
     await waitFor(() => !document.querySelector('.transfer-dialog'), 'update import confirmed')
     await idle()
-    const updated = (await handlers.get('goods:list')(null)).find((goods) => goods.id === original.id)
+    const updated = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.id === original.id)
     assert.equal(updated.stock, 17)
     assert.equal(updated.colors.length, 3)
     assert.equal(updated.colors[0].id, original.colors[0].id)
     assert.equal(updated.colors[0].colorName, '深红色')
     assert.deepEqual(updated.colors[1], original.colors[1])
     assert.equal(updated.colors[2].code, '000TEST-03')
-    const beforeRepeat = await handlers.get('goods:list')(null)
+    const beforeRepeat = await handlers.get('goods:list')(authenticatedEvent)
     await click('批量导入')
     await click('选择 Excel 文件')
     await waitFor(() => document.querySelectorAll('[data-import-action="unchanged"]').length === 4, 'unchanged import preview')
     assert.equal(await evaluate(() => document.querySelector('.transfer-dialog .dialog-footer .primary').disabled), true)
     assert.match(await evaluate(() => document.querySelector('.import-body').textContent), /全部数据无变化，无需导入/)
-    assert.deepEqual(await handlers.get('goods:list')(null), beforeRepeat)
+    assert.deepEqual(await handlers.get('goods:list')(authenticatedEvent), beforeRepeat)
     await screenshot('import-unchanged-preview')
     await evaluate(() => document.querySelector('[aria-label="关闭导入弹窗"]').click())
   })
@@ -1389,12 +1518,12 @@ async function main() {
     await waitFor(() => [...document.querySelectorAll('.import-image-preview')].every((image) => image.complete && image.naturalWidth > 0), 'all imported image thumbnails render')
     assert.match(await evaluate(() => document.querySelector('.transfer-import-table').textContent), /#C81020.*火砖红色|火砖红色.*#C81020/)
     assert.deepEqual((await readdir(join(directory, 'goods-images'))).sort(), files)
-    assert.equal((await handlers.get('goods:list')(null)).some((goods) => goods.articleNumber === 'PICTURE-UI'), false)
+    assert.equal((await handlers.get('goods:list')(authenticatedEvent)).some((goods) => goods.articleNumber === 'PICTURE-UI'), false)
     await screenshot('import-pictures-preview')
     await click('确认导入 1 件货品')
     await waitFor(() => !document.querySelector('.transfer-dialog'), 'picture import confirmed')
     await idle()
-    imageImportOriginal = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'PICTURE-UI')
+    imageImportOriginal = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === 'PICTURE-UI')
     assert.ok(imageImportOriginal.imageUrl)
     assert.ok(imageImportOriginal.colors.every((color) => color.imageUrl))
     assert.equal(imageImportOriginal.colors[0].colorHex, '#C81020')
@@ -1431,7 +1560,7 @@ async function main() {
     await click('确认导入 1 件货品')
     await waitFor(() => !document.querySelector('.transfer-dialog'), 'picture-only update confirmed')
     await idle()
-    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.id === imageImportOriginal.id)
+    const saved = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.id === imageImportOriginal.id)
     assert.notEqual(saved.imageUrl, imageImportOriginal.imageUrl)
     assert.notEqual(saved.colors[1].imageUrl, imageImportOriginal.colors[1].imageUrl)
     assert.equal(saved.colors[1].colorHex, '#0000FF')
@@ -1460,10 +1589,10 @@ async function main() {
     await click('确认导入 1 件货品')
     await waitFor(() => !document.querySelector('.transfer-dialog'), 'exported picture import confirmed')
     await idle()
-    const imported = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'PICTURE-ROUNDTRIP')
+    const imported = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === 'PICTURE-ROUNDTRIP')
     assert.ok(imported.imageUrl)
     assert.ok(imported.colors.every((color) => color.imageUrl))
-    await handlers.get('goods:remove')(null, imported.id)
+    await handlers.get('goods:remove')(authenticatedEvent, imported.id)
   })
 
   await check('real image decoder supports PNG JPEG GIF and WebP, handles transparency, and rejects corrupt images', async () => {
@@ -1494,7 +1623,7 @@ async function main() {
       assert.equal(parsed.preview.issues.length, 1)
       assert.equal(parsed.preview.issues[0].row, 2)
     } finally { inspector.close() }
-    await handlers.get('goods:remove')(null, imageImportOriginal.id)
+    await handlers.get('goods:remove')(authenticatedEvent, imageImportOriginal.id)
   })
 
   await check('automatic color follows uploads and paste, preserves transparency, and stays automatic after saving', async () => {
@@ -1522,7 +1651,7 @@ async function main() {
     await click('保存货品')
     await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'extracted color saved')
     await idle()
-    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'CENTER-COLOR-UI')
+    const saved = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === 'CENTER-COLOR-UI')
     assert.equal(saved.colors[0].colorHex, '#0055FF')
     assert.equal(saved.colors[0].colorHexSource, 'auto')
     assert.equal(saved.colors[0].colorName, '道奇蓝色')
@@ -1537,7 +1666,7 @@ async function main() {
     await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#C81020', 'saved automatic color follows replacement image')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '火砖红色')
     await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
-    await handlers.get('goods:remove')(null, saved.id)
+    await handlers.get('goods:remove')(authenticatedEvent, saved.id)
     await search('000TEST')
     await idle()
   })
@@ -1556,7 +1685,7 @@ async function main() {
     await click('保存货品')
     await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'manual name saved')
     await idle()
-    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'MANUAL-NAME-UI')
+    const saved = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === 'MANUAL-NAME-UI')
     assert.equal(saved.colors[0].colorName, '客户指定蓝')
     assert.equal(saved.colors[0].colorNameSource, 'input')
     await search('MANUAL-NAME-UI')
@@ -1568,7 +1697,7 @@ async function main() {
     assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '客户指定蓝')
     await screenshot('color-name-manual-preserved')
     await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
-    await handlers.get('goods:remove')(null, saved.id)
+    await handlers.get('goods:remove')(authenticatedEvent, saved.id)
     await search('000TEST')
     await idle()
   })
@@ -1613,7 +1742,7 @@ async function main() {
     await click('保存货品')
     await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'restored automatic sources saved')
     await idle()
-    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'RESET-AUTO-UI')
+    const saved = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === 'RESET-AUTO-UI')
     assert.equal(saved.colors[0].colorHexSource, 'auto')
     assert.equal(saved.colors[0].colorNameSource, 'auto')
     await search('RESET-AUTO-UI')
@@ -1624,7 +1753,7 @@ async function main() {
     await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'restored hex follows thumbnail')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '道奇蓝色')
     await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
-    await handlers.get('goods:remove')(null, saved.id)
+    await handlers.get('goods:remove')(authenticatedEvent, saved.id)
     await search('000TEST')
     await idle()
   })
@@ -1639,7 +1768,7 @@ async function main() {
     await click('保存货品')
     await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'manual black saved')
     await idle()
-    let saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'MANUAL-BLACK-UI')
+    let saved = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === 'MANUAL-BLACK-UI')
     assert.equal(saved.colors[0].colorHexSource, 'input')
     await search('MANUAL-BLACK-UI')
     await idle()
@@ -1661,7 +1790,7 @@ async function main() {
     await click('保存货品')
     await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'picker black saved')
     await idle()
-    saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'MANUAL-BLACK-UI')
+    saved = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === 'MANUAL-BLACK-UI')
     assert.equal(saved.colors[0].colorHexSource, 'picker')
     await click('编辑')
     await waitFor(() => !!document.querySelector('.color-editor-item'), 'picker source reopened')
@@ -1671,7 +1800,7 @@ async function main() {
     await waitFor(() => document.querySelector('[aria-label="色值"]').value === '#0055FF', 'restored automatic mode follows new image')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '自动生成')
     await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
-    await handlers.get('goods:remove')(null, saved.id)
+    await handlers.get('goods:remove')(authenticatedEvent, saved.id)
     await search('000TEST')
     await idle()
   })
@@ -1849,8 +1978,8 @@ async function main() {
     await evaluate(() => { document.querySelector('.dialog-body').scrollTop = 0 })
     await screenshot('form-aligned-edit')
     await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
-    const saved = (await handlers.get('goods:list')(null)).find((goods) => goods.articleNumber === 'FORM-LAYOUT-UI')
-    await handlers.get('goods:remove')(null, saved.id)
+    const saved = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === 'FORM-LAYOUT-UI')
+    await handlers.get('goods:remove')(authenticatedEvent, saved.id)
     await search('')
     await idle()
     window.setContentSize(1000, 700)

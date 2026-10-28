@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain, nativeImage, net, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, dialog, nativeImage, net, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,7 @@ import {
   type ExportRequest, type TransferResult
 } from '../shared/goods-transfer'
 import { getDatabase } from './database'
+import { protectedHandle } from './auth-guard'
 import { importGoodsBatch, listGoods } from './goods'
 import { importTemplateWorkbook, parseImport } from './goods-import'
 import { documentHtml, documentWorkbook, exportFileBaseName, isImageField, type ExportDocument } from './goods-transfer-document'
@@ -166,12 +167,12 @@ async function saveFile(event: IpcMainInvokeEvent, name: string, extension: 'xls
 }
 
 export function registerGoodsTransferHandlers(): void {
-  ipcMain.handle(TRANSFER_CHANNELS.prepareExport, (event, request: ExportRequest) => result(async () => {
+  protectedHandle(TRANSFER_CHANNELS.prepareExport, (event, request: ExportRequest) => result(async () => {
     const prepared = await prepareExportDocument(request)
     const token = remember(event.sender.id, { kind: 'export', document: prepared.document, html: prepared.html })
     return { token, html: prepared.html, goodsCount: prepared.goodsCount, rowCount: prepared.document.rows.length }
   }))
-  ipcMain.handle(TRANSFER_CHANNELS.saveExport, (event, token: string, pdfOptions?: PdfExportOptions) => result(async () => {
+  protectedHandle(TRANSFER_CHANNELS.saveExport, (event, token: string, pdfOptions?: PdfExportOptions) => result(async () => {
     const snapshot = recall(token, event.sender.id, 'export')
     if (snapshot.kind !== 'export') throw new Error('预览类型无效')
     const options = snapshot.document.format === 'pdf' ? normalizePdfOptions(pdfOptions) : undefined
@@ -181,8 +182,8 @@ export function registerGoodsTransferHandlers(): void {
     if (!saved.canceled) snapshots.delete(token)
     return saved
   }))
-  ipcMain.handle(TRANSFER_CHANNELS.importTemplate, (event) => result(() => saveFile(event, '货品导入模板', 'xlsx', importTemplateWorkbook)))
-  ipcMain.handle(TRANSFER_CHANNELS.previewImport, (event) => result(async () => {
+  protectedHandle(TRANSFER_CHANNELS.importTemplate, (event) => result(() => saveFile(event, '货品导入模板', 'xlsx', importTemplateWorkbook)))
+  protectedHandle(TRANSFER_CHANNELS.previewImport, (event) => result(async () => {
     const parent = BrowserWindow.fromWebContents(event.sender)
     if (!parent) throw new Error('应用窗口已关闭')
     const choice = await dialog.showOpenDialog(parent, { title: '选择货品 Excel 文件', properties: ['openFile'], filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }] })
@@ -193,7 +194,7 @@ export function registerGoodsTransferHandlers(): void {
     const token = parsed.preview.issues.length === 0 ? remember(event.sender.id, { kind: 'import', inputs: parsed.inputs, baseline: parsed.baseline }) : null
     return { ...parsed.preview, fileName: basename(path), token }
   }))
-  ipcMain.handle(TRANSFER_CHANNELS.confirmImport, (event, token: string) => result(async () => {
+  protectedHandle(TRANSFER_CHANNELS.confirmImport, (event, token: string) => result(async () => {
     const snapshot = recall(token, event.sender.id, 'import')
     if (snapshot.kind !== 'import' || pendingImports.has(token)) throw new Error('该批次正在导入或已完成，请重新预览')
     pendingImports.add(token)

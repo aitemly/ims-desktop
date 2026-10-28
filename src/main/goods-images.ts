@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { GOODS_IMAGE_EXTENSIONS } from '../shared/goods'
 import type { GoodsImageChange } from '../shared/goods'
+import { hasAuthenticatedSession } from './auth'
 
 const SCHEME = 'ims-image'
 const FILE_NAME_PATTERN = new RegExp(`^[0-9a-f-]{36}\\.(${GOODS_IMAGE_EXTENSIONS.join('|')})$`)
@@ -33,6 +34,7 @@ export function handleGoodsImageProtocol(): void {
   mkdirSync(directory, { recursive: true })
 
   protocol.handle(SCHEME, (request) => {
+    if (!hasAuthenticatedSession()) return new Response(null, { status: 401 })
     const fileName = decodeURIComponent(new URL(request.url).pathname.slice(1))
 
     // 只允许访问由应用生成的文件名，防止路径穿越

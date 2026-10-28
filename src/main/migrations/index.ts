@@ -10,6 +10,7 @@ import { up as addColorNameSource } from './008-add-color-name-source'
 import { up as roundMeasurements } from './009-round-measurements'
 import { up as addCartonSizes } from './010-add-carton-sizes'
 import { up as goodsPackaging } from './011-goods-packaging'
+import { up as createAuthUser } from './012-create-auth-user'
 
 interface Migration {
   version: number
@@ -72,6 +73,11 @@ const migrations: Migration[] = [
     version: 11,
     name: 'goods-packaging',
     up: goodsPackaging
+  },
+  {
+    version: 12,
+    name: 'create-auth-user',
+    up: createAuthUser
   }
 ]
 
