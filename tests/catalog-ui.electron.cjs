@@ -1939,6 +1939,7 @@ async function main() {
     window.setContentSize(390, 700)
     window.show()
     window.focus()
+    window.webContents.focus()
     await delay(80)
     await assertLayout(2)
     await evaluate(() => {
