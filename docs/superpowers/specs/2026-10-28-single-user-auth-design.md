@@ -392,6 +392,7 @@ protectedHandle(channel, (event, ...args) => {
 ### 7.2 图片协议与其他入口
 
 - `src/main/goods-images.ts` 在解析和读取文件之前检查当前应用是否有完整 `authenticated` 会话；无会话或强制改密时返回 `Response(null, { status: 401 })`。当前只有一个可见业务窗口，隐藏解码/打印窗口不持有登录会话。
+- **已知折中（图片协议不按请求窗口绑定）**：该检查是应用级的，即“当前是否存在任意一个完全认证的会话”，而不是按发起请求的 `webContents` 逐个校验。原因是 `protocol.handle` 的回调拿不到请求方 `webContents`，按窗口绑定需要改用带令牌的 URL 或会话级协议注册，工程代价大于收益。因此若同时存在“已完全认证的窗口 A”和“未登录或仍需改密的窗口 B”，B 理论上可直接请求 `ims-image://local/<uuid>.<ext>`。实际可利用性很低：图片文件名是不可猜测的 UUID，且登录/改密页面不接触货品数据、拿不到文件名。该折中属于设计层面接受的残余风险，不是待修复缺陷。
 - 图片路径 UUID 校验和路径穿越防护继续保留，认证不能替代原校验。
 - `runtime` 仅返回版本号，可保持公开；所有货品业务通道与图片必须受保护。
 - `auth:login`、`auth:get-session` 公开；`auth:logout` 幂等公开；`auth:change-password` 必须验证 session 和当前密码。
