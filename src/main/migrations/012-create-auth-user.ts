@@ -23,5 +23,5 @@ export function up(database: DatabaseSync): void {
       password_version, created_at, updated_at
     ) VALUES (1, 'admin', ?, 1, 1, ?, ?)
     ON CONFLICT(id) DO NOTHING
-  `).run(hashPasswordSync('1234546'), now, now)
+  `).run(hashPasswordSync('123456'), now, now)
 }

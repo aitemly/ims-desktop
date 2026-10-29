@@ -29,7 +29,7 @@ test('login page pre-fills admin without exposing the initial password or catalo
   assert.match(html, /name="password"[^>]*value=""/)
   assert.match(html, /autoComplete="username"|autocomplete="username"/)
   assert.match(html, /autoComplete="current-password"|autocomplete="current-password"/)
-  assert.doesNotMatch(html, /1234546/)
+  assert.doesNotMatch(html, /123456/)
   assert.doesNotMatch(html, /货品目录|goods-table/)
 })
 

@@ -87,10 +87,10 @@ before(async () => {
   databaseModule.initializeDatabase()
   const authModule = await server.ssrLoadModule('/src/main/auth.ts')
   authModule.registerAuthHandlers()
-  const login = await handlers.get('auth:login')(testEvent, { username: 'admin', password: '1234546' })
+  const login = await handlers.get('auth:login')(testEvent, { username: 'admin', password: '123456' })
   assert.equal(login.value.status, 'password-change-required')
   const changed = await handlers.get('auth:change-password')(testEvent, {
-    currentPassword: '1234546', newPassword: 'goods-test-password', confirmPassword: 'goods-test-password'
+    currentPassword: '123456', newPassword: 'goods-test-password', confirmPassword: 'goods-test-password'
   })
   assert.equal(changed.ok, true)
   const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')

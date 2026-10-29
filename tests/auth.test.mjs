@@ -95,8 +95,8 @@ test('migration 12 creates one salted admin and never resets it when repeated', 
     assert.equal(original.must_change_password, 1)
     assert.equal(original.password_version, 1)
     assert.match(original.password_hash, /^scrypt\$v=1\$N=32768\$r=8\$p=1\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{86}$/)
-    assert.ok(!original.password_hash.includes('1234546'))
-    assert.equal(await verifyPassword('1234546', original.password_hash), true)
+    assert.ok(!original.password_hash.includes('123456'))
+    assert.equal(await verifyPassword('123456', original.password_hash), true)
     assert.equal(await verifyPassword('incorrect', original.password_hash), false)
 
     database.prepare('UPDATE auth_user SET must_change_password = 0, password_version = 4, updated_at = ? WHERE id = 1').run('changed-at')
@@ -140,12 +140,12 @@ test('login uses generic credential failures and requires password change on fir
     const sender = new FakeSender(1)
     assert.deepEqual(service.getSession(sender), { status: 'unauthenticated' })
     const failure = { ok: false, error: { code: 'INVALID_CREDENTIALS', message: '用户名或密码错误' } }
-    assert.deepEqual(await service.login(sender, { username: 'nobody', password: '1234546' }), failure)
+    assert.deepEqual(await service.login(sender, { username: 'nobody', password: '123456' }), failure)
     assert.deepEqual(await service.login(sender, { username: 'admin', password: 'incorrect' }), failure)
-    for (const input of [null, {}, { username: '', password: '1234546' }, { username: 'admin', password: '' }, { username: 'admin', password: 1234546 }]) {
+    for (const input of [null, {}, { username: '', password: '123456' }, { username: 'admin', password: '' }, { username: 'admin', password: 123456 }]) {
       assert.equal((await service.login(sender, input)).error.code, 'INVALID_INPUT')
     }
-    assert.deepEqual(await service.login(sender, { username: ' admin ', password: '1234546' }), {
+    assert.deepEqual(await service.login(sender, { username: ' admin ', password: '123456' }), {
       ok: true,
       value: { status: 'password-change-required', username: 'admin' }
     })
@@ -165,15 +165,15 @@ test('password validation failures leave the stored account unchanged', async ()
     const service = new AuthService(database)
     const sender = new FakeSender(2)
     const original = { ...database.prepare('SELECT * FROM auth_user').get() }
-    assert.equal((await service.changePassword(sender, { currentPassword: '1234546', newPassword: 'new-password', confirmPassword: 'new-password' })).error.code, 'UNAUTHENTICATED')
-    await service.login(sender, { username: 'admin', password: '1234546' })
+    assert.equal((await service.changePassword(sender, { currentPassword: '123456', newPassword: 'new-password', confirmPassword: 'new-password' })).error.code, 'UNAUTHENTICATED')
+    await service.login(sender, { username: 'admin', password: '123456' })
     const cases = [
       [{ currentPassword: 'wrong', newPassword: 'new-password', confirmPassword: 'new-password' }, 'INVALID_CREDENTIALS'],
-      [{ currentPassword: '1234546', newPassword: 'short', confirmPassword: 'short' }, 'INVALID_INPUT'],
-      [{ currentPassword: '1234546', newPassword: 'x'.repeat(129), confirmPassword: 'x'.repeat(129) }, 'INVALID_INPUT'],
-      [{ currentPassword: '1234546', newPassword: 'new-password', confirmPassword: 'different-password' }, 'PASSWORD_MISMATCH'],
+      [{ currentPassword: '123456', newPassword: 'short', confirmPassword: 'short' }, 'INVALID_INPUT'],
+      [{ currentPassword: '123456', newPassword: 'x'.repeat(129), confirmPassword: 'x'.repeat(129) }, 'INVALID_INPUT'],
+      [{ currentPassword: '123456', newPassword: 'new-password', confirmPassword: 'different-password' }, 'PASSWORD_MISMATCH'],
       [{ currentPassword: '', newPassword: 'new-password', confirmPassword: 'new-password' }, 'INVALID_INPUT'],
-      [{ currentPassword: '1234546', newPassword: 12345678, confirmPassword: 12345678 }, 'INVALID_INPUT']
+      [{ currentPassword: '123456', newPassword: 12345678, confirmPassword: 12345678 }, 'INVALID_INPUT']
     ]
     for (const [input, code] of cases) {
       const result = await service.changePassword(sender, input)
@@ -183,7 +183,7 @@ test('password validation failures leave the stored account unchanged', async ()
       assert.equal(service.getSession(sender).status, 'password-change-required')
     }
     assert.equal((await service.changePassword(sender, {
-      currentPassword: '1234546', newPassword: 'password-one', confirmPassword: 'password-one'
+      currentPassword: '123456', newPassword: 'password-one', confirmPassword: 'password-one'
     })).ok, true)
     const unchanged = await service.changePassword(sender, {
       currentPassword: 'password-one', newPassword: 'password-one', confirmPassword: 'password-one'
@@ -201,10 +201,10 @@ test('successful password change keeps the current session, revokes others and s
     const service = new AuthService(database)
     const current = new FakeSender(3)
     const other = new FakeSender(4)
-    await service.login(current, { username: 'admin', password: '1234546' })
-    await service.login(other, { username: 'admin', password: '1234546' })
+    await service.login(current, { username: 'admin', password: '123456' })
+    await service.login(other, { username: 'admin', password: '123456' })
     const result = await service.changePassword(current, {
-      currentPassword: '1234546', newPassword: 'new-password-2026', confirmPassword: 'new-password-2026'
+      currentPassword: '123456', newPassword: 'new-password-2026', confirmPassword: 'new-password-2026'
     })
     assert.deepEqual(result, { ok: true, value: { status: 'authenticated', username: 'admin' } })
     assert.deepEqual(service.getSession(current), { status: 'authenticated', username: 'admin' })
@@ -214,14 +214,14 @@ test('successful password change keeps the current session, revokes others and s
     assert.equal(row.must_change_password, 0)
     assert.equal(row.password_version, 2)
     assert.equal(await verifyPassword('new-password-2026', row.password_hash), true)
-    assert.equal(await verifyPassword('1234546', row.password_hash), false)
+    assert.equal(await verifyPassword('123456', row.password_hash), false)
     const changed = { ...row }
     createAuthUser(database)
     assert.equal(runMigrations(database), 12)
     assert.deepEqual({ ...database.prepare('SELECT * FROM auth_user').get() }, changed)
 
     const retry = new FakeSender(5)
-    assert.equal((await service.login(retry, { username: 'admin', password: '1234546' })).error.code, 'INVALID_CREDENTIALS')
+    assert.equal((await service.login(retry, { username: 'admin', password: '123456' })).error.code, 'INVALID_CREDENTIALS')
     assert.deepEqual(await service.login(retry, { username: 'admin', password: 'new-password-2026' }), {
       ok: true,
       value: { status: 'authenticated', username: 'admin' }
@@ -237,9 +237,9 @@ test('logout is idempotent, destroyed senders lose sessions, and image access re
     const service = new AuthService(database)
     const sender = new FakeSender(6)
     assert.equal(service.hasAuthenticatedSession(), false)
-    await service.login(sender, { username: 'admin', password: '1234546' })
+    await service.login(sender, { username: 'admin', password: '123456' })
     assert.equal(service.hasAuthenticatedSession(), false)
-    await service.changePassword(sender, { currentPassword: '1234546', newPassword: 'new-password', confirmPassword: 'new-password' })
+    await service.changePassword(sender, { currentPassword: '123456', newPassword: 'new-password', confirmPassword: 'new-password' })
     assert.equal(service.hasAuthenticatedSession(), true)
     assert.deepEqual(service.logout(sender), { status: 'unauthenticated' })
     assert.deepEqual(service.logout(sender), { status: 'unauthenticated' })
@@ -261,11 +261,11 @@ test('interleaved password changes cannot overwrite a newer password version', a
     const service = new AuthService(database)
     const first = new FakeSender(7)
     const second = new FakeSender(8)
-    await service.login(first, { username: 'admin', password: '1234546' })
-    await service.login(second, { username: 'admin', password: '1234546' })
+    await service.login(first, { username: 'admin', password: '123456' })
+    await service.login(second, { username: 'admin', password: '123456' })
     const results = await Promise.all([
-      service.changePassword(first, { currentPassword: '1234546', newPassword: 'first-new-password', confirmPassword: 'first-new-password' }),
-      service.changePassword(second, { currentPassword: '1234546', newPassword: 'second-new-password', confirmPassword: 'second-new-password' })
+      service.changePassword(first, { currentPassword: '123456', newPassword: 'first-new-password', confirmPassword: 'first-new-password' }),
+      service.changePassword(second, { currentPassword: '123456', newPassword: 'second-new-password', confirmPassword: 'second-new-password' })
     ])
     assert.equal(results.filter((result) => result.ok).length, 1)
     assert.equal(results.filter((result) => !result.ok && result.error.code === 'UNAUTHENTICATED').length, 1)
@@ -294,7 +294,7 @@ test('IPC guard rejects unauthenticated and password-change-required calls befor
     await assert.rejects(async () => call('goods:list'), /UNAUTHENTICATED/)
     assert.equal(sideEffects, 0)
     assert.deepEqual(sender.sent.at(-1).payload, { status: 'unauthenticated' })
-    assert.deepEqual(await call(AUTH_CHANNELS.login, { username: 'admin', password: '1234546' }), {
+    assert.deepEqual(await call(AUTH_CHANNELS.login, { username: 'admin', password: '123456' }), {
       ok: true,
       value: { status: 'password-change-required', username: 'admin' }
     })
@@ -302,7 +302,7 @@ test('IPC guard rejects unauthenticated and password-change-required calls befor
     assert.equal(sideEffects, 0)
     assert.deepEqual(sender.sent.at(-1).payload, { status: 'password-change-required', username: 'admin' })
     assert.equal((await call(AUTH_CHANNELS.changePassword, {
-      currentPassword: '1234546', newPassword: 'new-password', confirmPassword: 'new-password'
+      currentPassword: '123456', newPassword: 'new-password', confirmPassword: 'new-password'
     })).ok, true)
     assert.deepEqual(call('goods:list'), ['visible'])
     assert.equal(sideEffects, 1)
@@ -320,11 +320,11 @@ test('password length boundaries are enforced at exactly 8 and 128 characters', 
     const service = new AuthService(database)
     const row = () => ({ ...database.prepare('SELECT * FROM auth_user').get() })
     const sender = new FakeSender(11)
-    await service.login(sender, { username: 'admin', password: '1234546' })
+    await service.login(sender, { username: 'admin', password: '123456' })
 
     const original = row()
     const short = await service.changePassword(sender, {
-      currentPassword: '1234546', newPassword: 'a'.repeat(7), confirmPassword: 'a'.repeat(7)
+      currentPassword: '123456', newPassword: 'a'.repeat(7), confirmPassword: 'a'.repeat(7)
     })
     assert.equal(short.error.code, 'INVALID_INPUT')
     assert.equal(short.error.field, 'newPassword')
@@ -332,7 +332,7 @@ test('password length boundaries are enforced at exactly 8 and 128 characters', 
 
     const eight = 'b'.repeat(8)
     assert.equal((await service.changePassword(sender, {
-      currentPassword: '1234546', newPassword: eight, confirmPassword: eight
+      currentPassword: '123456', newPassword: eight, confirmPassword: eight
     })).ok, true)
 
     const second = new FakeSender(12)
@@ -366,9 +366,9 @@ test('successive rotations invalidate every earlier password and stale sessions 
   try {
     const service = new AuthService(database)
     const first = new FakeSender(20)
-    assert.equal((await service.login(first, { username: 'admin', password: '1234546' })).ok, true)
+    assert.equal((await service.login(first, { username: 'admin', password: '123456' })).ok, true)
     assert.equal((await service.changePassword(first, {
-      currentPassword: '1234546', newPassword: 'rotation-one', confirmPassword: 'rotation-one'
+      currentPassword: '123456', newPassword: 'rotation-one', confirmPassword: 'rotation-one'
     })).ok, true)
 
     const second = new FakeSender(21)
@@ -380,7 +380,7 @@ test('successive rotations invalidate every earlier password and stale sessions 
     const row = database.prepare('SELECT * FROM auth_user').get()
     assert.equal(row.password_version, 3)
     assert.equal(row.must_change_password, 0)
-    for (const password of ['1234546', 'rotation-one']) {
+    for (const password of ['123456', 'rotation-one']) {
       assert.equal((await service.login(new FakeSender(22), { username: 'admin', password })).error.code, 'INVALID_CREDENTIALS')
       assert.equal(await verifyPassword(password, row.password_hash), false)
     }
@@ -406,7 +406,7 @@ test('whitespace-only usernames never authenticate', async () => {
     const service = new AuthService(database)
     const sender = new FakeSender(25)
     for (const username of ['', '   ', '\t', 'admin ']) {
-      const result = await service.login(sender, { username, password: '1234546' })
+      const result = await service.login(sender, { username, password: '123456' })
       if (username === 'admin ') {
         assert.equal(result.ok, true)
       } else {
@@ -437,7 +437,7 @@ test('auth sources never log passwords, session ids or the initial password', ()
     const content = readFileSync(join(root, file), 'utf8')
     assert.equal(sensitiveLog.test(content), false, `${file} logs sensitive auth data`)
     if (!file.endsWith('migrations/012-create-auth-user.ts')) {
-      assert.equal(content.includes('1234546'), false, `${file} embeds the initial password`)
+      assert.equal(content.includes('123456'), false, `${file} embeds the initial password`)
     }
   }
 })
@@ -458,7 +458,7 @@ test('preload exposes only the frozen auth bridge and unsubscribes the same sess
     assert.deepEqual(received, { status: 'authenticated', username: 'admin' })
     unsubscribe()
     assert.equal(listeners.has(AUTH_CHANNELS.sessionChanged), false)
-    const result = await api.login({ username: 'admin', password: '1234546' })
+    const result = await api.login({ username: 'admin', password: '123456' })
     assert.equal(result.ok, true)
     assert.equal(JSON.stringify(result).includes('sessionId'), false)
     assert.equal(JSON.stringify(result).includes('password_hash'), false)

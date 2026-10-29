@@ -38,7 +38,7 @@ let savePath = null
 let openPath = null
 let saveDialogCalls = 0
 let authenticatedEvent
-const INITIAL_PASSWORD = '1234546'
+const INITIAL_PASSWORD = '123456'
 const UI_PASSWORD = 'ui-test-password-2026'
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 
