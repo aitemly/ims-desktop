@@ -6,6 +6,7 @@ export const AUTH_CHANNELS = {
   login: 'auth:login',
   logout: 'auth:logout',
   setCredentials: 'auth:set-credentials',
+  disableLogin: 'auth:disable-login',
   stateChanged: 'auth:state-changed'
 } as const
 
@@ -30,10 +31,15 @@ export interface SetCredentialsRequest {
   enableLogin?: boolean
 }
 
+export interface DisableLoginRequest {
+  currentPassword: string
+}
+
 export interface AuthBridge {
   getState(): Promise<AuthState>
   login(input: LoginRequest): Promise<ApiResult<AuthState>>
   logout(): Promise<AuthState>
   setCredentials(input: SetCredentialsRequest): Promise<ApiResult<SettingsMutation>>
+  disableLogin(input: DisableLoginRequest): Promise<ApiResult<SettingsMutation>>
   onStateChanged(listener: (state: AuthState) => void): () => void
 }

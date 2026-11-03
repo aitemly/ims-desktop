@@ -528,6 +528,90 @@ test('login is refused while password login is disabled and stays generic otherw
   }
 })
 
+test('disabling login with the current password deletes persisted credentials', async () => {
+  const env = setup()
+  try {
+    const sender = new FakeSender(25)
+    env.track(sender)
+    await env.call(AUTH_CHANNELS.setCredentials, sender, {
+      username: 'alan', password: 'first-password', confirmPassword: 'first-password', enableLogin: true
+    })
+
+    const disabled = await env.call(AUTH_CHANNELS.disableLogin, sender, { currentPassword: 'first-password' })
+    assert.equal(disabled.ok, true)
+    assert.deepEqual(disabled.value, {
+      settings: { auth: { loginEnabled: false, username: null, credentialConfigured: false } },
+      auth: { loginEnabled: false }
+    })
+    assert.equal(env.database.prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
+    assert.equal(env.database.prepare('SELECT value FROM app_settings WHERE section = ? AND "key" = ?').get('auth', 'loginEnabled').value, 'false')
+    assert.deepEqual(env.call(AUTH_CHANNELS.getState, sender), { loginEnabled: false })
+  } finally {
+    env.database.close()
+  }
+})
+
+test('wrong or missing current password leaves the account, switch and session unchanged', async () => {
+  const env = setup()
+  try {
+    const sender = new FakeSender(27)
+    env.track(sender)
+    await env.call(AUTH_CHANNELS.setCredentials, sender, {
+      username: 'alan', password: 'first-password', confirmPassword: 'first-password', enableLogin: true
+    })
+    const before = {
+      account: { ...env.database.prepare('SELECT * FROM auth_user').get() },
+      settings: readSettings(env.database)
+    }
+
+    const missing = await env.call(AUTH_CHANNELS.disableLogin, sender, {})
+    assert.deepEqual(missing, {
+      ok: false,
+      error: { code: 'INVALID_INPUT', message: '请输入当前密码', path: 'currentPassword' }
+    })
+    const wrong = await env.call(AUTH_CHANNELS.disableLogin, sender, { currentPassword: 'not-the-password' })
+    assert.deepEqual(wrong, {
+      ok: false,
+      error: { code: 'INVALID_CREDENTIALS', message: '当前密码错误', path: 'currentPassword' }
+    })
+    assert.deepEqual({ ...env.database.prepare('SELECT * FROM auth_user').get() }, before.account)
+    assert.deepEqual(readSettings(env.database), before.settings)
+    assert.deepEqual(env.call(AUTH_CHANNELS.getState, sender), {
+      loginEnabled: true, username: 'alan', signedIn: true
+    })
+  } finally {
+    env.database.close()
+  }
+})
+
+test('settings:update cannot bypass password confirmation when disabling login', async () => {
+  const env = setup()
+  try {
+    const sender = new FakeSender(26)
+    env.track(sender)
+    await env.call(AUTH_CHANNELS.setCredentials, sender, {
+      username: 'alan', password: 'first-password', confirmPassword: 'first-password', enableLogin: true
+    })
+    const before = {
+      account: { ...env.database.prepare('SELECT * FROM auth_user').get() },
+      settings: readSettings(env.database)
+    }
+
+    const result = env.update(sender, { auth: { loginEnabled: false } })
+    assert.deepEqual(result, {
+      ok: false,
+      error: { code: 'INVALID_INPUT', message: '请输入当前密码', path: 'currentPassword' }
+    })
+    assert.deepEqual({ ...env.database.prepare('SELECT * FROM auth_user').get() }, before.account)
+    assert.deepEqual(readSettings(env.database), before.settings)
+    assert.deepEqual(env.call(AUTH_CHANNELS.getState, sender), {
+      loginEnabled: true, username: 'alan', signedIn: true
+    })
+  } finally {
+    env.database.close()
+  }
+})
+
 test('disabling login clears every session and reopens business channels', async (t) => {
   const env = setup()
   try {
@@ -550,9 +634,10 @@ test('disabling login clears every session and reopens business channels', async
     assert.equal(sideEffects, 1)
 
     other.sent.length = 0
-    const disabled = env.update(sender, { auth: { loginEnabled: false } })
+    const disabled = await env.call(AUTH_CHANNELS.disableLogin, sender, { currentPassword: 'long-enough-password' })
     assert.equal(disabled.ok, true)
     assert.deepEqual(disabled.value.auth, { loginEnabled: false })
+    assert.equal(env.database.prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
     assert.deepEqual(env.call(AUTH_CHANNELS.getState, sender), { loginEnabled: false })
     assert.deepEqual(env.call(AUTH_CHANNELS.getState, other), { loginEnabled: false })
     assert.deepEqual(sentOn(other, AUTH_CHANNELS.stateChanged).at(-1), { loginEnabled: false })
@@ -576,10 +661,10 @@ test('logged-out windows fall back to the passwordless state after login is swit
     assert.deepEqual(env.call(AUTH_CHANNELS.logout, sender), { loginEnabled: true, username: 'alan', signedIn: false })
     assert.deepEqual(env.call(AUTH_CHANNELS.logout, sender), { loginEnabled: true, username: 'alan', signedIn: false })
     assert.equal(env.auth.isAccessAllowed(), false)
-    // 未登录窗口不能改设置
-    assert.equal(env.update(sender, { auth: { loginEnabled: false } }).error.code, 'UNAUTHENTICATED')
+    // 未登录窗口不能关闭密码登录
+    assert.equal((await env.call(AUTH_CHANNELS.disableLogin, sender, { currentPassword: 'long-enough-password' })).error.code, 'UNAUTHENTICATED')
     await env.call(AUTH_CHANNELS.login, sender, { username: 'alan', password: 'long-enough-password' })
-    assert.equal(env.update(sender, { auth: { loginEnabled: false } }).ok, true)
+    assert.equal((await env.call(AUTH_CHANNELS.disableLogin, sender, { currentPassword: 'long-enough-password' })).ok, true)
     assert.equal(env.auth.isAccessAllowed(), true)
   } finally {
     env.database.close()

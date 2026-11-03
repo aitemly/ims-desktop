@@ -122,13 +122,27 @@ function call(channel, ...args) {
 
 const UI_PASSWORD = 'goods-test-password'
 
-/** 切换登录开关：默认免登录时无需会话；已开启但 testEvent 掉线时先登录 */
+/** 切换登录开关：关闭走密码确认；凭据已清除时按首次开启流程重建。 */
 async function setLoginEnabled(enabled) {
-  const update = () => handlers.get('settings:update')(testEvent, { auth: { loginEnabled: enabled } })
-  let result = await update()
-  if (!result.ok && result.error.code === 'UNAUTHENTICATED') {
+  if (!enabled) {
+    const state = handlers.get('auth:get-state')(testEvent)
+    if (!state.loginEnabled) return { ok: true }
+    if (!state.signedIn) {
+      await handlers.get('auth:login')(testEvent, { username: 'admin', password: UI_PASSWORD })
+    }
+    const result = await handlers.get('auth:disable-login')(testEvent, { currentPassword: UI_PASSWORD })
+    assert.equal(result.ok, true, JSON.stringify(result))
+    return result
+  }
+
+  let result = await handlers.get('settings:update')(testEvent, { auth: { loginEnabled: true } })
+  if (!result.ok && result.error.code === 'CREDENTIALS_NOT_SET') {
+    result = await handlers.get('auth:set-credentials')(testEvent, {
+      username: 'admin', password: UI_PASSWORD, confirmPassword: UI_PASSWORD, enableLogin: true
+    })
+  } else if (!result.ok && result.error.code === 'UNAUTHENTICATED') {
     await handlers.get('auth:login')(testEvent, { username: 'admin', password: UI_PASSWORD })
-    result = await update()
+    result = await handlers.get('settings:update')(testEvent, { auth: { loginEnabled: true } })
   }
   assert.equal(result.ok, true, JSON.stringify(result))
   return result
@@ -750,7 +764,7 @@ test('color thumbnails appear in the form and both views; plain colors keep thei
 
 test('preload and IPC expose the goods API and mutation results', async () => {
   assert.deepEqual([...handlers.keys()], [
-    'auth:get-state', 'auth:login', 'auth:logout', 'auth:set-credentials',
+    'auth:get-state', 'auth:login', 'auth:logout', 'auth:set-credentials', 'auth:disable-login',
     'settings:get', 'settings:update',
     'goods:list', 'goods:list-page', 'goods:list-carton-sizes', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:remove-many', 'goods:undo',
     'goods-transfer:prepare-export', 'goods-transfer:save-export', 'goods-transfer:import-template', 'goods-transfer:preview-import', 'goods-transfer:confirm-import'

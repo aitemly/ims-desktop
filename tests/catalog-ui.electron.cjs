@@ -420,13 +420,35 @@ async function main() {
     await idle()
   })
 
-  await check('disabling login clears sessions and restores the passwordless workspace', async () => {
-    const disabled = await evaluate(() => window.settingsApi.update({ auth: { loginEnabled: false } }))
-    assert.equal(disabled.ok, true)
-    assert.deepEqual(disabled.value.auth, { loginEnabled: false })
-    await waitFor(() => !!document.querySelector('.catalog-content'), 'passwordless workspace after disabling')
-    assert.equal(await evaluate(() => !!document.querySelector('input[name="password"]')), false)
+  await check('disabling login requires the current password, supports cancel and deletes credentials', async () => {
+    const before = databaseModule.getDatabase().prepare('SELECT * FROM auth_user').get()
+    await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
+    await waitFor(() => document.querySelector('.settings-drawer[open]'), 'settings drawer for disabling')
+    const switchSelector = '[role="switch"][aria-label="密码登录"]'
+    await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
+    await waitFor(() => !!document.querySelector('.settings-confirm input[name="currentPassword"]'), 'disable password confirmation')
+
+    await click('取消')
+    assert.equal(await evaluate(() => !!document.querySelector('.settings-confirm')), false)
+    assert.equal(await evaluate((selector) => document.querySelector(selector).getAttribute('aria-checked'), switchSelector), 'true')
+    assert.deepEqual(databaseModule.getDatabase().prepare('SELECT * FROM auth_user').get(), before)
+
+    await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
+    await setInput('.settings-confirm input[name="currentPassword"]', 'not-the-password')
+    await click('确认关闭')
+    await waitFor(() => document.querySelector('.settings-confirm')?.textContent.includes('当前密码错误'), 'wrong disable password feedback')
+    assert.equal(await evaluate((selector) => document.querySelector(selector).getAttribute('aria-checked'), switchSelector), 'true')
+    assert.deepEqual(databaseModule.getDatabase().prepare('SELECT * FROM auth_user').get(), before)
+
+    await setInput('.settings-confirm input[name="currentPassword"]', UI_PASSWORD)
+    await click('确认关闭')
+    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'false', 'login disabled')
+    await waitFor(() => !document.querySelector('.topbar-logout'), 'logout hidden after disabling')
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog-content')), true)
+    assert.equal(await evaluate(() => !!document.querySelector('.settings-account')), false)
+    assert.equal(databaseModule.getDatabase().prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
     assert.deepEqual(await evaluate(() => window.authApi.getState()), { loginEnabled: false })
+    await evaluate(() => document.querySelector('[aria-label="关闭设置"]').click())
   })
 
   // 后续目录回归保持默认免登录；这个独立调用方也应无需会话即可使用业务通道。
@@ -2218,11 +2240,11 @@ async function main() {
     }
   })
 
-  await check('login switch confirms disabling and re-enables existing credentials without a credential form', async () => {
+  await check('login switch confirms disabling with a password and requires new credentials when re-enabled', async () => {
     const nextPassword = 'new-settings-password'
     const switchSelector = '[role="switch"][aria-label="密码登录"]'
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
-    await waitFor(() => document.querySelector('.settings-confirm')?.textContent.includes('关闭后，任何能打开本应用的人都可以直接使用。'), 'disable confirmation')
+    await waitFor(() => document.querySelector('.settings-confirm')?.textContent.includes('关闭后将删除当前登录账户与密码'), 'disable confirmation')
     assert.equal(await evaluate((selector) => document.querySelector(selector).getAttribute('aria-checked'), switchSelector), 'true')
     await click('取消')
     await waitFor(() => !document.querySelector('.settings-confirm'), 'disable confirmation canceled')
@@ -2230,20 +2252,30 @@ async function main() {
 
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
     await click('确认关闭')
+    await waitFor(() => document.querySelector('.settings-confirm')?.textContent.includes('请输入当前密码'), 'disable password required')
+    assert.equal(await evaluate((selector) => document.querySelector(selector).getAttribute('aria-checked'), switchSelector), 'true')
+    await setInput('.settings-confirm input[name="currentPassword"]', nextPassword)
+    await click('确认关闭')
     await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'false', 'login disabled')
     await waitFor(() => !document.querySelector('.topbar-logout'), 'logout hidden after disabling')
     assert.equal(await evaluate(() => !!document.querySelector('.catalog-content')), true)
-    assert.equal(await evaluate(() => document.querySelector('.settings-account').textContent.includes('final-admin')), true)
+    assert.equal(await evaluate(() => !!document.querySelector('.settings-account')), false)
     await waitForOn(auxiliaryWindow, () => !!document.querySelector('.catalog-content'), 'other window restored to passwordless workspace')
     assert.equal(await evaluateOn(auxiliaryWindow, () => !!document.querySelector('.topbar-logout')), false)
     assert.deepEqual(await evaluateOn(auxiliaryWindow, () => window.authApi.getState()), { loginEnabled: false })
     let saved = await evaluate(() => window.settingsApi.get())
     assert.equal(saved.ok, true)
-    assert.deepEqual(saved.value.auth, { loginEnabled: false, username: 'final-admin', credentialConfigured: true })
+    assert.deepEqual(saved.value.auth, { loginEnabled: false, username: null, credentialConfigured: false })
+    assert.equal(databaseModule.getDatabase().prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
 
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
-    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'true', 'existing credentials re-enabled')
-    assert.equal(await evaluate(() => !!document.querySelector('.settings-form')), false)
+    await waitFor(() => !!document.querySelector('.settings-form'), 'new credentials required after disabling')
+    await setInput('.settings-form input[name="username"]', 'final-admin')
+    await setInput('.settings-form input[name="password"]', nextPassword)
+    await setInput('.settings-form input[name="confirmPassword"]', nextPassword)
+    await click('保存并开启')
+    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'true', 'new credentials enabled')
+    await waitFor(() => !document.querySelector('.settings-form'), 'new credential form closed')
     assert.equal(await evaluate(() => !!document.querySelector('.topbar-logout')), true)
     saved = await evaluate(() => window.settingsApi.get())
     assert.equal(saved.ok, true)
@@ -2259,25 +2291,24 @@ async function main() {
     }
 
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
+    await setInput('.settings-confirm input[name="currentPassword"]', nextPassword)
     await click('确认关闭')
     await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'false', 'passwordless final state')
     await waitForOn(auxiliaryWindow, () => !!document.querySelector('.catalog-content') && !document.querySelector('.topbar-logout'), 'all sessions cleared by final disable')
   })
 
-  await check('passwordless mode allows credential recovery without the forgotten current password', async () => {
+  await check('passwordless mode allows credential replacement without a historical password', async () => {
     const recoveredPassword = 'recovered-settings-password'
-    await click('修改用户名或密码')
-    await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('修改登录账户'), 'passwordless recovery form')
+    const switchSelector = '[role="switch"][aria-label="密码登录"]'
+    await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
+    await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('设置登录账户'), 'passwordless replacement form')
     assert.equal(await evaluate(() => !!document.querySelector('.settings-form input[name="currentPassword"]')), false)
     await setInput('.settings-form input[name="username"]', 'recovered-admin')
     await setInput('.settings-form input[name="password"]', recoveredPassword)
     await setInput('.settings-form input[name="confirmPassword"]', recoveredPassword)
-    await click('保存修改')
+    await click('保存并开启')
     await waitFor(() => !document.querySelector('.settings-form'), 'replacement credentials saved')
     await waitFor(() => document.querySelector('.settings-account')?.textContent.includes('recovered-admin'), 'replacement username visible')
-
-    const switchSelector = '[role="switch"][aria-label="密码登录"]'
-    await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
     await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'true', 'replacement credentials enabled')
     assert.equal(await evaluate(() => !!document.querySelector('.settings-form')), false)
     await waitForOn(auxiliaryWindow, () => document.querySelector('input[name="username"]')?.value === 'recovered-admin', 'recovered username on login page')
@@ -2293,6 +2324,7 @@ async function main() {
     }
 
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
+    await setInput('.settings-confirm input[name="currentPassword"]', recoveredPassword)
     await click('确认关闭')
     await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'false', 'passwordless after recovery check')
     await waitForOn(auxiliaryWindow, () => !!document.querySelector('.catalog-content'), 'other window passwordless after recovery check')

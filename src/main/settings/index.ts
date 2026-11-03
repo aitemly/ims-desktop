@@ -26,6 +26,18 @@ export class SettingsService {
     const failure = this.auth.settingsAccessFailure(sender)
     if (failure) return failure
 
+    const authPatch = typeof patch === 'object' && patch !== null && !Array.isArray(patch)
+      ? (patch as Record<string, unknown>).auth
+      : undefined
+    const disablesLogin = typeof authPatch === 'object' && authPatch !== null && !Array.isArray(authPatch) &&
+      (authPatch as Record<string, unknown>).loginEnabled === false
+    if (disablesLogin && this.auth.isLoginEnabled()) {
+      return {
+        ok: false,
+        error: { code: 'INVALID_INPUT', message: '请输入当前密码', path: 'currentPassword' }
+      }
+    }
+
     const result = writeSettings(this.database, patch, new Date().toISOString())
     if (!result.ok) return result
 

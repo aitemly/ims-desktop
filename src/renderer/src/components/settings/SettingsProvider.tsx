@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiResult } from '../../../../shared/api'
-import type { SetCredentialsRequest } from '../../../../shared/auth'
+import type { DisableLoginRequest, SetCredentialsRequest } from '../../../../shared/auth'
 import type { AppSettings, SettingsMutation, SettingsPatch } from '../../../../shared/settings'
 import { useAuthState } from '../AuthGate'
 
@@ -11,6 +11,7 @@ interface SettingsContextValue {
   refresh(): Promise<void>
   update(patch: SettingsPatch): Promise<ApiResult<SettingsMutation>>
   setCredentials(input: SetCredentialsRequest): Promise<ApiResult<SettingsMutation>>
+  disableLogin(input: DisableLoginRequest): Promise<ApiResult<SettingsMutation>>
 }
 
 interface SettingsPanelContextValue {
@@ -97,8 +98,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     }
     return result
   }, [applyState, close])
+  const disableLogin = useCallback(async (input: DisableLoginRequest) => {
+    const result = await window.authApi.disableLogin(input)
+    if (result.ok) {
+      setSettings(result.value.settings)
+      applyState(result.value.auth)
+    } else if (result.error.code === 'UNAUTHENTICATED') {
+      close()
+    }
+    return result
+  }, [applyState, close])
   return (
-    <SettingsContext.Provider value={{ settings, loading, loadError, refresh, update, setCredentials }}>
+    <SettingsContext.Provider value={{ settings, loading, loadError, refresh, update, setCredentials, disableLogin }}>
       <SettingsPanelContext.Provider value={{ isOpen, open, close }}>
         {children}
       </SettingsPanelContext.Provider>

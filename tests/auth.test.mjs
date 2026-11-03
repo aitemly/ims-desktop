@@ -281,7 +281,7 @@ test('preload exposes the frozen auth and settings bridges and unsubscribes the 
     globalThis.__imsAuthTest.sender = sender
     const api = exposed.get('authApi')
     assert.ok(api)
-    assert.deepEqual(Object.keys(api).sort(), ['getState', 'login', 'logout', 'onStateChanged', 'setCredentials'])
+    assert.deepEqual(Object.keys(api).sort(), ['disableLogin', 'getState', 'login', 'logout', 'onStateChanged', 'setCredentials'])
     assert.deepEqual(await api.getState(), { loginEnabled: false })
 
     let received

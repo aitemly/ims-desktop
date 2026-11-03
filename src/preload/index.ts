@@ -18,6 +18,7 @@ const authApi: AuthBridge = {
   login: (input) => ipcRenderer.invoke(AUTH_CHANNELS.login, input),
   logout: () => ipcRenderer.invoke(AUTH_CHANNELS.logout),
   setCredentials: (input) => ipcRenderer.invoke(AUTH_CHANNELS.setCredentials, input),
+  disableLogin: (input) => ipcRenderer.invoke(AUTH_CHANNELS.disableLogin, input),
   onStateChanged: (listener) => {
     const wrapped = (_event: unknown, state: AuthState) => listener(state)
     ipcRenderer.on(AUTH_CHANNELS.stateChanged, wrapped)

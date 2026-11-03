@@ -206,6 +206,60 @@ export class AuthService {
     return run
   }
 
+  disableLogin(sender: WebContents, input: unknown): Promise<ApiResult<SettingsMutation>> {
+    const run = this.credentialQueue.then(
+      () => this.applyDisableLogin(sender, input),
+      () => this.applyDisableLogin(sender, input)
+    )
+    this.credentialQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  private async applyDisableLogin(sender: WebContents, input: unknown): Promise<ApiResult<SettingsMutation>> {
+    if (!this.isLoginEnabled()) return failure('LOGIN_DISABLED', '密码登录未开启')
+    const accessFailure = this.settingsAccessFailure(sender)
+    if (accessFailure) return accessFailure
+    if (!isPlainObject(input) || typeof input.currentPassword !== 'string' ||
+      input.currentPassword.length === 0 || input.currentPassword.length > LOGIN_PASSWORD_MAX) {
+      return failure('INVALID_INPUT', '请输入当前密码', 'currentPassword')
+    }
+
+    const account = this.readAccount()!
+    if (!await verifyPassword(input.currentPassword, account.password_hash)) {
+      return failure('INVALID_CREDENTIALS', '当前密码错误', 'currentPassword')
+    }
+
+    const now = new Date().toISOString()
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      const latest = this.readAccount()
+      if (!this.isLoginEnabled() || latest?.password_version !== account.password_version) {
+        this.database.exec('ROLLBACK')
+        return failure('UNAUTHENTICATED', '登录状态已失效，请重新登录')
+      }
+      const stored = setStoredValue(this.database, 'auth', 'loginEnabled', false, now)
+      if (!stored.ok) {
+        this.database.exec('ROLLBACK')
+        return stored
+      }
+      const deleted = this.database
+        .prepare('DELETE FROM auth_user WHERE id = 1 AND password_version = ?')
+        .run(account.password_version)
+      if (deleted.changes !== 1) throw new Error('Credential version changed during disable')
+      this.database.exec('COMMIT')
+    } catch (error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
+
+    this.applyLoginEnabled(false, sender)
+    this.publishAuthAndSettings()
+    return {
+      ok: true,
+      value: { settings: readSettings(this.database), auth: this.getAuthState(sender) }
+    }
+  }
+
   private async applyCredentials(sender: WebContents, input: unknown): Promise<ApiResult<SettingsMutation>> {
     if (!isPlainObject(input)) return failure('INVALID_INPUT', '请填写登录账户信息')
 
@@ -344,6 +398,7 @@ export function registerAuthHandlers(service: AuthService = new AuthService(getD
   ipcMain.handle(AUTH_CHANNELS.login, (event, input: unknown) => service.login(event.sender, input))
   ipcMain.handle(AUTH_CHANNELS.logout, (event) => service.logout(event.sender))
   ipcMain.handle(AUTH_CHANNELS.setCredentials, (event, input: unknown) => service.setCredentials(event.sender, input))
+  ipcMain.handle(AUTH_CHANNELS.disableLogin, (event, input: unknown) => service.disableLogin(event.sender, input))
 }
 
 export function requireAccess(sender: WebContents): void {
