@@ -104,6 +104,7 @@ function preparePatch(database: DatabaseSync, patch: unknown): PreparedPatch {
     return failure('INVALID_INPUT', '设置内容格式不正确')
   }
   const account = readAccountForSettings(database)
+  const loginEnabled = readSettings(database).auth.loginEnabled
   const fields: PreparedField[] = []
 
   for (const [section, sectionPatch] of Object.entries(patch as Record<string, unknown>)) {
@@ -126,6 +127,11 @@ function preparePatch(database: DatabaseSync, patch: unknown): PreparedPatch {
       }
       fields.push({ section, key, definition, value: parsed })
     }
+  }
+
+  // 整个 patch 先通过字段校验，再应用登录策略，保持未知字段等错误优先级不变。
+  if (!loginEnabled && fields.some(({ section, key, value }) => section === 'auth' && key === 'loginEnabled' && value === true)) {
+    return failure('INVALID_INPUT', '开启密码登录前请重新设置新密码', 'auth.loginEnabled')
   }
 
   return { ok: true, fields }

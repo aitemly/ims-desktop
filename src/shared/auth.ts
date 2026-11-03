@@ -21,12 +21,12 @@ export interface LoginRequest {
 
 export interface SetCredentialsRequest {
   username: string
-  /** 省略表示保留现有密码；首次设置时必须提供 */
+  /** 省略表示保留现有密码；首次设置或重新开启登录时必须提供 */
   password?: string
   confirmPassword?: string
   /** loginEnabled === true 时必填，用于校验身份 */
   currentPassword?: string
-  /** true = 同一次操作内开启登录（首次开启的主路径） */
+  /** true = 同一次操作内重设密码并开启登录 */
   enableLogin?: boolean
 }
 

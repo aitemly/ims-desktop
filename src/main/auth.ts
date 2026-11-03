@@ -233,8 +233,13 @@ export class AuthService {
     // 4. 首次设置必须提供密码
     if (!account && newPassword === undefined) return failure('INVALID_INPUT', '请设置登录密码', 'password')
 
-    // 5. 已开启登录：必须已认证且校验当前密码
+    // 5. 从免登录开启时必须重设密码，不能静默沿用已有凭据
     const loginEnabled = this.isLoginEnabled()
+    if (!loginEnabled && input.enableLogin === true && newPassword === undefined) {
+      return failure('INVALID_INPUT', '开启密码登录前请设置新密码', 'password')
+    }
+
+    // 6. 已开启登录：必须已认证且校验当前密码
     if (loginEnabled) {
       if (!this.hasValidSession(sender)) return failure('UNAUTHENTICATED', '登录状态已失效，请重新登录')
       const currentPassword = input.currentPassword

@@ -324,6 +324,59 @@ test('first credentials with enableLogin turns login on and signs the current wi
   }
 })
 
+test('re-enabling login requires a new password but not the historical password', async () => {
+  const env = setup()
+  try {
+    const current = new FakeSender(25)
+    const other = new FakeSender(26)
+    env.track(current, other)
+    assert.equal((await env.call(AUTH_CHANNELS.setCredentials, current, {
+      username: 'alan', password: 'first-password', confirmPassword: 'first-password'
+    })).ok, true)
+    const before = { ...env.database.prepare('SELECT * FROM auth_user').get() }
+
+    const directEnable = env.update(current, { auth: { loginEnabled: true } })
+    assert.deepEqual(directEnable, {
+      ok: false,
+      error: { code: 'INVALID_INPUT', message: '开启密码登录前请重新设置新密码', path: 'auth.loginEnabled' }
+    })
+    assert.deepEqual({ ...env.database.prepare('SELECT * FROM auth_user').get() }, before)
+    assert.equal(readSettings(env.database).auth.loginEnabled, false)
+
+    const missingPassword = await env.call(AUTH_CHANNELS.setCredentials, current, {
+      username: 'renamed-alan', enableLogin: true
+    })
+    assert.deepEqual(missingPassword, {
+      ok: false,
+      error: { code: 'INVALID_INPUT', message: '开启密码登录前请设置新密码', path: 'password' }
+    })
+    assert.deepEqual({ ...env.database.prepare('SELECT * FROM auth_user').get() }, before)
+    assert.equal(readSettings(env.database).auth.loginEnabled, false)
+
+    const enabled = await env.call(AUTH_CHANNELS.setCredentials, current, {
+      username: 'renamed-alan', password: 'replacement-password', confirmPassword: 'replacement-password', enableLogin: true
+    })
+    assert.equal(enabled.ok, true)
+    assert.deepEqual(enabled.value.settings.auth, {
+      loginEnabled: true, username: 'renamed-alan', credentialConfigured: true
+    })
+    assert.deepEqual(enabled.value.auth, { loginEnabled: true, username: 'renamed-alan', signedIn: true })
+    const after = env.database.prepare('SELECT * FROM auth_user').get()
+    assert.equal(after.username, 'renamed-alan')
+    assert.equal(after.password_version, before.password_version + 1)
+    assert.equal(await verifyPassword('replacement-password', after.password_hash), true)
+    assert.equal(await verifyPassword('first-password', after.password_hash), false)
+    assert.equal((await env.call(AUTH_CHANNELS.login, other, {
+      username: 'renamed-alan', password: 'first-password'
+    })).error.code, 'INVALID_CREDENTIALS')
+    assert.equal((await env.call(AUTH_CHANNELS.login, other, {
+      username: 'renamed-alan', password: 'replacement-password'
+    })).ok, true)
+  } finally {
+    env.database.close()
+  }
+})
+
 test('while login is enabled settings stay readable only for a signed-in window', async (t) => {
   const env = setup()
   try {
@@ -510,7 +563,9 @@ test('login is refused while password login is disabled and stays generic otherw
       ok: false,
       error: { code: 'LOGIN_DISABLED', message: '密码登录未开启' }
     })
-    const enabled = env.update(sender, { auth: { loginEnabled: true } })
+    const enabled = await env.call(AUTH_CHANNELS.setCredentials, sender, {
+      username: 'alan', password: 'long-enough-password', confirmPassword: 'long-enough-password', enableLogin: true
+    })
     assert.equal(enabled.ok, true)
     assert.deepEqual(enabled.value.auth, { loginEnabled: true, username: 'alan', signedIn: true })
 
@@ -630,12 +685,12 @@ test('writeSettings reports the keys it really changed', async () => {
   const env = setup()
   try {
     assert.equal((await env.call(AUTH_CHANNELS.setCredentials, new FakeSender(23), {
-      username: 'alan', password: 'long-enough-password', confirmPassword: 'long-enough-password'
+      username: 'alan', password: 'long-enough-password', confirmPassword: 'long-enough-password', enableLogin: true
     })).ok, true)
-    const first = writeSettings(env.database, { auth: { loginEnabled: true } })
+    const first = writeSettings(env.database, { auth: { loginEnabled: false } })
     assert.equal(first.ok, true)
     assert.deepEqual(first.changedKeys, ['auth.loginEnabled'])
-    const second = writeSettings(env.database, { auth: { loginEnabled: true } })
+    const second = writeSettings(env.database, { auth: { loginEnabled: false } })
     assert.equal(second.ok, true)
     assert.deepEqual(second.changedKeys, [])
   } finally {

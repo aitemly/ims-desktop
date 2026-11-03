@@ -122,9 +122,13 @@ function call(channel, ...args) {
 
 const UI_PASSWORD = 'goods-test-password'
 
-/** 切换登录开关：默认免登录时无需会话；已开启但 testEvent 掉线时先登录 */
+/** 切换登录开关：开启时走凭据重设通道；已开启但 testEvent 掉线时先登录 */
 async function setLoginEnabled(enabled) {
-  const update = () => handlers.get('settings:update')(testEvent, { auth: { loginEnabled: enabled } })
+  const update = () => enabled
+    ? handlers.get('auth:set-credentials')(testEvent, {
+      username: 'admin', password: UI_PASSWORD, confirmPassword: UI_PASSWORD, enableLogin: true
+    })
+    : handlers.get('settings:update')(testEvent, { auth: { loginEnabled: false } })
   let result = await update()
   if (!result.ok && result.error.code === 'UNAUTHENTICATED') {
     await handlers.get('auth:login')(testEvent, { username: 'admin', password: UI_PASSWORD })

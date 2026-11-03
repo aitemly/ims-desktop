@@ -35,7 +35,7 @@ export function AccountLoginSection() {
   }
 
   function openForm(mode: Exclude<FormMode, null>) {
-    setUsername(mode === 'enable' ? 'admin' : (auth.username ?? 'admin'))
+    setUsername(auth.username ?? 'admin')
     clearPasswords()
     setErrors({})
     setFormError(null)
@@ -53,8 +53,6 @@ export function AccountLoginSection() {
       setFormMode(null)
       clearPasswords()
       setConfirmingDisable(true)
-    } else if (auth.credentialConfigured) {
-      void changeLoginEnabled(true)
     } else {
       openForm('enable')
     }

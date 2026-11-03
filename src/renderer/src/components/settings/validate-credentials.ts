@@ -10,7 +10,7 @@ export interface CredentialValidationInput {
   requirePassword: boolean
 }
 
-/** 与主进程凭据规则保持一致；留空密码表示保留现有密码（首次设置除外）。 */
+/** 与主进程凭据规则保持一致；编辑时留空密码表示保留现有密码，开启登录时必须重设。 */
 export function validateCredentials(input: CredentialValidationInput): CredentialErrors {
   const username = input.username.trim()
   const usernameLength = Array.from(username).length
