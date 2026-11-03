@@ -13,7 +13,7 @@ const credentialAutoComplete = {
 type FormMode = 'enable' | 'edit' | null
 
 export function AccountLoginSection() {
-  const { settings, update, setCredentials } = useSettings()
+  const { settings, update, setCredentials, disableLogin } = useSettings()
   const [formMode, setFormMode] = useState<FormMode>(null)
   const [confirmingDisable, setConfirmingDisable] = useState(false)
   const [username, setUsername] = useState('admin')
@@ -52,6 +52,8 @@ export function AccountLoginSection() {
     if (auth.loginEnabled) {
       setFormMode(null)
       clearPasswords()
+      setErrors({})
+      setFormError(null)
       setConfirmingDisable(true)
     } else {
       openForm('enable')
@@ -72,6 +74,36 @@ export function AccountLoginSection() {
       }
     } catch (cause) {
       console.error('Failed to update login setting:', cause)
+      setActionError('操作失败，请重试')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function confirmDisable(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    if (!currentPassword) {
+      setErrors({ currentPassword: '请输入当前密码' })
+      return
+    }
+    setBusy(true)
+    setActionError(null)
+    setErrors({})
+    try {
+      const result = await disableLogin({ currentPassword })
+      setCurrentPassword('')
+      if (result.ok) {
+        setConfirmingDisable(false)
+        setNotice('已关闭密码登录，并删除登录账户与密码')
+      } else if (result.error.path === 'currentPassword') {
+        setErrors({ currentPassword: result.error.message })
+      } else {
+        setActionError(result.error.message)
+      }
+    } catch (cause) {
+      console.error('Failed to disable login:', cause)
+      setCurrentPassword('')
       setActionError('操作失败，请重试')
     } finally {
       setBusy(false)
@@ -134,16 +166,27 @@ export function AccountLoginSection() {
       {auth.credentialConfigured && <p className="settings-account">当前账户：<strong>{auth.username}</strong></p>}
       {notice && <p className="settings-success" role="status">{notice}</p>}
       {confirmingDisable && (
-        <div className="settings-confirm" role="alert">
+        <form className="settings-confirm" noValidate onSubmit={(event) => void confirmDisable(event)}>
           <strong>关闭密码登录？</strong>
-          <p>关闭后，任何能打开本应用的人都可以直接使用。</p>
+          <p>关闭后将删除当前登录账户与密码，任何能打开本应用的人都可以直接使用。</p>
+          <label className="settings-field">当前密码
+            <input type="password" name="currentPassword" {...credentialAutoComplete.current} value={currentPassword} disabled={busy}
+              aria-invalid={!!errors.currentPassword} aria-describedby={errors.currentPassword ? 'settings-disable-password-error' : undefined}
+              onChange={(event) => { setCurrentPassword(event.target.value); clearFieldError('currentPassword') }} />
+            {errors.currentPassword && <span className="settings-field-error" id="settings-disable-password-error" role="alert">{errors.currentPassword}</span>}
+          </label>
           <div className="settings-confirm-actions">
-            <button type="button" className="button" disabled={busy} onClick={() => { setConfirmingDisable(false); setActionError(null) }}>取消</button>
-            <button type="button" className="button primary" disabled={busy} aria-busy={busy} onClick={() => void changeLoginEnabled(false)}>
+            <button type="button" className="button" disabled={busy} onClick={() => {
+              setConfirmingDisable(false)
+              clearPasswords()
+              setErrors({})
+              setActionError(null)
+            }}>取消</button>
+            <button type="submit" className="button primary" disabled={busy} aria-busy={busy}>
               {busy ? '正在关闭…' : '确认关闭'}
             </button>
           </div>
-        </div>
+        </form>
       )}
       {auth.credentialConfigured && formMode === null && (
         <button type="button" className="link-button settings-inline-action" onClick={() => openForm('edit')}>修改用户名或密码</button>
