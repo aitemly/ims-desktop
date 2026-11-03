@@ -11,6 +11,8 @@ import { up as roundMeasurements } from './009-round-measurements'
 import { up as addCartonSizes } from './010-add-carton-sizes'
 import { up as goodsPackaging } from './011-goods-packaging'
 import { up as createAuthUser } from './012-create-auth-user'
+import { up as createAppSettings } from './013-create-app-settings'
+import { up as migrateAuthToSettings } from './014-auth-to-settings'
 
 interface Migration {
   version: number
@@ -78,6 +80,16 @@ const migrations: Migration[] = [
     version: 12,
     name: 'create-auth-user',
     up: createAuthUser
+  },
+  {
+    version: 13,
+    name: 'create-app-settings',
+    up: createAppSettings
+  },
+  {
+    version: 14,
+    name: 'auth-to-settings',
+    up: migrateAuthToSettings
   }
 ]
 

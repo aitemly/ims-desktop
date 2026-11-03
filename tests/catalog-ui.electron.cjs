@@ -27,6 +27,7 @@ let failNextPage = false
 let pageDelay = 40
 let simulatedPageFailure
 let loginDelay = 0
+let loginCalls = 0
 let failNextLogin = false
 let failNextSession = false
 const expectedFailures = []
@@ -38,7 +39,6 @@ let savePath = null
 let openPath = null
 let saveDialogCalls = 0
 let authenticatedEvent
-const INITIAL_PASSWORD = '123456'
 const UI_PASSWORD = 'ui-test-password-2026'
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 
@@ -250,11 +250,12 @@ async function main() {
       handle(name, handler) {
         handlers.set(name, handler)
         ipcMain.handle(name, async (...args) => {
-          if (name === 'auth:get-session' && failNextSession) {
+          if (name === 'auth:get-state' && failNextSession) {
             failNextSession = false
             throw new Error('Simulated session query failure')
           }
           if (name === 'auth:login') {
+            loginCalls += 1
             await delay(loginDelay)
             if (failNextLogin) {
               failNextLogin = false
@@ -297,6 +298,8 @@ async function main() {
   const authModule = await server.ssrLoadModule('/src/main/auth.ts')
   const authService = new authModule.AuthService(databaseModule.getDatabase())
   authModule.registerAuthHandlers(authService)
+  const settingsModule = await server.ssrLoadModule('/src/main/settings/index.ts')
+  settingsModule.registerSettingsHandlers(new settingsModule.SettingsService(databaseModule.getDatabase(), authService))
   const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
   goodsModule.registerGoodsHandlers()
   const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
@@ -325,14 +328,44 @@ async function main() {
     assert.equal(requests.length, 0)
     await click('重新检查')
   })
-  await waitFor(() => !!document.querySelector('input[name="password"]'), 'login page')
+  await waitFor(() => !!document.querySelector('.catalog-content'), 'passwordless workspace')
+  await idle()
 
-  await check('initial screen requires login without mounting or requesting the catalog', async () => {
+  await check('a fresh install enters the workspace without login or a login request', async () => {
+    assert.equal(await evaluate(() => !!document.querySelector('input[name="password"]')), false)
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog, .goods-table')), true)
+    assert.equal(loginCalls, 0)
+    await screenshot('passwordless-initial')
+  })
+
+  await check('enabling credentials through the real bridge requires login in a new window', async () => {
+    const enabled = await evaluate((password) => window.authApi.setCredentials({
+      username: 'admin', password, confirmPassword: password, enableLogin: true
+    }), UI_PASSWORD)
+    assert.equal(enabled.ok, true)
+    assert.deepEqual(enabled.value.auth, { loginEnabled: true, username: 'admin', signedIn: true })
+
+    const requestCount = requests.length
+    const previousWindow = window
+    window = new BrowserWindow({
+      width: 1000, height: 700, show: false, useContentSize: true,
+      webPreferences: {
+        preload: resolve(__dirname, '../out/preload/index.js'),
+        partition: 'ims-catalog-ui',
+        contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false
+      }
+    })
+    window.webContents.on('console-message', (event) => {
+      if (event.level === 'error' && !event.message.includes('Simulated page failure')) rendererErrors.push(event.message)
+    })
+    await window.loadFile(resolve(__dirname, '../out/renderer/index.html'))
+    previousWindow.destroy()
+    await waitFor(() => !!document.querySelector('input[name="password"]'), 'login page in new window')
     assert.equal(await evaluate(() => document.querySelector('input[name="username"]').value), 'admin')
     assert.equal(await evaluate(() => document.querySelector('input[name="password"]').value), '')
     assert.equal(await evaluate(() => !!document.querySelector('.catalog, .goods-table')), false)
-    assert.equal(requests.length, 0)
-    await screenshot('login-initial')
+    assert.equal(requests.length, requestCount)
+    await screenshot('login-after-enabling')
   })
 
   await check('login disables duplicate submits and reports transport failures without exposing details', async () => {
@@ -352,49 +385,23 @@ async function main() {
     }
   })
 
-  await check('invalid credentials stay on login and the first valid login forces password change', async () => {
+  await check('invalid credentials stay on login and valid credentials enter the workspace directly', async () => {
     await loginWithPassword('incorrect-password')
     await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('用户名或密码错误'), 'invalid credentials feedback')
     assert.equal(await evaluate(() => document.querySelector('input[name="username"]').value), 'admin')
     assert.equal(await evaluate(() => document.querySelector('input[name="password"]').value), '')
-    await loginWithPassword(INITIAL_PASSWORD)
-    await waitFor(() => !!document.querySelector('input[name="newPassword"]'), 'forced password change')
-    assert.equal(await evaluate(() => !!document.querySelector('.catalog, .goods-table')), false)
-    assert.equal(requests.length, 0)
-    await assert.rejects(evaluate(() => window.goodsApi.list()), /PASSWORD_CHANGE_REQUIRED|UNAUTHENTICATED/)
-    assert.equal(await evaluate(() => !!document.querySelector('input[name="newPassword"]')), true)
-    await screenshot('password-change-required')
-  })
-
-  await check('password change validates input and enters the workspace only after success', async () => {
-    await setInput('input[name="currentPassword"]', INITIAL_PASSWORD)
-    await setInput('input[name="newPassword"]', '1234567')
-    await setInput('input[name="confirmPassword"]', '1234567')
-    await click('确认更新')
-    await waitFor(() => document.querySelector('#new-password-error')?.textContent.includes('8–128'), 'short password feedback')
-    await setInput('input[name="newPassword"]', UI_PASSWORD)
-    await setInput('input[name="confirmPassword"]', 'different-password')
-    await click('确认更新')
-    await waitFor(() => document.querySelector('#confirm-password-error')?.textContent.includes('不一致'), 'password mismatch feedback')
-    assert.equal(await evaluate(() => !!document.querySelector('.catalog')), false)
-    await setInput('input[name="currentPassword"]', 'wrong-current-password')
-    await setInput('input[name="confirmPassword"]', UI_PASSWORD)
-    await click('确认更新')
-    await waitFor(() => document.querySelector('#current-password-error')?.textContent.includes('当前密码错误'), 'current password failure')
-    assert.equal(await evaluate(() => !!document.querySelector('.catalog')), false)
-    await setInput('input[name="currentPassword"]', INITIAL_PASSWORD)
-    await click('确认更新')
-    await waitFor(() => !!document.querySelector('.catalog-content'), 'catalog after password change')
+    await loginWithPassword(UI_PASSWORD)
+    await waitFor(() => !!document.querySelector('.catalog-content'), 'catalog after login')
     await idle()
   })
 
-  await check('logout, old-password rejection, new-password login and session invalidation follow auth state', async () => {
+  await check('logout, invalid-password rejection, login and session invalidation follow auth state', async () => {
     await click('退出登录')
     await waitFor(() => !!document.querySelector('input[name="password"]'), 'login after logout')
-    await loginWithPassword(INITIAL_PASSWORD)
-    await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('用户名或密码错误'), 'old password rejected')
+    await loginWithPassword('incorrect-password')
+    await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('用户名或密码错误'), 'invalid password rejected')
     await loginWithPassword(UI_PASSWORD)
-    await waitFor(() => !!document.querySelector('.catalog-content'), 'new password enters catalog directly')
+    await waitFor(() => !!document.querySelector('.catalog-content'), 'catalog after renewed login')
     await idle()
     await handlers.get('auth:logout')({ sender: window.webContents })
     await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('登录状态已失效'), 'session invalidation feedback')
@@ -404,10 +411,18 @@ async function main() {
     await idle()
   })
 
+  await check('disabling login clears sessions and restores the passwordless workspace', async () => {
+    const disabled = await evaluate(() => window.settingsApi.update({ auth: { loginEnabled: false } }))
+    assert.equal(disabled.ok, true)
+    assert.deepEqual(disabled.value.auth, { loginEnabled: false })
+    await waitFor(() => !!document.querySelector('.catalog-content'), 'passwordless workspace after disabling')
+    assert.equal(await evaluate(() => !!document.querySelector('input[name="password"]')), false)
+    assert.deepEqual(await evaluate(() => window.authApi.getState()), { loginEnabled: false })
+  })
+
+  // 后续目录回归保持默认免登录；这个独立调用方也应无需会话即可使用业务通道。
   authenticatedEvent = createAuthenticatedEvent()
-  const authenticated = await handlers.get('auth:login')(authenticatedEvent, { username: 'admin', password: UI_PASSWORD })
-  assert.equal(authenticated.ok, true)
-  assert.equal(authenticated.value.status, 'authenticated')
+  assert.deepEqual(await handlers.get('auth:get-state')(authenticatedEvent), { loginEnabled: false })
   for (let index = 1; index <= 101; index++) {
     const code = String(index).padStart(4, '0')
     const created = await handlers.get('goods:create')(authenticatedEvent, {

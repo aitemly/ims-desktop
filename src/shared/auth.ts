@@ -1,51 +1,39 @@
+import type { ApiResult } from './api'
+import type { SettingsMutation } from './settings'
+
 export const AUTH_CHANNELS = {
-  getSession: 'auth:get-session',
+  getState: 'auth:get-state',
   login: 'auth:login',
-  changePassword: 'auth:change-password',
   logout: 'auth:logout',
-  sessionChanged: 'auth:session-changed'
+  setCredentials: 'auth:set-credentials',
+  stateChanged: 'auth:state-changed'
 } as const
+
+/** 不变量：loginEnabled === true 时 username 必为已配置的用户名 */
+export type AuthState =
+  | { loginEnabled: false }
+  | { loginEnabled: true; username: string; signedIn: boolean }
 
 export interface LoginRequest {
   username: string
   password: string
 }
 
-export interface ChangePasswordRequest {
-  currentPassword: string
-  newPassword: string
-  confirmPassword: string
+export interface SetCredentialsRequest {
+  username: string
+  /** 省略表示保留现有密码；首次设置时必须提供 */
+  password?: string
+  confirmPassword?: string
+  /** loginEnabled === true 时必填，用于校验身份 */
+  currentPassword?: string
+  /** true = 同一次操作内开启登录（首次开启的主路径） */
+  enableLogin?: boolean
 }
-
-export type AuthSession =
-  | { status: 'unauthenticated' }
-  | { status: 'password-change-required'; username: 'admin' }
-  | { status: 'authenticated'; username: 'admin' }
-
-export type AuthErrorCode =
-  | 'INVALID_CREDENTIALS'
-  | 'INVALID_INPUT'
-  | 'PASSWORD_MISMATCH'
-  | 'PASSWORD_UNCHANGED'
-  | 'UNAUTHENTICATED'
-
-export type AuthFailure = {
-  ok: false
-  error: {
-    code: AuthErrorCode
-    message: string
-    field?: 'username' | 'currentPassword' | 'newPassword' | 'confirmPassword'
-  }
-}
-
-export type AuthResult<T> = { ok: true; value: T } | AuthFailure
-export type AuthenticatedSession = Extract<AuthSession, { status: 'authenticated' }>
-export type LoginSession = Exclude<AuthSession, { status: 'unauthenticated' }>
 
 export interface AuthBridge {
-  getSession(): Promise<AuthSession>
-  login(input: LoginRequest): Promise<AuthResult<LoginSession>>
-  changePassword(input: ChangePasswordRequest): Promise<AuthResult<AuthenticatedSession>>
-  logout(): Promise<{ status: 'unauthenticated' }>
-  onSessionChanged(listener: (session: AuthSession) => void): () => void
+  getState(): Promise<AuthState>
+  login(input: LoginRequest): Promise<ApiResult<AuthState>>
+  logout(): Promise<AuthState>
+  setCredentials(input: SetCredentialsRequest): Promise<ApiResult<SettingsMutation>>
+  onStateChanged(listener: (state: AuthState) => void): () => void
 }

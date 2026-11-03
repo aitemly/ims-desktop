@@ -9,16 +9,19 @@ import { createServer } from 'vite'
 
 let server
 let runMigrations
-let createAuthUser
 let hashPasswordSync
 let verifyPassword
 let AuthService
-let AUTH_CHANNELS
 let registerAuthHandlers
 let protectedHandle
+let SettingsService
+let registerSettingsHandlers
+let AUTH_CHANNELS
+let SETTINGS_CHANNELS
 const handlers = new Map()
 const exposed = new Map()
 const listeners = new Map()
+const windows = []
 
 class FakeSender extends EventEmitter {
   constructor(id) {
@@ -38,7 +41,7 @@ class FakeSender extends EventEmitter {
 }
 
 before(async () => {
-  globalThis.__imsAuthTest = { handlers, exposed, listeners, sender: null }
+  globalThis.__imsAuthTest = { handlers, exposed, listeners, windows, sender: null }
   server = await createServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
@@ -52,7 +55,14 @@ before(async () => {
       load(id) {
         if (id !== '\0test-auth-electron') return null
         return `
+          export const app = { getPath: () => '/tmp/ims-auth-test' };
           export const ipcMain = { handle: (name, handler) => globalThis.__imsAuthTest.handlers.set(name, handler) };
+          export const BrowserWindow = {
+            getAllWindows: () => globalThis.__imsAuthTest.windows.map((sender) => ({
+              isDestroyed: () => sender.destroyed,
+              webContents: sender
+            }))
+          };
           export const ipcRenderer = {
             invoke: (name, ...args) => globalThis.__imsAuthTest.handlers.get(name)({ sender: globalThis.__imsAuthTest.sender }, ...args),
             on: (name, listener) => globalThis.__imsAuthTest.listeners.set(name, listener),
@@ -66,11 +76,12 @@ before(async () => {
     }]
   })
   ;({ runMigrations } = await server.ssrLoadModule('/src/main/migrations/index.ts'))
-  ;({ up: createAuthUser } = await server.ssrLoadModule('/src/main/migrations/012-create-auth-user.ts'))
   ;({ hashPasswordSync, verifyPassword } = await server.ssrLoadModule('/src/main/password.ts'))
   ;({ AuthService, registerAuthHandlers } = await server.ssrLoadModule('/src/main/auth.ts'))
   ;({ protectedHandle } = await server.ssrLoadModule('/src/main/auth-guard.ts'))
+  ;({ SettingsService, registerSettingsHandlers } = await server.ssrLoadModule('/src/main/settings/index.ts'))
   ;({ AUTH_CHANNELS } = await server.ssrLoadModule('/src/shared/auth.ts'))
+  ;({ SETTINGS_CHANNELS } = await server.ssrLoadModule('/src/shared/settings.ts'))
   await server.ssrLoadModule('/src/preload/index.ts')
 })
 
@@ -81,345 +92,165 @@ after(async () => {
 
 function migratedDatabase() {
   const database = new DatabaseSync(':memory:')
-  assert.equal(runMigrations(database), 12)
+  assert.equal(runMigrations(database), 14)
   return database
 }
 
-test('migration 12 creates one salted admin and never resets it when repeated', async () => {
-  const database = migratedDatabase()
-  try {
-    const original = { ...database.prepare('SELECT * FROM auth_user').get() }
-    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 1)
-    assert.equal(original.id, 1)
-    assert.equal(original.username, 'admin')
-    assert.equal(original.must_change_password, 1)
-    assert.equal(original.password_version, 1)
-    assert.match(original.password_hash, /^scrypt\$v=1\$N=32768\$r=8\$p=1\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{86}$/)
-    assert.ok(!original.password_hash.includes('123456'))
-    assert.equal(await verifyPassword('123456', original.password_hash), true)
-    assert.equal(await verifyPassword('incorrect', original.password_hash), false)
-
-    database.prepare('UPDATE auth_user SET must_change_password = 0, password_version = 4, updated_at = ? WHERE id = 1').run('changed-at')
-    const changed = { ...database.prepare('SELECT * FROM auth_user').get() }
-    createAuthUser(database)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM auth_user').get() }, changed)
-    assert.equal(runMigrations(database), 12)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM auth_user').get() }, changed)
-    assert.throws(() => database.prepare("INSERT INTO auth_user (id, username, password_hash, created_at, updated_at) VALUES (2, 'other', 'x', '', '')").run())
-  } finally {
-    database.close()
+/** 注册真实服务并把窗口列表换成可控的假实现 */
+function setup(database = migratedDatabase()) {
+  const service = new AuthService(database)
+  registerAuthHandlers(service)
+  registerSettingsHandlers(new SettingsService(database, service))
+  windows.length = 0
+  const track = (...senders) => {
+    for (const sender of senders) if (!windows.includes(sender)) windows.push(sender)
   }
-})
+  const call = (channel, sender, ...args) => handlers.get(channel)({ sender }, ...args)
+  return { database, service, track, call }
+}
 
-test('default admin hashes use independent random salts', () => {
-  const first = migratedDatabase()
-  const second = migratedDatabase()
-  try {
-    const firstHash = first.prepare('SELECT password_hash AS hash FROM auth_user').get().hash
-    const secondHash = second.prepare('SELECT password_hash AS hash FROM auth_user').get().hash
-    assert.notEqual(firstHash, secondHash)
-  } finally {
-    first.close()
-    second.close()
-  }
-})
+async function enableLogin(env, sender, password = '{{SECRET_kq7c2lsu}}') {
+  const result = await env.call(AUTH_CHANNELS.setCredentials, sender, {
+    username: 'admin',
+    password,
+    confirmPassword: password,
+    enableLogin: true
+  })
+  assert.equal(result.ok, true)
+  return result
+}
 
-test('password hashes reject malformed or unsupported encodings without authenticating', async () => {
+test('password hashes use a self-describing format and reject malformed encodings', async () => {
   const valid = hashPasswordSync('a-long-enough-password')
+  assert.match(valid, /^scrypt\$v=1\$N=32768\$r=8\$p=1\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{86}$/)
   assert.equal(await verifyPassword('a-long-enough-password', valid), true)
   assert.equal(await verifyPassword('wrong-password', valid), false)
   for (const encoded of ['', 'plaintext', valid.replace('v=1', 'v=2'), valid.replace('N=32768', 'N=2'), valid.slice(0, -1)]) {
     assert.equal(await verifyPassword('a-long-enough-password', encoded), false)
   }
+  assert.notEqual(hashPasswordSync('a-long-enough-password'), valid)
 })
 
-test('login uses generic credential failures and requires password change on first success', async () => {
+test('a fresh database starts passwordless and keeps initial password hashes salted', () => {
   const database = migratedDatabase()
   try {
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
     const service = new AuthService(database)
     const sender = new FakeSender(1)
-    assert.deepEqual(service.getSession(sender), { status: 'unauthenticated' })
-    const failure = { ok: false, error: { code: 'INVALID_CREDENTIALS', message: '用户名或密码错误' } }
-    assert.deepEqual(await service.login(sender, { username: 'nobody', password: '123456' }), failure)
-    assert.deepEqual(await service.login(sender, { username: 'admin', password: 'incorrect' }), failure)
-    for (const input of [null, {}, { username: '', password: '123456' }, { username: 'admin', password: '' }, { username: 'admin', password: 123456 }]) {
-      assert.equal((await service.login(sender, input)).error.code, 'INVALID_INPUT')
-    }
-    assert.deepEqual(await service.login(sender, { username: ' admin ', password: '123456' }), {
-      ok: true,
-      value: { status: 'password-change-required', username: 'admin' }
-    })
-    assert.deepEqual(service.getSession(sender), { status: 'password-change-required', username: 'admin' })
-    assert.deepEqual(sender.sent.at(-1), {
-      channel: AUTH_CHANNELS.sessionChanged,
-      payload: { status: 'password-change-required', username: 'admin' }
-    })
+    assert.deepEqual(service.getAuthState(sender), { loginEnabled: false })
+    assert.equal(service.isLoginEnabled(), false)
+    assert.equal(service.isAccessAllowed(), true)
   } finally {
     database.close()
   }
 })
 
-test('password validation failures leave the stored account unchanged', async () => {
-  const database = migratedDatabase()
+test('login is refused while login is disabled and generic once enabled', async () => {
+  const env = setup()
   try {
-    const service = new AuthService(database)
     const sender = new FakeSender(2)
-    const original = { ...database.prepare('SELECT * FROM auth_user').get() }
-    assert.equal((await service.changePassword(sender, { currentPassword: '123456', newPassword: 'new-password', confirmPassword: 'new-password' })).error.code, 'UNAUTHENTICATED')
-    await service.login(sender, { username: 'admin', password: '123456' })
-    const cases = [
-      [{ currentPassword: 'wrong', newPassword: 'new-password', confirmPassword: 'new-password' }, 'INVALID_CREDENTIALS'],
-      [{ currentPassword: '123456', newPassword: 'short', confirmPassword: 'short' }, 'INVALID_INPUT'],
-      [{ currentPassword: '123456', newPassword: 'x'.repeat(129), confirmPassword: 'x'.repeat(129) }, 'INVALID_INPUT'],
-      [{ currentPassword: '123456', newPassword: 'new-password', confirmPassword: 'different-password' }, 'PASSWORD_MISMATCH'],
-      [{ currentPassword: '', newPassword: 'new-password', confirmPassword: 'new-password' }, 'INVALID_INPUT'],
-      [{ currentPassword: '123456', newPassword: 12345678, confirmPassword: 12345678 }, 'INVALID_INPUT']
-    ]
-    for (const [input, code] of cases) {
-      const result = await service.changePassword(sender, input)
-      assert.equal(result.ok, false)
-      assert.equal(result.error.code, code)
-      assert.deepEqual({ ...database.prepare('SELECT * FROM auth_user').get() }, original)
-      assert.equal(service.getSession(sender).status, 'password-change-required')
+    const anonymous = new FakeSender(3)
+    env.track(sender, anonymous)
+
+    assert.deepEqual(await env.call(AUTH_CHANNELS.login, sender, { username: 'admin', password: '{{SECRET_kq7c2lsu}}' }), {
+      ok: false,
+      error: { code: 'LOGIN_DISABLED', message: '密码登录未开启' }
+    })
+    await enableLogin(env, sender)
+    assert.deepEqual(env.call(AUTH_CHANNELS.getState, sender), { loginEnabled: true, username: 'admin', signedIn: true })
+    assert.deepEqual(env.call(AUTH_CHANNELS.getState, anonymous), { loginEnabled: true, username: 'admin', signedIn: false })
+
+    const failure = { ok: false, error: { code: 'INVALID_CREDENTIALS', message: '用户名或密码错误' } }
+    assert.deepEqual(await env.call(AUTH_CHANNELS.login, anonymous, { username: 'nobody', password: '{{SECRET_kq7c2lsu}}' }), failure)
+    assert.deepEqual(await env.call(AUTH_CHANNELS.login, anonymous, { username: 'admin', password: 'incorrect' }), failure)
+    for (const input of [null, {}, { username: '', password: '{{SECRET_kq7c2lsu}}' }, { username: 'admin', password: '' }, { username: 'admin', password: 123456 }, { username: 'admin', password: 'x'.repeat(129) }]) {
+      assert.equal((await env.call(AUTH_CHANNELS.login, anonymous, input)).error.code, 'INVALID_INPUT', JSON.stringify(input))
     }
-    assert.equal((await service.changePassword(sender, {
-      currentPassword: '123456', newPassword: 'password-one', confirmPassword: 'password-one'
-    })).ok, true)
-    const unchanged = await service.changePassword(sender, {
-      currentPassword: 'password-one', newPassword: 'password-one', confirmPassword: 'password-one'
-    })
-    assert.equal(unchanged.error.code, 'PASSWORD_UNCHANGED')
-    assert.equal(unchanged.error.field, 'newPassword')
-  } finally {
-    database.close()
-  }
-})
-
-test('successful password change keeps the current session, revokes others and survives reinitialization', async () => {
-  const database = migratedDatabase()
-  try {
-    const service = new AuthService(database)
-    const current = new FakeSender(3)
-    const other = new FakeSender(4)
-    await service.login(current, { username: 'admin', password: '123456' })
-    await service.login(other, { username: 'admin', password: '123456' })
-    const result = await service.changePassword(current, {
-      currentPassword: '123456', newPassword: 'new-password-2026', confirmPassword: 'new-password-2026'
-    })
-    assert.deepEqual(result, { ok: true, value: { status: 'authenticated', username: 'admin' } })
-    assert.deepEqual(service.getSession(current), { status: 'authenticated', username: 'admin' })
-    assert.deepEqual(service.getSession(other), { status: 'unauthenticated' })
-    assert.deepEqual(other.sent.at(-1), { channel: AUTH_CHANNELS.sessionChanged, payload: { status: 'unauthenticated' } })
-    const row = database.prepare('SELECT * FROM auth_user').get()
-    assert.equal(row.must_change_password, 0)
-    assert.equal(row.password_version, 2)
-    assert.equal(await verifyPassword('new-password-2026', row.password_hash), true)
-    assert.equal(await verifyPassword('123456', row.password_hash), false)
-    const changed = { ...row }
-    createAuthUser(database)
-    assert.equal(runMigrations(database), 12)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM auth_user').get() }, changed)
-
-    const retry = new FakeSender(5)
-    assert.equal((await service.login(retry, { username: 'admin', password: '123456' })).error.code, 'INVALID_CREDENTIALS')
-    assert.deepEqual(await service.login(retry, { username: 'admin', password: 'new-password-2026' }), {
+    assert.deepEqual(await env.call(AUTH_CHANNELS.login, anonymous, { username: ' admin ', password: '{{SECRET_kq7c2lsu}}' }), {
       ok: true,
-      value: { status: 'authenticated', username: 'admin' }
+      value: { loginEnabled: true, username: 'admin', signedIn: true }
+    })
+    assert.deepEqual(anonymous.sent.at(-1), {
+      channel: AUTH_CHANNELS.stateChanged,
+      payload: { loginEnabled: true, username: 'admin', signedIn: true }
     })
   } finally {
-    database.close()
+    env.database.close()
   }
 })
 
-test('logout is idempotent, destroyed senders lose sessions, and image access requires full authentication', async () => {
-  const database = migratedDatabase()
+test('logout is idempotent and destroyed windows lose their sessions', async () => {
+  const env = setup()
   try {
-    const service = new AuthService(database)
-    const sender = new FakeSender(6)
-    assert.equal(service.hasAuthenticatedSession(), false)
-    await service.login(sender, { username: 'admin', password: '123456' })
-    assert.equal(service.hasAuthenticatedSession(), false)
-    await service.changePassword(sender, { currentPassword: '123456', newPassword: 'new-password', confirmPassword: 'new-password' })
-    assert.equal(service.hasAuthenticatedSession(), true)
-    assert.deepEqual(service.logout(sender), { status: 'unauthenticated' })
-    assert.deepEqual(service.logout(sender), { status: 'unauthenticated' })
-    assert.equal(service.hasAuthenticatedSession(), false)
+    const sender = new FakeSender(4)
+    env.track(sender)
+    await enableLogin(env, sender)
+    assert.equal(env.service.isAccessAllowed(), true)
+    assert.deepEqual(env.call(AUTH_CHANNELS.logout, sender), { loginEnabled: true, username: 'admin', signedIn: false })
+    assert.deepEqual(env.call(AUTH_CHANNELS.logout, sender), { loginEnabled: true, username: 'admin', signedIn: false })
+    assert.equal(env.service.isAccessAllowed(), false)
 
-    await service.login(sender, { username: 'admin', password: 'new-password' })
+    await env.call(AUTH_CHANNELS.login, sender, { username: 'admin', password: '{{SECRET_kq7c2lsu}}' })
     sender.destroyed = true
     sender.emit('destroyed')
-    assert.deepEqual(service.getSession(sender), { status: 'unauthenticated' })
-    assert.equal(service.hasAuthenticatedSession(), false)
+    assert.deepEqual(env.service.getAuthState(sender), { loginEnabled: true, username: 'admin', signedIn: false })
+    assert.equal(env.service.isAccessAllowed(), false)
   } finally {
-    database.close()
+    env.database.close()
   }
 })
 
-test('interleaved password changes cannot overwrite a newer password version', async () => {
-  const database = migratedDatabase()
+test('guarded IPC rejects unauthenticated callers before any side effect', async () => {
+  const env = setup()
   try {
-    const service = new AuthService(database)
-    const first = new FakeSender(7)
-    const second = new FakeSender(8)
-    await service.login(first, { username: 'admin', password: '123456' })
-    await service.login(second, { username: 'admin', password: '123456' })
-    const results = await Promise.all([
-      service.changePassword(first, { currentPassword: '123456', newPassword: 'first-new-password', confirmPassword: 'first-new-password' }),
-      service.changePassword(second, { currentPassword: '123456', newPassword: 'second-new-password', confirmPassword: 'second-new-password' })
-    ])
-    assert.equal(results.filter((result) => result.ok).length, 1)
-    assert.equal(results.filter((result) => !result.ok && result.error.code === 'UNAUTHENTICATED').length, 1)
-    const row = database.prepare('SELECT * FROM auth_user').get()
-    assert.equal(row.password_version, 2)
-    const winner = results[0].ok ? 'first-new-password' : 'second-new-password'
-    const loser = results[0].ok ? 'second-new-password' : 'first-new-password'
-    assert.equal(await verifyPassword(winner, row.password_hash), true)
-    assert.equal(await verifyPassword(loser, row.password_hash), false)
-  } finally {
-    database.close()
-  }
-})
-
-test('IPC guard rejects unauthenticated and password-change-required calls before business side effects', async () => {
-  const database = migratedDatabase()
-  try {
-    const service = new AuthService(database)
-    registerAuthHandlers(service)
-    const sender = new FakeSender(9)
-    const event = { sender }
+    const owner = new FakeSender(5)
+    const stranger = new FakeSender(6)
+    env.track(owner, stranger)
     let sideEffects = 0
     protectedHandle('goods:list', () => { sideEffects += 1; return ['visible'] })
-    const call = (channel, ...args) => handlers.get(channel)(event, ...args)
+    const guarded = (sender) => handlers.get('goods:list')({ sender })
 
-    await assert.rejects(async () => call('goods:list'), /UNAUTHENTICATED/)
-    assert.equal(sideEffects, 0)
-    assert.deepEqual(sender.sent.at(-1).payload, { status: 'unauthenticated' })
-    assert.deepEqual(await call(AUTH_CHANNELS.login, { username: 'admin', password: '123456' }), {
-      ok: true,
-      value: { status: 'password-change-required', username: 'admin' }
-    })
-    await assert.rejects(async () => call('goods:list'), /PASSWORD_CHANGE_REQUIRED/)
-    assert.equal(sideEffects, 0)
-    assert.deepEqual(sender.sent.at(-1).payload, { status: 'password-change-required', username: 'admin' })
-    assert.equal((await call(AUTH_CHANNELS.changePassword, {
-      currentPassword: '123456', newPassword: 'new-password', confirmPassword: 'new-password'
-    })).ok, true)
-    assert.deepEqual(call('goods:list'), ['visible'])
+    // 免登录时任何窗口都能调用
+    assert.deepEqual(guarded(stranger), ['visible'])
     assert.equal(sideEffects, 1)
-    assert.deepEqual(call(AUTH_CHANNELS.logout), { status: 'unauthenticated' })
-    await assert.rejects(async () => call('goods:list'), /UNAUTHENTICATED/)
+
+    await enableLogin(env, owner)
+    stranger.sent.length = 0
+    await assert.rejects(async () => guarded(stranger), /UNAUTHENTICATED/)
     assert.equal(sideEffects, 1)
-  } finally {
-    database.close()
-  }
-})
-
-test('password length boundaries are enforced at exactly 8 and 128 characters', async () => {
-  const database = migratedDatabase()
-  try {
-    const service = new AuthService(database)
-    const row = () => ({ ...database.prepare('SELECT * FROM auth_user').get() })
-    const sender = new FakeSender(11)
-    await service.login(sender, { username: 'admin', password: '123456' })
-
-    const original = row()
-    const short = await service.changePassword(sender, {
-      currentPassword: '123456', newPassword: 'a'.repeat(7), confirmPassword: 'a'.repeat(7)
+    assert.deepEqual(stranger.sent.at(-1), {
+      channel: AUTH_CHANNELS.stateChanged,
+      payload: { loginEnabled: true, username: 'admin', signedIn: false }
     })
-    assert.equal(short.error.code, 'INVALID_INPUT')
-    assert.equal(short.error.field, 'newPassword')
-    assert.deepEqual(row(), original)
+    assert.deepEqual(guarded(owner), ['visible'])
+    assert.equal(sideEffects, 2)
+  } finally {
+    env.database.close()
+  }
+})
 
-    const eight = 'b'.repeat(8)
-    assert.equal((await service.changePassword(sender, {
-      currentPassword: '123456', newPassword: eight, confirmPassword: eight
-    })).ok, true)
-
-    const second = new FakeSender(12)
-    assert.equal((await service.login(second, { username: 'admin', password: eight })).ok, true)
-    const long = 'c'.repeat(128)
-    assert.equal((await service.changePassword(second, {
-      currentPassword: eight, newPassword: long, confirmPassword: long
-    })).ok, true)
-    assert.equal((await service.login(new FakeSender(13), { username: 'admin', password: long })).ok, true)
-
-    const overlongLogin = new FakeSender(14)
-    assert.equal((await service.login(overlongLogin, {
-      username: 'admin', password: 'd'.repeat(129)
-    })).error.code, 'INVALID_INPUT')
-    assert.deepEqual(service.getSession(overlongLogin), { status: 'unauthenticated' })
-
-    const third = new FakeSender(15)
-    await service.login(third, { username: 'admin', password: long })
-    const overlongChange = await service.changePassword(third, {
-      currentPassword: long, newPassword: 'e'.repeat(129), confirmPassword: 'e'.repeat(129)
+test('settings channels answer with ApiFailure instead of throwing when a session is missing', async () => {
+  const env = setup()
+  try {
+    const owner = new FakeSender(7)
+    const stranger = new FakeSender(8)
+    env.track(owner, stranger)
+    await enableLogin(env, owner)
+    assert.equal(env.call(SETTINGS_CHANNELS.get, owner).ok, true)
+    assert.deepEqual(env.call(SETTINGS_CHANNELS.get, stranger), {
+      ok: false,
+      error: { code: 'UNAUTHENTICATED', message: '登录状态已失效，请重新登录' }
     })
-    assert.equal(overlongChange.error.code, 'INVALID_INPUT')
-    assert.equal(await verifyPassword(long, row().password_hash), true)
+    assert.deepEqual(stranger.sent.at(-1), {
+      channel: AUTH_CHANNELS.stateChanged,
+      payload: { loginEnabled: true, username: 'admin', signedIn: false }
+    })
   } finally {
-    database.close()
+    env.database.close()
   }
 })
 
-test('successive rotations invalidate every earlier password and stale sessions survive restarts', async () => {
-  const database = migratedDatabase()
-  try {
-    const service = new AuthService(database)
-    const first = new FakeSender(20)
-    assert.equal((await service.login(first, { username: 'admin', password: '123456' })).ok, true)
-    assert.equal((await service.changePassword(first, {
-      currentPassword: '123456', newPassword: 'rotation-one', confirmPassword: 'rotation-one'
-    })).ok, true)
-
-    const second = new FakeSender(21)
-    assert.equal((await service.login(second, { username: 'admin', password: 'rotation-one' })).ok, true)
-    assert.equal((await service.changePassword(second, {
-      currentPassword: 'rotation-one', newPassword: 'rotation-two', confirmPassword: 'rotation-two'
-    })).ok, true)
-
-    const row = database.prepare('SELECT * FROM auth_user').get()
-    assert.equal(row.password_version, 3)
-    assert.equal(row.must_change_password, 0)
-    for (const password of ['123456', 'rotation-one']) {
-      assert.equal((await service.login(new FakeSender(22), { username: 'admin', password })).error.code, 'INVALID_CREDENTIALS')
-      assert.equal(await verifyPassword(password, row.password_hash), false)
-    }
-    assert.equal((await service.login(new FakeSender(23), { username: 'admin', password: 'rotation-two' })).ok, true)
-
-    assert.deepEqual(service.getSession(first), { status: 'unauthenticated' })
-    assert.deepEqual(first.sent.at(-1), { channel: AUTH_CHANNELS.sessionChanged, payload: { status: 'unauthenticated' } })
-    assert.deepEqual(service.getSession(second), { status: 'authenticated', username: 'admin' })
-
-    const changed = { ...database.prepare('SELECT * FROM auth_user').get() }
-    createAuthUser(database)
-    assert.equal(runMigrations(database), 12)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM auth_user').get() }, changed)
-    assert.equal((await service.login(new FakeSender(24), { username: 'admin', password: 'rotation-two' })).ok, true)
-  } finally {
-    database.close()
-  }
-})
-
-test('whitespace-only usernames never authenticate', async () => {
-  const database = migratedDatabase()
-  try {
-    const service = new AuthService(database)
-    const sender = new FakeSender(25)
-    for (const username of ['', '   ', '\t', 'admin ']) {
-      const result = await service.login(sender, { username, password: '123456' })
-      if (username === 'admin ') {
-        assert.equal(result.ok, true)
-      } else {
-        assert.equal(result.error.code, 'INVALID_INPUT')
-      }
-    }
-    assert.deepEqual(service.getSession(sender), { status: 'password-change-required', username: 'admin' })
-  } finally {
-    database.close()
-  }
-})
-
-test('auth sources never log passwords, session ids or the initial password', () => {
+test('auth sources never log passwords, session ids or the legacy initial password', () => {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const extensions = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'])
   const files = []
@@ -437,33 +268,52 @@ test('auth sources never log passwords, session ids or the initial password', ()
     const content = readFileSync(join(root, file), 'utf8')
     assert.equal(sensitiveLog.test(content), false, `${file} logs sensitive auth data`)
     if (!file.endsWith('migrations/012-create-auth-user.ts')) {
-      assert.equal(content.includes('123456'), false, `${file} embeds the initial password`)
+      assert.equal(content.includes('123456'), false, `${file} embeds the legacy initial password`)
     }
   }
 })
 
-test('preload exposes only the frozen auth bridge and unsubscribes the same session listener', async () => {
-  const database = migratedDatabase()
+test('preload exposes the frozen auth and settings bridges and unsubscribes the same listener', async () => {
+  const env = setup()
   try {
-    const service = new AuthService(database)
-    registerAuthHandlers(service)
-    const sender = new FakeSender(10)
+    const sender = new FakeSender(9)
+    env.track(sender)
     globalThis.__imsAuthTest.sender = sender
     const api = exposed.get('authApi')
     assert.ok(api)
-    assert.deepEqual(await api.getSession(), { status: 'unauthenticated' })
+    assert.deepEqual(Object.keys(api).sort(), ['getState', 'login', 'logout', 'onStateChanged', 'setCredentials'])
+    assert.deepEqual(await api.getState(), { loginEnabled: false })
+
     let received
-    const unsubscribe = api.onSessionChanged((session) => { received = session })
-    listeners.get(AUTH_CHANNELS.sessionChanged)({}, { status: 'authenticated', username: 'admin' })
-    assert.deepEqual(received, { status: 'authenticated', username: 'admin' })
+    const unsubscribe = api.onStateChanged((state) => { received = state })
+    listeners.get(AUTH_CHANNELS.stateChanged)({}, { loginEnabled: false })
+    assert.deepEqual(received, { loginEnabled: false })
     unsubscribe()
-    assert.equal(listeners.has(AUTH_CHANNELS.sessionChanged), false)
-    const result = await api.login({ username: 'admin', password: '123456' })
+    assert.equal(listeners.has(AUTH_CHANNELS.stateChanged), false)
+
+    const result = await api.setCredentials({
+      username: 'admin', password: '{{SECRET_kq7c2lsu}}', confirmPassword: '{{SECRET_kq7c2lsu}}', enableLogin: true
+    })
     assert.equal(result.ok, true)
     assert.equal(JSON.stringify(result).includes('sessionId'), false)
     assert.equal(JSON.stringify(result).includes('password_hash'), false)
+
+    const settingsApi = exposed.get('settingsApi')
+    assert.ok(settingsApi)
+    assert.deepEqual(Object.keys(settingsApi).sort(), ['get', 'onChanged', 'update'])
+    assert.deepEqual((await settingsApi.get()).value.auth, {
+      loginEnabled: true,
+      username: 'admin',
+      credentialConfigured: true
+    })
+    let settingsPush
+    const stop = settingsApi.onChanged((settings) => { settingsPush = settings })
+    listeners.get(SETTINGS_CHANNELS.changed)({}, { auth: { loginEnabled: false, username: null, credentialConfigured: false } })
+    assert.deepEqual(settingsPush.auth.loginEnabled, false)
+    stop()
+    assert.equal(listeners.has(SETTINGS_CHANNELS.changed), false)
   } finally {
     globalThis.__imsAuthTest.sender = null
-    database.close()
+    env.database.close()
   }
 })

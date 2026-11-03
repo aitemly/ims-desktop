@@ -1,8 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { AUTH_CHANNELS, type AuthBridge, type AuthSession } from '../shared/auth'
+import { AUTH_CHANNELS, type AuthBridge, type AuthState } from '../shared/auth'
 import { GOODS_CHANNELS, type GoodsBridge } from '../shared/goods'
 import type { RuntimeBridge } from '../shared/runtime'
 import { TRANSFER_CHANNELS, type GoodsTransferBridge } from '../shared/goods-transfer'
+import { SETTINGS_CHANNELS, type AppSettings, type SettingsBridge } from '../shared/settings'
 
 const runtime: RuntimeBridge = {
   versions: {
@@ -13,14 +14,14 @@ const runtime: RuntimeBridge = {
 }
 
 const authApi: AuthBridge = {
-  getSession: () => ipcRenderer.invoke(AUTH_CHANNELS.getSession),
+  getState: () => ipcRenderer.invoke(AUTH_CHANNELS.getState),
   login: (input) => ipcRenderer.invoke(AUTH_CHANNELS.login, input),
-  changePassword: (input) => ipcRenderer.invoke(AUTH_CHANNELS.changePassword, input),
   logout: () => ipcRenderer.invoke(AUTH_CHANNELS.logout),
-  onSessionChanged: (listener) => {
-    const wrapped = (_event: unknown, session: AuthSession) => listener(session)
-    ipcRenderer.on(AUTH_CHANNELS.sessionChanged, wrapped)
-    return () => ipcRenderer.removeListener(AUTH_CHANNELS.sessionChanged, wrapped)
+  setCredentials: (input) => ipcRenderer.invoke(AUTH_CHANNELS.setCredentials, input),
+  onStateChanged: (listener) => {
+    const wrapped = (_event: unknown, state: AuthState) => listener(state)
+    ipcRenderer.on(AUTH_CHANNELS.stateChanged, wrapped)
+    return () => ipcRenderer.removeListener(AUTH_CHANNELS.stateChanged, wrapped)
   }
 }
 
@@ -48,3 +49,15 @@ const goodsTransferApi: GoodsTransferBridge = {
   confirmImport: (token) => ipcRenderer.invoke(TRANSFER_CHANNELS.confirmImport, token)
 }
 contextBridge.exposeInMainWorld('goodsTransferApi', goodsTransferApi)
+
+// 追加在现有 4 个 key 之后，保持 tests/goods.test.mjs 的 key 顺序断言只需在末尾加一项
+const settingsApi: SettingsBridge = {
+  get: () => ipcRenderer.invoke(SETTINGS_CHANNELS.get),
+  update: (patch) => ipcRenderer.invoke(SETTINGS_CHANNELS.update, patch),
+  onChanged: (listener) => {
+    const wrapped = (_event: unknown, settings: AppSettings) => listener(settings)
+    ipcRenderer.on(SETTINGS_CHANNELS.changed, wrapped)
+    return () => ipcRenderer.removeListener(SETTINGS_CHANNELS.changed, wrapped)
+  }
+}
+contextBridge.exposeInMainWorld('settingsApi', settingsApi)

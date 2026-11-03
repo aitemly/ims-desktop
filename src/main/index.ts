@@ -4,6 +4,7 @@ import { APP_DISPLAY_NAME } from '../shared/app-info'
 import { configureAboutPanel, configureAppDisplay } from './app-display'
 import { closeDatabase, initializeDatabase } from './database'
 import { registerAuthHandlers } from './auth'
+import { registerSettingsHandlers } from './settings'
 import { handleGoodsImageProtocol, emptyGoodsImageTrash, registerGoodsImageScheme } from './goods-images'
 import { registerGoodsHandlers } from './goods'
 import { registerGoodsTransferHandlers } from './goods-transfer'
@@ -57,6 +58,7 @@ async function startApplication(): Promise<void> {
   const databaseInfo = initializeDatabase()
   console.log(`SQLite initialized at ${databaseInfo.filePath} (schema v${databaseInfo.schemaVersion})`)
   registerAuthHandlers()
+  registerSettingsHandlers()
   handleGoodsImageProtocol()
   emptyGoodsImageTrash()
   registerGoodsHandlers()

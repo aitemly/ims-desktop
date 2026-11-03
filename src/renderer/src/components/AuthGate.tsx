@@ -1,31 +1,52 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { AuthSession } from '../../../shared/auth'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import type { AuthState } from '../../../shared/auth'
 import { Icon } from './Icon'
 import { LoginPage } from './LoginPage'
-import { ChangePasswordPage } from './ChangePasswordPage'
 
 interface AuthGateProps {
   children: (onLogout: () => Promise<void>) => ReactNode
 }
 
+export interface AuthStateContextValue {
+  auth: AuthState
+  /** 设置写入后用响应里的结果立即同步认证态 */
+  applyState(next: AuthState): void
+}
+
+const AuthStateContext = createContext<AuthStateContextValue | null>(null)
+
+/** 工作区与设置区块读取认证态，不需要新增 props 透传 */
+export function useAuthState(): AuthStateContextValue {
+  const value = useContext(AuthStateContext)
+  if (!value) throw new Error('useAuthState must be used inside AuthGate')
+  return value
+}
+
+/** 认证门的两态决策：开启登录且未登录时显示登录页（导出以便渲染测试覆盖组合） */
+export function shouldShowLogin(
+  auth: AuthState
+): auth is { loginEnabled: true; username: string; signedIn: false } {
+  return auth.loginEnabled && !auth.signedIn
+}
+
 export function AuthGate({ children }: AuthGateProps) {
-  const [session, setSession] = useState<AuthSession | null>(null)
+  const [auth, setAuth] = useState<AuthState | null>(null)
   const [startupError, setStartupError] = useState(false)
   const [retryRevision, setRetryRevision] = useState(0)
   const [loginNotice, setLoginNotice] = useState<string | null>(null)
-  const sessionRef = useRef<AuthSession | null>(null)
+  const authRef = useRef<AuthState | null>(null)
   const queryRevision = useRef(0)
   const logoutPending = useRef(false)
 
-  const applySession = useCallback((next: AuthSession) => {
-    const previous = sessionRef.current
-    sessionRef.current = next
-    setSession(next)
+  const applyState = useCallback((next: AuthState) => {
+    const previous = authRef.current
+    authRef.current = next
+    setAuth(next)
     setStartupError(false)
-    if (next.status === 'unauthenticated') {
-      if (previous && previous.status !== 'unauthenticated' && !logoutPending.current) {
-        setLoginNotice('登录状态已失效，请重新登录')
-      }
+    const signedOut = next.loginEnabled && !next.signedIn
+    const wasSignedIn = previous?.loginEnabled === true && previous.signedIn
+    if (signedOut) {
+      if (wasSignedIn && !logoutPending.current) setLoginNotice('登录状态已失效，请重新登录')
     } else {
       setLoginNotice(null)
     }
@@ -34,18 +55,18 @@ export function AuthGate({ children }: AuthGateProps) {
   useEffect(() => {
     let active = true
     const revision = ++queryRevision.current
-    const unsubscribe = window.authApi.onSessionChanged((next) => {
+    const unsubscribe = window.authApi.onStateChanged((next) => {
       if (!active) return
-      // A push can arrive while getSession is in flight; the older query must not overwrite it.
+      // 推送可能早于 getState 返回，旧查询不能覆盖新状态
       queryRevision.current += 1
-      applySession(next)
+      applyState(next)
     })
-    void window.authApi.getSession().then((next) => {
-      if (active && queryRevision.current === revision) applySession(next)
+    void window.authApi.getState().then((next) => {
+      if (active && queryRevision.current === revision) applyState(next)
     }).catch(() => {
       if (!active || queryRevision.current !== revision) return
-      sessionRef.current = null
-      setSession(null)
+      authRef.current = null
+      setAuth(null)
       setStartupError(true)
     })
     return () => {
@@ -53,20 +74,20 @@ export function AuthGate({ children }: AuthGateProps) {
       queryRevision.current += 1
       unsubscribe()
     }
-  }, [applySession, retryRevision])
+  }, [applyState, retryRevision])
 
   const logout = useCallback(async () => {
     logoutPending.current = true
     try {
       const next = await window.authApi.logout()
-      applySession(next)
+      applyState(next)
       setLoginNotice(null)
     } finally {
       logoutPending.current = false
     }
-  }, [applySession])
+  }, [applyState])
 
-  if (session === null) {
+  if (auth === null) {
     if (startupError) {
       return (
         <main className="auth-page">
@@ -90,7 +111,14 @@ export function AuthGate({ children }: AuthGateProps) {
       </main>
     )
   }
-  if (session.status === 'unauthenticated') return <LoginPage onSession={applySession} notice={loginNotice} />
-  if (session.status === 'password-change-required') return <ChangePasswordPage onSession={applySession} onLogout={logout} />
-  return children(logout)
+
+  if (shouldShowLogin(auth)) {
+    return <LoginPage username={auth.username} onState={applyState} notice={loginNotice} />
+  }
+
+  return (
+    <AuthStateContext.Provider value={{ auth, applyState }}>
+      {children(logout)}
+    </AuthStateContext.Provider>
+  )
 }
