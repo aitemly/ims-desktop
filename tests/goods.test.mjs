@@ -135,12 +135,10 @@ async function setLoginEnabled(enabled) {
     return result
   }
 
-  let result = await handlers.get('settings:update')(testEvent, { auth: { loginEnabled: true } })
-  if (!result.ok && result.error.code === 'CREDENTIALS_NOT_SET') {
-    result = await handlers.get('auth:set-credentials')(testEvent, {
-      username: 'admin', password: UI_PASSWORD, confirmPassword: UI_PASSWORD, enableLogin: true
-    })
-  } else if (!result.ok && result.error.code === 'UNAUTHENTICATED') {
+  let result = await handlers.get('auth:set-credentials')(testEvent, {
+    username: 'admin', password: UI_PASSWORD, confirmPassword: UI_PASSWORD, enableLogin: true
+  })
+  if (!result.ok && result.error.code === 'UNAUTHENTICATED') {
     await handlers.get('auth:login')(testEvent, { username: 'admin', password: UI_PASSWORD })
     result = await handlers.get('settings:update')(testEvent, { auth: { loginEnabled: true } })
   }
