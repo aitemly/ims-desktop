@@ -20,6 +20,7 @@ app.setPath('logs', directory)
 app.setPath('crashDumps', directory)
 
 let window
+let auxiliaryWindow
 let server
 let databaseModule
 let artifacts
@@ -27,6 +28,7 @@ let failNextPage = false
 let pageDelay = 40
 let simulatedPageFailure
 let loginDelay = 0
+let loginCalls = 0
 let failNextLogin = false
 let failNextSession = false
 const expectedFailures = []
@@ -38,7 +40,6 @@ let savePath = null
 let openPath = null
 let saveDialogCalls = 0
 let authenticatedEvent
-const INITIAL_PASSWORD = '123456'
 const UI_PASSWORD = 'ui-test-password-2026'
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 
@@ -58,17 +59,25 @@ async function loginWithPassword(password) {
   await click('登录')
 }
 
-function evaluate(fn, ...args) {
-  return window.webContents.executeJavaScript(`(${fn})(${args.map((arg) => JSON.stringify(arg)).join(',')})`)
+function evaluateOn(target, fn, ...args) {
+  return target.webContents.executeJavaScript(`(${fn})(${args.map((arg) => JSON.stringify(arg)).join(',')})`)
 }
 
-async function waitFor(fn, label) {
+function evaluate(fn, ...args) {
+  return evaluateOn(window, fn, ...args)
+}
+
+async function waitForOn(target, fn, label) {
   const deadline = Date.now() + 5000
   while (Date.now() < deadline) {
-    if (await evaluate(fn)) return
+    if (await evaluateOn(target, fn)) return
     await delay(25)
   }
   throw new Error(`Timed out: ${label}`)
+}
+
+async function waitFor(fn, label) {
+  return waitForOn(window, fn, label)
 }
 
 async function click(text) {
@@ -250,11 +259,12 @@ async function main() {
       handle(name, handler) {
         handlers.set(name, handler)
         ipcMain.handle(name, async (...args) => {
-          if (name === 'auth:get-session' && failNextSession) {
+          if (name === 'auth:get-state' && failNextSession) {
             failNextSession = false
             throw new Error('Simulated session query failure')
           }
           if (name === 'auth:login') {
+            loginCalls += 1
             await delay(loginDelay)
             if (failNextLogin) {
               failNextLogin = false
@@ -297,6 +307,8 @@ async function main() {
   const authModule = await server.ssrLoadModule('/src/main/auth.ts')
   const authService = new authModule.AuthService(databaseModule.getDatabase())
   authModule.registerAuthHandlers(authService)
+  const settingsModule = await server.ssrLoadModule('/src/main/settings/index.ts')
+  settingsModule.registerSettingsHandlers(new settingsModule.SettingsService(databaseModule.getDatabase(), authService))
   const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
   goodsModule.registerGoodsHandlers()
   const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
@@ -325,14 +337,44 @@ async function main() {
     assert.equal(requests.length, 0)
     await click('重新检查')
   })
-  await waitFor(() => !!document.querySelector('input[name="password"]'), 'login page')
+  await waitFor(() => !!document.querySelector('.catalog-content'), 'passwordless workspace')
+  await idle()
 
-  await check('initial screen requires login without mounting or requesting the catalog', async () => {
+  await check('a fresh install enters the workspace without login or a login request', async () => {
+    assert.equal(await evaluate(() => !!document.querySelector('input[name="password"]')), false)
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog, .goods-table')), true)
+    assert.equal(loginCalls, 0)
+    await screenshot('passwordless-initial')
+  })
+
+  await check('enabling credentials through the real bridge requires login in a new window', async () => {
+    const enabled = await evaluate((password) => window.authApi.setCredentials({
+      username: 'admin', password, confirmPassword: password, enableLogin: true
+    }), UI_PASSWORD)
+    assert.equal(enabled.ok, true)
+    assert.deepEqual(enabled.value.auth, { loginEnabled: true, username: 'admin', signedIn: true })
+
+    const requestCount = requests.length
+    const previousWindow = window
+    window = new BrowserWindow({
+      width: 1000, height: 700, show: false, useContentSize: true,
+      webPreferences: {
+        preload: resolve(__dirname, '../out/preload/index.js'),
+        partition: 'ims-catalog-ui',
+        contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false
+      }
+    })
+    window.webContents.on('console-message', (event) => {
+      if (event.level === 'error' && !event.message.includes('Simulated page failure')) rendererErrors.push(event.message)
+    })
+    await window.loadFile(resolve(__dirname, '../out/renderer/index.html'))
+    previousWindow.destroy()
+    await waitFor(() => !!document.querySelector('input[name="password"]'), 'login page in new window')
     assert.equal(await evaluate(() => document.querySelector('input[name="username"]').value), 'admin')
     assert.equal(await evaluate(() => document.querySelector('input[name="password"]').value), '')
     assert.equal(await evaluate(() => !!document.querySelector('.catalog, .goods-table')), false)
-    assert.equal(requests.length, 0)
-    await screenshot('login-initial')
+    assert.equal(requests.length, requestCount)
+    await screenshot('login-after-enabling')
   })
 
   await check('login disables duplicate submits and reports transport failures without exposing details', async () => {
@@ -352,49 +394,23 @@ async function main() {
     }
   })
 
-  await check('invalid credentials stay on login and the first valid login forces password change', async () => {
+  await check('invalid credentials stay on login and valid credentials enter the workspace directly', async () => {
     await loginWithPassword('incorrect-password')
     await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('用户名或密码错误'), 'invalid credentials feedback')
     assert.equal(await evaluate(() => document.querySelector('input[name="username"]').value), 'admin')
     assert.equal(await evaluate(() => document.querySelector('input[name="password"]').value), '')
-    await loginWithPassword(INITIAL_PASSWORD)
-    await waitFor(() => !!document.querySelector('input[name="newPassword"]'), 'forced password change')
-    assert.equal(await evaluate(() => !!document.querySelector('.catalog, .goods-table')), false)
-    assert.equal(requests.length, 0)
-    await assert.rejects(evaluate(() => window.goodsApi.list()), /PASSWORD_CHANGE_REQUIRED|UNAUTHENTICATED/)
-    assert.equal(await evaluate(() => !!document.querySelector('input[name="newPassword"]')), true)
-    await screenshot('password-change-required')
-  })
-
-  await check('password change validates input and enters the workspace only after success', async () => {
-    await setInput('input[name="currentPassword"]', INITIAL_PASSWORD)
-    await setInput('input[name="newPassword"]', '1234567')
-    await setInput('input[name="confirmPassword"]', '1234567')
-    await click('确认更新')
-    await waitFor(() => document.querySelector('#new-password-error')?.textContent.includes('8–128'), 'short password feedback')
-    await setInput('input[name="newPassword"]', UI_PASSWORD)
-    await setInput('input[name="confirmPassword"]', 'different-password')
-    await click('确认更新')
-    await waitFor(() => document.querySelector('#confirm-password-error')?.textContent.includes('不一致'), 'password mismatch feedback')
-    assert.equal(await evaluate(() => !!document.querySelector('.catalog')), false)
-    await setInput('input[name="currentPassword"]', 'wrong-current-password')
-    await setInput('input[name="confirmPassword"]', UI_PASSWORD)
-    await click('确认更新')
-    await waitFor(() => document.querySelector('#current-password-error')?.textContent.includes('当前密码错误'), 'current password failure')
-    assert.equal(await evaluate(() => !!document.querySelector('.catalog')), false)
-    await setInput('input[name="currentPassword"]', INITIAL_PASSWORD)
-    await click('确认更新')
-    await waitFor(() => !!document.querySelector('.catalog-content'), 'catalog after password change')
+    await loginWithPassword(UI_PASSWORD)
+    await waitFor(() => !!document.querySelector('.catalog-content'), 'catalog after login')
     await idle()
   })
 
-  await check('logout, old-password rejection, new-password login and session invalidation follow auth state', async () => {
+  await check('logout, invalid-password rejection, login and session invalidation follow auth state', async () => {
     await click('退出登录')
     await waitFor(() => !!document.querySelector('input[name="password"]'), 'login after logout')
-    await loginWithPassword(INITIAL_PASSWORD)
-    await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('用户名或密码错误'), 'old password rejected')
+    await loginWithPassword('incorrect-password')
+    await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('用户名或密码错误'), 'invalid password rejected')
     await loginWithPassword(UI_PASSWORD)
-    await waitFor(() => !!document.querySelector('.catalog-content'), 'new password enters catalog directly')
+    await waitFor(() => !!document.querySelector('.catalog-content'), 'catalog after renewed login')
     await idle()
     await handlers.get('auth:logout')({ sender: window.webContents })
     await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('登录状态已失效'), 'session invalidation feedback')
@@ -404,10 +420,18 @@ async function main() {
     await idle()
   })
 
+  await check('disabling login clears sessions and restores the passwordless workspace', async () => {
+    const disabled = await evaluate(() => window.settingsApi.update({ auth: { loginEnabled: false } }))
+    assert.equal(disabled.ok, true)
+    assert.deepEqual(disabled.value.auth, { loginEnabled: false })
+    await waitFor(() => !!document.querySelector('.catalog-content'), 'passwordless workspace after disabling')
+    assert.equal(await evaluate(() => !!document.querySelector('input[name="password"]')), false)
+    assert.deepEqual(await evaluate(() => window.authApi.getState()), { loginEnabled: false })
+  })
+
+  // 后续目录回归保持默认免登录；这个独立调用方也应无需会话即可使用业务通道。
   authenticatedEvent = createAuthenticatedEvent()
-  const authenticated = await handlers.get('auth:login')(authenticatedEvent, { username: 'admin', password: UI_PASSWORD })
-  assert.equal(authenticated.ok, true)
-  assert.equal(authenticated.value.status, 'authenticated')
+  assert.deepEqual(await handlers.get('auth:get-state')(authenticatedEvent), { loginEnabled: false })
   for (let index = 1; index <= 101; index++) {
     const code = String(index).padStart(4, '0')
     const created = await handlers.get('goods:create')(authenticatedEvent, {
@@ -2043,12 +2067,244 @@ async function main() {
     await idle()
   })
 
+  await check('settings gear opens an accessible drawer and Escape restores trigger focus', async () => {
+    window.setContentSize(800, 500)
+    await delay(80)
+    await evaluate(() => {
+      const trigger = document.querySelector('[aria-label="打开全局设置"]')
+      trigger.focus()
+      trigger.click()
+    })
+    await waitFor(() => document.querySelector('.settings-drawer[open]'), 'settings drawer open')
+    assert.equal(await evaluate(() => document.querySelector('.settings-drawer').getAttribute('aria-labelledby')), 'settings-title')
+    assert.equal(await evaluate(() => document.querySelector('#settings-title').textContent), '全局设置')
+    assert.equal(await evaluate(() => document.querySelector('.settings-drawer').textContent.includes('账户与登录')), true)
+    assert.equal(await evaluate(() => document.querySelector('[role="switch"][aria-label="密码登录"]').getAttribute('aria-checked')), 'false')
+    const layout = await evaluate(() => {
+      const drawer = document.querySelector('.settings-drawer')
+      const body = document.querySelector('.settings-drawer-body')
+      const bounds = drawer.getBoundingClientRect()
+      return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom,
+        viewportWidth: innerWidth, viewportHeight: innerHeight, scrollable: body.scrollHeight >= body.clientHeight }
+    })
+    assert.ok(layout.left >= 0 && layout.right <= layout.viewportWidth && layout.top === 0 && layout.bottom <= layout.viewportHeight, JSON.stringify(layout))
+    assert.equal(layout.scrollable, true)
+    await screenshot('settings-drawer-800x500')
+    await shortcut('Escape', [])
+    await waitFor(() => !document.querySelector('.settings-drawer[open]'), 'settings drawer closed')
+    await waitFor(() => document.activeElement?.getAttribute('aria-label') === '打开全局设置', 'settings trigger focus restored')
+    window.setContentSize(1000, 700)
+    await delay(80)
+  })
+
+  await check('first login enablement validates and saves credentials inline without leaving the workspace', async () => {
+    // The earlier auth scenarios leave a configured account; reset only auth fixtures at the end of the suite.
+    databaseModule.getDatabase().exec('DELETE FROM auth_user; DELETE FROM app_settings;')
+    const reloaded = new Promise((done) => window.webContents.once('did-finish-load', done))
+    window.webContents.reload()
+    await reloaded
+    await idle()
+    await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
+    await waitFor(() => document.querySelector('.settings-drawer[open]'), 'settings ready for first enablement')
+    await waitFor(() => !!document.querySelector('[role="switch"][aria-label="密码登录"]'), 'settings snapshot loaded')
+    const missingCredentials = await evaluate(() => window.settingsApi.update({ auth: { loginEnabled: true } }))
+    assert.equal(missingCredentials.ok, false)
+    assert.equal(missingCredentials.error.code, 'CREDENTIALS_NOT_SET')
+    assert.equal(await evaluate(() => document.querySelector('[role="switch"][aria-label="密码登录"]').getAttribute('aria-checked')), 'false')
+    await evaluate(() => document.querySelector('[role="switch"][aria-label="密码登录"]').click())
+    await waitFor(() => !!document.querySelector('.settings-form'), 'first credential form')
+    assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="username"]').value), 'admin')
+    await setInput('.settings-form input[name="username"]', 'settings-admin')
+    await setInput('.settings-form input[name="password"]', '1234567')
+    await setInput('.settings-form input[name="confirmPassword"]', '1234567')
+    await click('保存并开启')
+    await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('密码长度应为 8–128 位'), 'short password validation')
+    await setInput('.settings-form input[name="password"]', UI_PASSWORD)
+    await setInput('.settings-form input[name="confirmPassword"]', 'different-password')
+    await click('保存并开启')
+    await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('两次输入的密码不一致'), 'password confirmation validation')
+    await setInput('.settings-form input[name="confirmPassword"]', UI_PASSWORD)
+    await click('保存并开启')
+    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'true', 'login enabled from settings')
+    await waitFor(() => !document.querySelector('.settings-form'), 'credential form closed after save')
+    assert.equal(await evaluate(() => document.querySelector('.settings-account').textContent.includes('settings-admin')), true)
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog-content')), true)
+    assert.equal(await evaluate(() => !!document.querySelector('.topbar-logout')), true)
+    const saved = await evaluate(() => window.settingsApi.get())
+    assert.equal(saved.ok, true)
+    assert.deepEqual(saved.value.auth, { loginEnabled: true, username: 'settings-admin', credentialConfigured: true })
+    assert.equal(await evaluate((password) => document.body.textContent.includes(password), UI_PASSWORD), false)
+    await screenshot('settings-login-enabled')
+  })
+
+  await check('enabled account credentials report current-password errors and support password or username-only updates', async () => {
+    const nextPassword = 'new-settings-password'
+    const primaryWindow = window
+    auxiliaryWindow = new BrowserWindow({
+      width: 1000, height: 700, show: false, useContentSize: true,
+      webPreferences: {
+        preload: resolve(__dirname, '../out/preload/index.js'),
+        partition: 'ims-catalog-ui',
+        contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false
+      }
+    })
+    auxiliaryWindow.webContents.on('console-message', (event) => {
+      if (event.level === 'error' && !event.message.includes('Simulated page failure')) rendererErrors.push(event.message)
+    })
+    await auxiliaryWindow.loadFile(resolve(__dirname, '../out/renderer/index.html'))
+    window = auxiliaryWindow
+    try {
+      await waitFor(() => !!document.querySelector('input[name="password"]'), 'second window requires login')
+      assert.equal(await evaluate(() => !!document.querySelector('[aria-label="打开全局设置"]')), false)
+      await loginWithPassword(UI_PASSWORD)
+      await waitFor(() => !!document.querySelector('.catalog-content'), 'second window signed in')
+    } finally {
+      window = primaryWindow
+    }
+
+    await click('修改用户名或密码')
+    await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('修改登录账户'), 'edit credential form')
+    assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="username"]').value), 'settings-admin')
+    await setInput('.settings-form input[name="username"]', 'renamed-admin')
+    await setInput('.settings-form input[name="currentPassword"]', 'wrong-current-password')
+    await setInput('.settings-form input[name="password"]', nextPassword)
+    await setInput('.settings-form input[name="confirmPassword"]', nextPassword)
+    await click('保存修改')
+    await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('当前密码错误'), 'current password field error')
+    assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="username"]').value), 'renamed-admin')
+    assert.equal(await evaluate(() => [...document.querySelectorAll('.settings-form input[type="password"]')].every((input) => input.value === '')), true)
+    await setInput('.settings-form input[name="currentPassword"]', UI_PASSWORD)
+    await setInput('.settings-form input[name="password"]', nextPassword)
+    await setInput('.settings-form input[name="confirmPassword"]', nextPassword)
+    await click('保存修改')
+    await waitFor(() => !document.querySelector('.settings-form'), 'password update saved')
+    await waitFor(() => document.querySelector('.settings-account')?.textContent.includes('renamed-admin'), 'updated username visible')
+    assert.deepEqual(await evaluate(() => window.authApi.getState()), { loginEnabled: true, username: 'renamed-admin', signedIn: true })
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog-content')), true)
+
+    await waitForOn(auxiliaryWindow, () => document.querySelector('.auth-error')?.textContent.includes('登录状态已失效'), 'other window session revoked')
+    assert.equal(await evaluateOn(auxiliaryWindow, () => !!document.querySelector('.catalog, .goods-table')), false)
+    assert.equal(await evaluateOn(auxiliaryWindow, () => document.querySelector('input[name="username"]').value), 'renamed-admin')
+    window = auxiliaryWindow
+    try {
+      await loginWithPassword(UI_PASSWORD)
+      await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('用户名或密码错误'), 'old password rejected after update')
+      await loginWithPassword(nextPassword)
+      await waitFor(() => !!document.querySelector('.catalog-content'), 'new password accepted in other window')
+    } finally {
+      window = primaryWindow
+    }
+
+    await click('修改用户名或密码')
+    await setInput('.settings-form input[name="username"]', 'final-admin')
+    await setInput('.settings-form input[name="currentPassword"]', nextPassword)
+    assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="password"]').value), '')
+    await click('保存修改')
+    await waitFor(() => !document.querySelector('.settings-form'), 'username-only update saved')
+    await waitFor(() => document.querySelector('.settings-account')?.textContent.includes('final-admin'), 'username-only result visible')
+    const saved = await evaluate(() => window.settingsApi.get())
+    assert.equal(saved.ok, true)
+    assert.equal(saved.value.auth.username, 'final-admin')
+    assert.equal(await evaluate((passwords) => passwords.some((password) => document.body.textContent.includes(password)), [UI_PASSWORD, nextPassword]), false)
+
+    await waitForOn(auxiliaryWindow, () => document.querySelector('.auth-error')?.textContent.includes('登录状态已失效'), 'username-only update revokes other window')
+    assert.equal(await evaluateOn(auxiliaryWindow, () => document.querySelector('input[name="username"]').value), 'final-admin')
+    window = auxiliaryWindow
+    try {
+      await loginWithPassword(nextPassword)
+      await waitFor(() => !!document.querySelector('.catalog-content'), 'username-only update preserves password')
+    } finally {
+      window = primaryWindow
+    }
+  })
+
+  await check('login switch confirms disabling and re-enables existing credentials without a credential form', async () => {
+    const nextPassword = 'new-settings-password'
+    const switchSelector = '[role="switch"][aria-label="密码登录"]'
+    await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
+    await waitFor(() => document.querySelector('.settings-confirm')?.textContent.includes('关闭后，任何能打开本应用的人都可以直接使用。'), 'disable confirmation')
+    assert.equal(await evaluate((selector) => document.querySelector(selector).getAttribute('aria-checked'), switchSelector), 'true')
+    await click('取消')
+    await waitFor(() => !document.querySelector('.settings-confirm'), 'disable confirmation canceled')
+    assert.equal(await evaluate((selector) => document.querySelector(selector).getAttribute('aria-checked'), switchSelector), 'true')
+
+    await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
+    await click('确认关闭')
+    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'false', 'login disabled')
+    await waitFor(() => !document.querySelector('.topbar-logout'), 'logout hidden after disabling')
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog-content')), true)
+    assert.equal(await evaluate(() => document.querySelector('.settings-account').textContent.includes('final-admin')), true)
+    await waitForOn(auxiliaryWindow, () => !!document.querySelector('.catalog-content'), 'other window restored to passwordless workspace')
+    assert.equal(await evaluateOn(auxiliaryWindow, () => !!document.querySelector('.topbar-logout')), false)
+    assert.deepEqual(await evaluateOn(auxiliaryWindow, () => window.authApi.getState()), { loginEnabled: false })
+    let saved = await evaluate(() => window.settingsApi.get())
+    assert.equal(saved.ok, true)
+    assert.deepEqual(saved.value.auth, { loginEnabled: false, username: 'final-admin', credentialConfigured: true })
+
+    await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
+    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'true', 'existing credentials re-enabled')
+    assert.equal(await evaluate(() => !!document.querySelector('.settings-form')), false)
+    assert.equal(await evaluate(() => !!document.querySelector('.topbar-logout')), true)
+    saved = await evaluate(() => window.settingsApi.get())
+    assert.equal(saved.ok, true)
+    assert.equal(saved.value.auth.loginEnabled, true)
+    await waitForOn(auxiliaryWindow, () => !!document.querySelector('input[name="password"]'), 'other window locked after re-enabling')
+    const primaryWindow = window
+    window = auxiliaryWindow
+    try {
+      await loginWithPassword(nextPassword)
+      await waitFor(() => !!document.querySelector('.catalog-content'), 'other window signed in before final disable')
+    } finally {
+      window = primaryWindow
+    }
+
+    await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
+    await click('确认关闭')
+    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'false', 'passwordless final state')
+    await waitForOn(auxiliaryWindow, () => !!document.querySelector('.catalog-content') && !document.querySelector('.topbar-logout'), 'all sessions cleared by final disable')
+  })
+
+  await check('passwordless mode allows credential recovery without the forgotten current password', async () => {
+    const recoveredPassword = 'recovered-settings-password'
+    await click('修改用户名或密码')
+    await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('修改登录账户'), 'passwordless recovery form')
+    assert.equal(await evaluate(() => !!document.querySelector('.settings-form input[name="currentPassword"]')), false)
+    await setInput('.settings-form input[name="username"]', 'recovered-admin')
+    await setInput('.settings-form input[name="password"]', recoveredPassword)
+    await setInput('.settings-form input[name="confirmPassword"]', recoveredPassword)
+    await click('保存修改')
+    await waitFor(() => !document.querySelector('.settings-form'), 'replacement credentials saved')
+    await waitFor(() => document.querySelector('.settings-account')?.textContent.includes('recovered-admin'), 'replacement username visible')
+
+    const switchSelector = '[role="switch"][aria-label="密码登录"]'
+    await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
+    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'true', 'replacement credentials enabled')
+    assert.equal(await evaluate(() => !!document.querySelector('.settings-form')), false)
+    await waitForOn(auxiliaryWindow, () => document.querySelector('input[name="username"]')?.value === 'recovered-admin', 'recovered username on login page')
+    const primaryWindow = window
+    window = auxiliaryWindow
+    try {
+      await loginWithPassword('new-settings-password')
+      await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('用户名或密码错误'), 'forgotten old password no longer works')
+      await loginWithPassword(recoveredPassword)
+      await waitFor(() => !!document.querySelector('.catalog-content'), 'replacement password accepted')
+    } finally {
+      window = primaryWindow
+    }
+
+    await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
+    await click('确认关闭')
+    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'false', 'passwordless after recovery check')
+    await waitForOn(auxiliaryWindow, () => !!document.querySelector('.catalog-content'), 'other window passwordless after recovery check')
+  })
+
   assert.deepEqual(rendererErrors, [])
   console.log(`PASS ${results.length} UI scenarios; screenshots: ${artifacts}`)
   await writeFile(join(artifacts, 'results.json'), JSON.stringify({ results, requests, expectedFailures, rendererErrors }, null, 2))
 }
 
 main().then(async () => {
+  if (auxiliaryWindow && !auxiliaryWindow.isDestroyed()) auxiliaryWindow.destroy()
   window?.destroy()
   databaseModule?.closeDatabase()
   await server?.close()
@@ -2062,6 +2318,7 @@ main().then(async () => {
     console.error(await geometry().catch(() => null))
     window.destroy()
   }
+  if (auxiliaryWindow && !auxiliaryWindow.isDestroyed()) auxiliaryWindow.destroy()
   databaseModule?.closeDatabase()
   await server?.close()
   if (directory) await rm(directory, { recursive: true, force: true })

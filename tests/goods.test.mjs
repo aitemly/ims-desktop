@@ -75,7 +75,7 @@ before(async () => {
           export const contextBridge = { exposeInMainWorld: (name, value) => globalThis.__imsGoodsTest.exposed.set(name, value) };
           export const net = { fetch: (url) => globalThis.__imsGoodsTest.fetchImage(url) };
           export const protocol = { handle: (scheme, handler) => globalThis.__imsGoodsTest.imageHandlers.set(scheme, handler) };
-          export const BrowserWindow = {};
+          export const BrowserWindow = { getAllWindows: () => [] };
           export const dialog = {};
           export const nativeImage = {};
         `
@@ -86,13 +86,17 @@ before(async () => {
   databaseModule = await server.ssrLoadModule('/src/main/database.ts')
   databaseModule.initializeDatabase()
   const authModule = await server.ssrLoadModule('/src/main/auth.ts')
-  authModule.registerAuthHandlers()
-  const login = await handlers.get('auth:login')(testEvent, { username: 'admin', password: '123456' })
-  assert.equal(login.value.status, 'password-change-required')
-  const changed = await handlers.get('auth:change-password')(testEvent, {
-    currentPassword: '123456', newPassword: 'goods-test-password', confirmPassword: 'goods-test-password'
+  const authService = new authModule.AuthService(databaseModule.getDatabase())
+  authModule.registerAuthHandlers(authService)
+  const settingsModule = await server.ssrLoadModule('/src/main/settings/index.ts')
+  settingsModule.registerSettingsHandlers(new settingsModule.SettingsService(databaseModule.getDatabase(), authService))
+  // 默认免登录：只设置凭据、不开启登录，业务通道无需会话即可调用
+  const credentials = await handlers.get('auth:set-credentials')(testEvent, {
+    username: 'admin', password: 'goods-test-password', confirmPassword: 'goods-test-password'
   })
-  assert.equal(changed.ok, true)
+  assert.equal(credentials.ok, true)
+  assert.equal(credentials.value.settings.auth.loginEnabled, false)
+  assert.equal(credentials.value.auth.loginEnabled, false)
   const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
   goodsModule.registerGoodsHandlers()
   const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
@@ -114,6 +118,20 @@ after(async () => {
 
 function call(channel, ...args) {
   return handlers.get(`goods:${channel}`)(testEvent, ...args)
+}
+
+const UI_PASSWORD = 'goods-test-password'
+
+/** 切换登录开关：默认免登录时无需会话；已开启但 testEvent 掉线时先登录 */
+async function setLoginEnabled(enabled) {
+  const update = () => handlers.get('settings:update')(testEvent, { auth: { loginEnabled: enabled } })
+  let result = await update()
+  if (!result.ok && result.error.code === 'UNAUTHENTICATED') {
+    await handlers.get('auth:login')(testEvent, { username: 'admin', password: UI_PASSWORD })
+    result = await update()
+  }
+  assert.equal(result.ok, true, JSON.stringify(result))
+  return result
 }
 
 function input(articleNumber, overrides = {}) {
@@ -152,8 +170,8 @@ test('version 2 data survives migration with zero defaults; migrations are repea
       INSERT INTO products VALUES (1, '旧货品', 'OLD-001', 'old.png', '2026-10-19', '2026-10-19');
       INSERT INTO product_skus VALUES (1, 1, 'OLD-SKU', '红色', '#FF0000', 0);
     `)
-    assert.equal(runMigrations(database), 12)
-    assert.equal(runMigrations(database), 12)
+    assert.equal(runMigrations(database), 14)
+    assert.equal(runMigrations(database), 14)
     const goods = database.prepare('SELECT * FROM goods').get()
     const color = database.prepare('SELECT * FROM goods_colors').get()
     assert.equal(goods.name, '旧货品')
@@ -199,8 +217,8 @@ test('version 3 upgrades preserve values, identifiers, constraints, foreign keys
     `)
     const previousGoods = database.prepare('SELECT * FROM products').get()
     const previousColor = database.prepare('SELECT * FROM product_skus').get()
-    assert.equal(runMigrations(database), 12)
-    assert.equal(runMigrations(database), 12)
+    assert.equal(runMigrations(database), 14)
+    assert.equal(runMigrations(database), 14)
     assert.deepEqual({ ...database.prepare('SELECT * FROM goods').get() }, { ...previousGoods, volume: 0, capacity: 0, carton_size: '' })
     const { product_id: legacyId, volume: removedVolume, ...previousColorFields } = previousColor
     assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId, image_file: null, color_hex_source: 'input', color_name_source: 'input' })
@@ -248,8 +266,8 @@ test('version 4 color migration preserves records, order, stock, code uniqueness
     `)
     const previousGoods = database.prepare('SELECT * FROM goods').get()
     const previousColors = database.prepare('SELECT * FROM goods_skus ORDER BY sort_order').all()
-    assert.equal(runMigrations(database), 12)
-    assert.equal(runMigrations(database), 12)
+    assert.equal(runMigrations(database), 14)
+    assert.equal(runMigrations(database), 14)
     assert.deepEqual({ ...database.prepare('SELECT * FROM goods').get() }, { ...previousGoods, volume: 0, capacity: 0, carton_size: '' })
     assert.deepEqual(
       database.prepare('SELECT * FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })),
@@ -291,31 +309,31 @@ test('version 5 color image migration keeps existing colors and defaults the new
         VALUES (1, 'EXISTING-COLOR', '原有颜色', '#28876C', 2, 11, 299, 0.002, 0.25);
     `)
     const previous = database.prepare('SELECT * FROM goods_colors').get()
-    assert.equal(runMigrations(database), 12)
-    assert.equal(runMigrations(database), 12)
+    assert.equal(runMigrations(database), 14)
+    assert.equal(runMigrations(database), 14)
     assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...withoutPackaging(previous), image_file: null, color_hex_source: 'input', color_name_source: 'input' })
   } finally {
     database.close()
   }
 })
 
-test('every goods and transfer IPC channel rejects unauthenticated and forced-password-change callers', async () => {
+test('every goods and transfer IPC channel rejects unauthenticated callers while login is enabled', async () => {
   const channels = [...handlers.keys()].filter((name) => name.startsWith('goods:') || name.startsWith('goods-transfer:'))
   assert.equal(channels.length, 14)
   const sender = new FakeSender(2)
   const event = { sender }
-  for (const channel of channels) {
-    await assert.rejects(async () => handlers.get(channel)(event, null), /UNAUTHENTICATED/, channel)
-  }
-  const login = await handlers.get('auth:login')(event, { username: 'admin', password: 'goods-test-password' })
-  assert.equal(login.ok, true)
-  databaseModule.getDatabase().prepare('UPDATE auth_user SET must_change_password = 1 WHERE id = 1').run()
+  // 默认免登录：任何窗口都能调用
+  assert.ok(Array.isArray(handlers.get('goods:list')(event)))
+  await setLoginEnabled(true)
   try {
     for (const channel of channels) {
-      await assert.rejects(async () => handlers.get(channel)(event, null), /PASSWORD_CHANGE_REQUIRED/, channel)
+      await assert.rejects(async () => handlers.get(channel)(event, null), /UNAUTHENTICATED/, channel)
     }
+    const login = await handlers.get('auth:login')(event, { username: 'admin', password: UI_PASSWORD })
+    assert.equal(login.ok, true)
+    assert.ok(Array.isArray(handlers.get('goods:list')(event)))
   } finally {
-    databaseModule.getDatabase().prepare('UPDATE auth_user SET must_change_password = 0 WHERE id = 1').run()
+    await setLoginEnabled(false)
     handlers.get('auth:logout')(event)
   }
 })
@@ -345,7 +363,7 @@ test('legacy images move to the goods directory and mixed directories remain rea
   await assert.rejects(access(join(goodsDirectory, saved)))
 })
 
-test('image protocol returns 401 before login and during forced password change', async () => {
+test('image protocol requires a session once password login is enabled', async () => {
   const images = await server.ssrLoadModule('/src/main/goods-images.ts')
   const fileName = '00000000-0000-4000-8000-000000000099.png'
   await mkdir(join(directory, 'goods-images'), { recursive: true })
@@ -353,22 +371,22 @@ test('image protocol returns 401 before login and during forced password change'
   images.handleGoodsImageProtocol()
   const request = () => imageHandlers.get('ims-image')({ url: images.goodsImageUrl(fileName) })
   try {
+    // 免登录：图片可读
+    assert.equal((await request()).status, 200)
+    await setLoginEnabled(true)
     handlers.get('auth:logout')(testEvent)
     assert.equal((await request()).status, 401)
-    await handlers.get('auth:login')(testEvent, { username: 'admin', password: 'goods-test-password' })
-    databaseModule.getDatabase().prepare('UPDATE auth_user SET must_change_password = 1 WHERE id = 1').run()
-    assert.equal((await request()).status, 401)
-    databaseModule.getDatabase().prepare('UPDATE auth_user SET must_change_password = 0 WHERE id = 1').run()
+    await handlers.get('auth:login')(testEvent, { username: 'admin', password: UI_PASSWORD })
     const allowed = await request()
     assert.equal(allowed.status, 200)
     assert.equal(await allowed.text(), 'protected-image')
     handlers.get('auth:logout')(testEvent)
     assert.equal((await request()).status, 401)
   } finally {
-    databaseModule.getDatabase().prepare('UPDATE auth_user SET must_change_password = 0 WHERE id = 1').run()
-    const session = handlers.get('auth:get-session')(testEvent)
-    if (session.status === 'unauthenticated') {
-      await handlers.get('auth:login')(testEvent, { username: 'admin', password: 'goods-test-password' })
+    await setLoginEnabled(false)
+    const state = handlers.get('auth:get-state')(testEvent)
+    if (state.loginEnabled && !state.signedIn) {
+      await handlers.get('auth:login')(testEvent, { username: 'admin', password: UI_PASSWORD })
     }
   }
 })
@@ -387,8 +405,8 @@ test('color provenance migration preserves existing black and custom values as m
       INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, image_file) VALUES
         (1, 'OLD-BLACK', '', '#000000', 0, 'kept.png'), (1, 'OLD-RED', '', '#FF0000', 1, NULL)`)
     const before = database.prepare('SELECT * FROM goods_colors ORDER BY id').all()
-    assert.equal(runMigrations(database), 12)
-    assert.equal(runMigrations(database), 12)
+    assert.equal(runMigrations(database), 14)
+    assert.equal(runMigrations(database), 14)
     assert.deepEqual(database.prepare('SELECT * FROM goods_colors ORDER BY id').all().map((row) => ({ ...row })), before.map((row) => ({ ...withoutPackaging(row), color_hex_source: 'input', color_name_source: 'auto' })))
     assert.throws(() => database.prepare("UPDATE goods_colors SET color_hex_source = 'invalid'").run())
   } finally { database.close() }
@@ -547,8 +565,8 @@ test('color name source migration preserves existing names and allows automatic 
     database.exec(`INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '', 'OLD-NAMES', '', '');
       INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order) VALUES
         (1, 'CUSTOM-NAME', '客户指定色', '#FF0000', 0), (1, 'EMPTY-NAME', '', '#000000', 1)`)
-    assert.equal(runMigrations(database), 12)
-    assert.equal(runMigrations(database), 12)
+    assert.equal(runMigrations(database), 14)
+    assert.equal(runMigrations(database), 14)
     assert.deepEqual(database.prepare('SELECT color_name, color_name_source FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })), [
       { color_name: '客户指定色', color_name_source: 'input' }, { color_name: '', color_name_source: 'auto' }
     ])
@@ -572,8 +590,8 @@ test('measurement migration rounds goods and color values to four decimal places
       INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, volume, weight)
         VALUES (1, 'OLD-COLOR', '', '#000000', 0, 3.45678, 4.56789);
     `)
-    assert.equal(runMigrations(database), 12)
-    assert.equal(runMigrations(database), 12)
+    assert.equal(runMigrations(database), 14)
+    assert.equal(runMigrations(database), 14)
     assert.deepEqual({ ...database.prepare('SELECT volume, weight FROM goods').get() }, { volume: 0, weight: 2.3457 })
     assert.deepEqual({ ...database.prepare('SELECT weight FROM goods_colors').get() }, { weight: 4.5679 })
   } finally { database.close() }
@@ -732,11 +750,12 @@ test('color thumbnails appear in the form and both views; plain colors keep thei
 
 test('preload and IPC expose the goods API and mutation results', async () => {
   assert.deepEqual([...handlers.keys()], [
-    'auth:get-session', 'auth:login', 'auth:change-password', 'auth:logout',
+    'auth:get-state', 'auth:login', 'auth:logout', 'auth:set-credentials',
+    'settings:get', 'settings:update',
     'goods:list', 'goods:list-page', 'goods:list-carton-sizes', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:remove-many', 'goods:undo',
     'goods-transfer:prepare-export', 'goods-transfer:save-export', 'goods-transfer:import-template', 'goods-transfer:preview-import', 'goods-transfer:confirm-import'
   ])
-  assert.deepEqual([...exposed.keys()], ['runtime', 'authApi', 'goodsApi', 'goodsTransferApi'])
+  assert.deepEqual([...exposed.keys()], ['runtime', 'authApi', 'goodsApi', 'goodsTransferApi', 'settingsApi'])
   const api = exposed.get('goodsApi')
   const created = await api.create(input('BRIDGE'))
   assert.equal(created.ok, true)
@@ -2119,8 +2138,8 @@ test('version 10 packaging migration converts cubic meters once and removes colo
       INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, stock, carton_size, volume, weight)
       VALUES (1, 'PACKAGING-MIGRATION-A', '红色', '#FF0000', 0, 13, '10*20*30', 6000, 12);`)
     const color = database.prepare('SELECT * FROM goods_colors').get()
-    assert.equal(runMigrations(database), 12)
-    assert.equal(runMigrations(database), 12)
+    assert.equal(runMigrations(database), 14)
+    assert.equal(runMigrations(database), 14)
     const goods = database.prepare('SELECT * FROM goods').get()
     assert.equal(goods.volume, 0.2442)
     assert.equal(goods.capacity, 0)

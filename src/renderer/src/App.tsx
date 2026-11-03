@@ -12,7 +12,9 @@ import { ImageViewerHost } from './components/ImageViewer'
 import { GoodsExportDialog } from './components/GoodsExportDialog'
 import { GoodsImportDialog } from './components/GoodsImportDialog'
 import { useOverlayScrollbar } from './components/useOverlayScrollbar'
-import { AuthGate } from './components/AuthGate'
+import { AuthGate, useAuthState } from './components/AuthGate'
+import { SettingsProvider, useSettingsPanel } from './components/settings/SettingsProvider'
+import { SettingsDrawer } from './components/settings/SettingsDrawer'
 
 type ViewMode = 'table' | 'grid'
 type Editing = { goods: Goods | null } | null
@@ -32,7 +34,9 @@ function sameSort(a: GoodsSort | null, b: GoodsSort | null): boolean {
   return (a?.field ?? null) === (b?.field ?? null) && (a?.order ?? null) === (b?.order ?? null)
 }
 
-function GoodsWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
+function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) {
+  const { auth } = useAuthState()
+  const settingsPanel = useSettingsPanel()
   const [query, setQuery] = useState<CatalogQuery>({ keyword: '', viewMode: 'table', page: 1, pageSize: 10, revision: 0, sort: null })
   const [loggingOut, setLoggingOut] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
@@ -296,9 +300,14 @@ function GoodsWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
           </div>
           <div className="topbar-actions">
             <span className="local-badge"><i className="status-dot" /> 本地模式</span>
-            <button type="button" className="button topbar-logout" disabled={loggingOut} onClick={() => void handleLogout()}>
-              {loggingOut ? '正在退出…' : '退出登录'}
+            <button type="button" className="icon-button settings-trigger" aria-label="打开全局设置" aria-expanded={settingsPanel.isOpen} onClick={settingsPanel.open}>
+              <Icon name="settings" />
             </button>
+            {auth.loginEnabled && (
+              <button type="button" className="button topbar-logout" disabled={loggingOut} onClick={() => void handleLogout()}>
+                {loggingOut ? '正在退出…' : '退出登录'}
+              </button>
+            )}
           </div>
         </header>
 
@@ -488,8 +497,13 @@ function GoodsWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
         </div>
       )}
       <ImageViewerHost />
+      <SettingsDrawer open={settingsPanel.isOpen} onClose={settingsPanel.close} />
     </div>
   )
+}
+
+function GoodsWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
+  return <SettingsProvider><GoodsWorkspaceContent onLogout={onLogout} /></SettingsProvider>
 }
 
 function App() {

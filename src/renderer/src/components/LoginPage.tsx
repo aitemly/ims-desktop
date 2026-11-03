@@ -1,15 +1,17 @@
 import { useRef, useState, type FormEvent } from 'react'
-import type { LoginSession } from '../../../shared/auth'
+import type { AuthState } from '../../../shared/auth'
 import { APP_DISPLAY_NAME } from '../../../shared/app-info'
 import { Icon } from './Icon'
 
 interface LoginPageProps {
-  onSession: (session: LoginSession) => void
+  /** 已配置的用户名，来自 AuthState.username，用于预填 */
+  username: string
+  onState: (state: AuthState) => void
   notice?: string | null
 }
 
-export function LoginPage({ onSession, notice = null }: LoginPageProps) {
-  const [username, setUsername] = useState('admin')
+export function LoginPage({ username: initialUsername, onState, notice = null }: LoginPageProps) {
+  const [username, setUsername] = useState(initialUsername)
   const [password, setPassword] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -28,7 +30,7 @@ export function LoginPage({ onSession, notice = null }: LoginPageProps) {
       const result = await window.authApi.login({ username, password })
       if (result.ok) {
         setPassword('')
-        onSession(result.value)
+        onState(result.value)
         return
       }
       setPassword('')

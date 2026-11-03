@@ -1,0 +1,107 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import type { ApiResult } from '../../../../shared/api'
+import type { SetCredentialsRequest } from '../../../../shared/auth'
+import type { AppSettings, SettingsMutation, SettingsPatch } from '../../../../shared/settings'
+import { useAuthState } from '../AuthGate'
+
+interface SettingsContextValue {
+  settings: AppSettings | null
+  loading: boolean
+  loadError: string | null
+  refresh(): Promise<void>
+  update(patch: SettingsPatch): Promise<ApiResult<SettingsMutation>>
+  setCredentials(input: SetCredentialsRequest): Promise<ApiResult<SettingsMutation>>
+}
+
+interface SettingsPanelContextValue {
+  isOpen: boolean
+  open(): void
+  close(): void
+}
+
+const SettingsContext = createContext<SettingsContextValue | null>(null)
+const SettingsPanelContext = createContext<SettingsPanelContextValue | null>(null)
+
+export function useSettings(): SettingsContextValue {
+  const value = useContext(SettingsContext)
+  if (!value) throw new Error('useSettings must be used inside SettingsProvider')
+  return value
+}
+
+export function useSettingsPanel(): SettingsPanelContextValue {
+  const value = useContext(SettingsPanelContext)
+  if (!value) throw new Error('useSettingsPanel must be used inside SettingsProvider')
+  return value
+}
+
+export function SettingsProvider({ children }: { children: ReactNode }) {
+  const [settings, setSettings] = useState<AppSettings | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [isOpen, setIsOpen] = useState(false)
+  const queryRevision = useRef(0)
+
+  const refresh = useCallback(async () => {
+    const revision = ++queryRevision.current
+    setLoading(true)
+    setLoadError(null)
+    try {
+      const result = await window.settingsApi.get()
+      if (queryRevision.current !== revision) return
+      if (result.ok) setSettings(result.value)
+      else setLoadError(result.error.message)
+    } catch (cause) {
+      if (queryRevision.current !== revision) return
+      console.error('Failed to load settings:', cause)
+      setLoadError('加载设置失败，请重试')
+    } finally {
+      if (queryRevision.current === revision) setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    const unsubscribe = window.settingsApi.onChanged((next) => {
+      // 推送可能早于首次查询返回，旧查询不能覆盖新快照。
+      queryRevision.current += 1
+      setSettings(next)
+      setLoading(false)
+      setLoadError(null)
+    })
+    void refresh()
+    return () => {
+      queryRevision.current += 1
+      unsubscribe()
+    }
+  }, [refresh])
+
+  const open = useCallback(() => setIsOpen(true), [])
+  const close = useCallback(() => setIsOpen(false), [])
+  const { applyState } = useAuthState()
+  const update = useCallback(async (patch: SettingsPatch) => {
+    const result = await window.settingsApi.update(patch)
+    if (result.ok) {
+      setSettings(result.value.settings)
+      applyState(result.value.auth)
+    } else if (result.error.code === 'UNAUTHENTICATED') {
+      close()
+    }
+    return result
+  }, [applyState, close])
+  const setCredentials = useCallback(async (input: SetCredentialsRequest) => {
+    const result = await window.authApi.setCredentials(input)
+    if (result.ok) {
+      setSettings(result.value.settings)
+      applyState(result.value.auth)
+    } else if (result.error.code === 'UNAUTHENTICATED') {
+      close()
+    }
+    return result
+  }, [applyState, close])
+  return (
+    <SettingsContext.Provider value={{ settings, loading, loadError, refresh, update, setCredentials }}>
+      <SettingsPanelContext.Provider value={{ isOpen, open, close }}>
+        {children}
+      </SettingsPanelContext.Provider>
+    </SettingsContext.Provider>
+  )
+}
