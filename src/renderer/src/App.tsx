@@ -300,14 +300,14 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
           </div>
           <div className="topbar-actions">
             <span className="local-badge"><i className="status-dot" /> 本地模式</span>
-            <button type="button" className="icon-button settings-trigger" aria-label="打开全局设置" aria-expanded={settingsPanel.isOpen} onClick={settingsPanel.open}>
-              <Icon name="settings" />
-            </button>
             {auth.loginEnabled && (
               <button type="button" className="button topbar-logout" disabled={loggingOut} onClick={() => void handleLogout()}>
                 {loggingOut ? '正在退出…' : '退出登录'}
               </button>
             )}
+            <button type="button" className="icon-button settings-trigger" aria-label="打开全局设置" aria-expanded={settingsPanel.isOpen} onClick={settingsPanel.open}>
+              <Icon name="settings" />
+            </button>
           </div>
         </header>
 
