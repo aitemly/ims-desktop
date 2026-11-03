@@ -155,6 +155,9 @@ export function AccountLoginSection() {
 
   return (
     <>
+      {auth.loginEnabled && formMode === null && (
+        <button type="button" className="link-button settings-inline-action" onClick={() => openForm('edit')}>修改密码</button>
+      )}
       <div className="settings-row">
         <div className="settings-row-text">
           <strong>密码登录</strong>
@@ -188,12 +191,9 @@ export function AccountLoginSection() {
           </div>
         </form>
       )}
-      {auth.credentialConfigured && formMode === null && (
-        <button type="button" className="link-button settings-inline-action" onClick={() => openForm('edit')}>修改用户名或密码</button>
-      )}
       {formMode !== null && (
         <form className="settings-form" noValidate onSubmit={(event) => void saveCredentials(event)}>
-          <h4>{formMode === 'enable' ? '设置登录账户' : '修改登录账户'}</h4>
+          <h4>{formMode === 'enable' ? '设置登录账户' : '修改密码'}</h4>
           {formError && <p className="settings-form-error" role="alert">{formError}</p>}
           {formMode === 'edit' && auth.loginEnabled && (
             <label className="settings-field">当前密码
@@ -204,7 +204,7 @@ export function AccountLoginSection() {
             </label>
           )}
           <label className="settings-field">用户名
-            <input name="username" {...credentialAutoComplete.username} value={username} disabled={busy}
+            <input name="username" {...credentialAutoComplete.username} value={username} disabled={busy} readOnly={formMode === 'edit'}
               aria-invalid={!!errors.username} aria-describedby={errors.username ? 'settings-username-error' : undefined}
               onChange={(event) => { setUsername(event.target.value); clearFieldError('username') }} />
             {errors.username && <span className="settings-field-error" id="settings-username-error" role="alert">{errors.username}</span>}
