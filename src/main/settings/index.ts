@@ -34,7 +34,7 @@ export class SettingsService {
     if (disablesLogin && this.auth.isLoginEnabled()) {
       return {
         ok: false,
-        error: { code: 'INVALID_INPUT', message: '请输入当前密码', path: 'currentPassword' }
+        error: { code: 'INVALID_INPUT', message: '请输入当前密码', path: 'auth.loginEnabled' }
       }
     }
 

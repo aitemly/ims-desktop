@@ -70,7 +70,7 @@
 | **D7** | 会话模型从三态 `AuthSession` 改为 `AuthState`（含 `loginEnabled` 与 `signedIn`） | 认证门的判断条件变成「是否开启登录 + 是否已登录」，不再需要 `password-change-required` | 保留三态并在外层再叠一个开关（渲染层要处理 6 种组合） |
 | **D8** | 守卫改为**策略式**：`loginEnabled=false` 一律放行；`true` 时必须已认证 | 免登录模式就是「不设防」，把判断收在一处，避免 9+5 个通道各写一遍 | 每个 handler 自己判断；或保留恒定认证再在前端跳过 |
 | **D9** | 开启登录必须**原子地同时具备凭据并为当前窗口建立会话**；关闭登录清空所有会话 | 避免「刚开启就被踢到登录页」；避免出现 `loginEnabled=true` 但无凭据的中间态 | 两步式（先存凭据再开开关）会产生瞬时不一致与二次登录 |
-| **D10** | 凭据更新：`loginEnabled=true` 必须已认证且校验 `currentPassword`；`loginEnabled=false` 不要求旧密码 | 关闭登录时应用本就完全开放，旧密码校验没有安全收益，却会造成「忘记密码后无法重置」的死锁 | 任何时候都要求旧密码（忘记密码 + 关闭登录时只能改库） |
+| **D10** | 凭据更新：`loginEnabled=true` 必须已认证且校验 `currentPassword`；**关闭登录**也必须校验 `currentPassword` 并删除 `auth_user` 行（`auth:disable-login`） | 关闭登录是破坏性操作（删除凭据），要求当前密码确认防止误被他人一键清除；开启登录则 `auth:set-credentials` 必须新密码（不再允许 `settings:update` 直接 `loginEnabled: true`） | 关闭登录不要求旧密码（原 D10）；任何时候都要求旧密码（忘记密码 + 关闭登录时只能改改） |
 | **D11** | `settings:update` 全量校验 → 单事务写入 → 提交后推送完整快照；不做乐观锁；凭据路径用 `password_version` 做并发校验 | 单进程单窗口，字段级 UPSERT 已避免覆盖；凭据写入是异步 scrypt，必须防交错 | 全量 PUT 替换（易清空未知字段）；引入 `revision` 乐观锁（复杂度无对应收益） |
 | **D12** | 抽屉用原生 `<dialog>` + `showModal()` 实现右侧面板；区块由前端数组注册表驱动；齿轮在顶栏常驻，**登录页不显示** | 复用已有 `dialog` 语义（焦点陷阱、Esc、inert 背景）；登录页显示入口等于绕过鉴权直接改设置 | 自研遮罩 + 手动焦点陷阱；在登录页暴露只读设置入口 |
 | **D13** | 升级策略：迁移 14 丢弃「从未个性化」的种子凭据；已个性化账号保留凭据并置 `loginEnabled=true` | 已设置过密码的用户不应被静默降级为免登录；从未改过默认密码的用户本来就没享受保护，去掉摩擦并顺带消除已知默认密码 | 全量置 `false`（对已设密码用户是安全降级）；全量置 `true`（新用户仍被登录拦住，违背需求） |
@@ -367,6 +367,7 @@ export const AUTH_CHANNELS = {
   login: 'auth:login',
   logout: 'auth:logout',
   setCredentials: 'auth:set-credentials',
+  disableLogin: 'auth:disable-login',
   stateChanged: 'auth:state-changed'
 } as const
 
@@ -391,11 +392,16 @@ export interface SetCredentialsRequest {
   enableLogin?: boolean
 }
 
+export interface DisableLoginRequest {
+  currentPassword: string
+}
+
 export interface AuthBridge {
   getState(): Promise<AuthState>
   login(input: LoginRequest): Promise<ApiResult<AuthState>>
   logout(): Promise<AuthState>
   setCredentials(input: SetCredentialsRequest): Promise<ApiResult<SettingsMutation>>
+  disableLogin(input: DisableLoginRequest): Promise<ApiResult<SettingsMutation>>
   onStateChanged(listener: (state: AuthState) => void): () => void
 }
 ```
@@ -452,10 +458,9 @@ export interface AuthBridge {
 | 写 `auth.username` / `auth.credentialConfigured` | `READ_ONLY_FIELD`，`path: "auth.username"` |
 | `loginEnabled` 非布尔 | `INVALID_INPUT`，`path: "auth.loginEnabled"` |
 | `loginEnabled: true` 但 `credentialConfigured = false` | `CREDENTIALS_NOT_SET`，message `请先设置登录用户名和密码`，`path: "auth.loginEnabled"` |
+| `loginEnabled: true`（当前免登录） | `INVALID_INPUT`，message `开启密码登录前请重新设置新密码`，`path: "auth.loginEnabled"`（必须通过auth:set-credentials` + `enableLogin: true` 代替） |
+| `loginEnabled: false`（当前已开启登录） | `INVALID_INPUT`，message `请输入当前密码`，`path: "auth.loginEnabled"`（走 `auth:disable-login` 代替） |
 | 一次 patch 多个字段，其中一个非法 | 全部不生效（先校验后写入） |
-| `loginEnabled: false` | 关闭登录：清空全部会话，推送事件；返回 `auth: { loginEnabled: false }` |
-| `loginEnabled: true`（已有凭据，当前免登录） | 开启登录并**为当前窗口建立会话**（`signedIn: true`），避免「刚开启就被登出」 |
-| `loginEnabled: true`（已是 true） | 幂等，无会话变化 |
 
 ### 5.5 `auth:set-credentials`
 
@@ -484,7 +489,7 @@ export interface AuthBridge {
    - `currentPassword` 必填，缺失 → `INVALID_INPUT`（`path: "currentPassword"`）；
    - 校验失败 → `INVALID_CREDENTIALS`，message `当前密码错误`，`path: "currentPassword"`，**不注销当前会话**；
    - 仅在提交了新密码、且新密码与 `currentPassword` 相同时 → `PASSWORD_UNCHANGED`，`path: "password"`（只改用户名不受此限制）。
-6. `loginEnabled === false` 时：不要求 `currentPassword`（理由见 D10），传了也忽略。
+6. `loginEnabled === false` 时：不要求 `currentPassword`，传了也忽略。但从免登录开启时必须提供新密码（`enableLogin === true && password === undefined` → `INVALID_INPUT`，`path: "password"`），不能静静重设凭据而非静用历史。
 7. `enableLogin === true`：同一次事务内同时把 `auth.loginEnabled` 置为 `true`，并为当前窗口建立会话；`enableLogin` 缺省为 `false`。写入时把存储值规范化为「本次操作后的有效值」：原有效值 `true` 且未显式关闭 → 仍写 `true`；否则写 `enableLogin ?? false`。避免「只改密码」意外把已开启的登录关掉。
 8. 成功写入：若有新密码则重新生成随机盐与 scrypt 哈希；`password_version = password_version + 1`（改用户名或改密码都递增，保证其他窗口会话失效）；`updated_at = now`；撤销**其他**窗口会话；当前窗口若原本已认证，则用新版本重建会话，否则保持未登录（`enableLogin: true` 时除外）。
 9. 若用户名与密码都未实际变化：不写 `auth_user`、不递增版本；仍按第 7 条处理 `enableLogin` 与 `loginEnabled` 写入，并返回当前快照（幂等）。
@@ -504,6 +509,37 @@ export interface AuthBridge {
 | 同一凭据被并发修改（版本冲突） | `UNAUTHENTICATED`（message `登录状态已失效，请重新登录`） | — |
 
 并发要求：`await hashPassword()` **必须在事务之外**完成；随后 `BEGIN IMMEDIATE` → 重读 `auth_user` → 比对进入时的 `password_version` → `UPDATE ... WHERE id = 1 AND password_version = ?` → `COMMIT`；服务内用串行队列（Promise 链）串行化所有凭据写操作，禁止用旧快照覆盖新版本。
+
+### 5.5b `auth:disable-login`
+
+请求：
+
+```json
+{ "currentPassword": "<当前密码>" }
+```
+
+成功响应：`SettingsMutation`（`loginEnabled: false`，`username: null`，`credentialConfigured: false`）。
+
+规则：
+
+1. `loginEnabled === false` 时返回 `LOGIN_DISABLED`（message `密码登录未开启`）。
+2. 必须已认证（`settingsAccessFailure`），否则 `UNAUTHENTICATED`。
+3. `currentPassword` 必填，缺失或空INVALID_INPUT`，`path: "currentPassword"`。
+4. 校验失败 → `INVALID_CREDENTIALS`，message `当前密码错误`，`path: "currentPassword"`。
+5. 同一 `BEGIN IMMEDIATE` 事务内：写 `app_settings.loginEnabled` 置 `false`；`DELETE FROM auth_user WHERE id = 1 AND password_version = ?`（乐观锁，版本变化则 ROLLBACK）；`COMMIT`。
+6. 事务成功后：清空全部会话（`clearSessions()`）；推送 `settings:changed` → `auth:state-changed`。
+
+错误码映射：
+
+| 场景 | code | path |
+|---|---|---|
+| 登录未开启 | `LOGIN_DISABLED` | — |
+| 未会话 | `UNAUTHENTICATED` | — |
+| 缺 `currentPassword` | `INVALID_INPUT` | `currentPassword` |
+| `currentPassword` 错误 | `INVALID_CREDENTIALS` | `currentPassword` |
+| 同一凭据被并发修改（版本冲突） | `UNAUTHENTICATED`（message `登录状态已失效，请重新登录`） | — |
+
+并发要求：与 `auth:set-credentials` 共享 `credentialQueue` 串行队列，确保不与凭据写交错。
 
 ### 5.6 `auth:login`
 
@@ -729,8 +765,8 @@ interface SettingsContextValue {
 #### 6.5.2 交互流程
 
 1. **开启（首次，无凭据）**：点击开关 → 就地展开内联表单（用户名预填 `admin`、密码、确认密码，三者必填）→「保存并开启」→ `setCredentials({ username, password, confirmPassword, enableLogin: true })` → 成功后开关为开、表单收起、显示 `已开启密码登录`。
-2. **开启（已有凭据）**：点击开关 → `update({ auth: { loginEnabled: true } })` → 成功即开（**无需再次输入密码**：开启前应用本就完全开放，再验证一次不增加安全性，却会造成「忘记旧密码就无法重新启用」的死锁）。
-3. **关闭**：点击开关 → 就地展开确认条「关闭后，任何能打开本应用的人都可以直接使用。」→「确认关闭」→ `update({ auth: { loginEnabled: false } })`；取消则复原开关。
+2. **开启（已有凭据）**：点击开关 → 就地展开内联表单（用户名只读、密码、确认密码必填）→「保存并开启」→ `setCredentials({ username, password, confirmPassword, enableLogin: true })` → 成功后开关为开、表单收起、显示 `已开启密码登录`。**必须重设密码**：不再允许 `settings:update` 直接 `loginEnabled: true`，必须通过避免静旧密码重新启用」的安全隐患。
+3. **关闭**：点击开关 → 就地展开确认条「关闭后将删除当前登录账户与密码，任何能打开本应用的人都可以直接使用。」+ 当前密码输入框 →「确认关闭」→ `disableLogin({ currentPassword })`；取消则复原开关。成功后显示 `已关闭密码登录，并删除登录账户与密码`。
 4. **修改凭据（已开启）**：展开表单（当前密码必填 + 用户名 + 新密码 + 确认密码；新密码留空表示只改用户名）→「保存修改」→ `setCredentials({ currentPassword, username, password?, confirmPassword? })`。
 5. **修改凭据（未开启）**：表单无当前密码字段；新密码留空表示只改用户名；保存后提示「已保存，下次开启登录时生效」。
 6. 所有提交：按钮进入 `disabled` + `aria-busy`；成功后清空所有密码框；失败保留用户名、清空密码。
@@ -804,9 +840,9 @@ interface SettingsContextValue {
 | 全新安装首次启动 | 无登录页、无强制改密页，直接工作区；齿轮可见 |
 | 未设置凭据就尝试 `loginEnabled: true` | `CREDENTIALS_NOT_SET`，开关回到关 |
 | 开启登录的那一次请求 | 当前窗口保持在工作区（`signedIn: true`），不闪登录页 |
-| 已有凭据时重新开启登录 | 直接生效，不要求再次输入密码（见 6.5.2 第 2 条） |
+| 已有凭据时重新开启登录 | 必须重设密码（见 6.5.2 第 2 条）；`settings:update` 直接 `loginEnabled: true` 被拦截返回 `INVALID_INPUT` |
 | 开启后重启应用 | 显示登录页；用户名已预填；密码错误统一报错；正确则进入 |
-| 关闭登录 | 立即免登录；所有会话清空；退出按钮消失 |
+| 关闭登录 | 必须当前密码后关闭，立即免登录；`auth_user` 行被删除；全部会话清空；退出按钮消失 |
 | 关闭后忘记密码 | 可在设置中直接设置新凭据，再开启 |
 | 修改密码 | 旧密码立刻失效；当前窗口保持登录；其他窗口被登出 |
 | 会话被撤销（如另一窗口改密） | 守卫推送 `auth:state-changed`，AuthGate 切到登录页，工作区卸载 |
@@ -970,7 +1006,7 @@ pnpm run build
 | 现有 UI 测试大量依赖强制登录 | 测试重写工作量大 | 先在免登录默认态跑通旧用例，再补登录场景 |
 | 已设置密码的用户升级后仍被要求登录 | 与「默认免登录」的直觉不符 | 发布说明写明；设置面板一键关闭 |
 | 免登录模式被误认为「有安全保护」 | 用户误判 | README 与设置面板文案明确「当前无需登录」；威胁模型写进文档 |
-| 忘记密码且登录开启 | 无法进入应用 | 文档给出恢复备份路径；关闭登录后可直接重设（D10） |
+| 忘记密码且登录开启 | 无法进入应用 | 文档给出恢复备份路径；关闭登录需要当前密码确认（D10） |
 
 **未决项（已有默认结论，产品可推翻）**：
 

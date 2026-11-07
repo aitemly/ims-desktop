@@ -13,7 +13,7 @@ const credentialAutoComplete = {
 type FormMode = 'enable' | 'edit' | null
 
 export function AccountLoginSection() {
-  const { settings, update, setCredentials, disableLogin } = useSettings()
+  const { settings, setCredentials, disableLogin } = useSettings()
   const [formMode, setFormMode] = useState<FormMode>(null)
   const [confirmingDisable, setConfirmingDisable] = useState(false)
   const [username, setUsername] = useState('admin')
@@ -57,26 +57,6 @@ export function AccountLoginSection() {
       setConfirmingDisable(true)
     } else {
       openForm('enable')
-    }
-  }
-
-  async function changeLoginEnabled(loginEnabled: boolean) {
-    if (busy) return
-    setBusy(true)
-    setActionError(null)
-    try {
-      const result = await update({ auth: { loginEnabled } })
-      if (result.ok) {
-        setConfirmingDisable(false)
-        setNotice(loginEnabled ? '已开启密码登录' : '已关闭密码登录')
-      } else {
-        setActionError(result.error.message)
-      }
-    } catch (cause) {
-      console.error('Failed to update login setting:', cause)
-      setActionError('操作失败，请重试')
-    } finally {
-      setBusy(false)
     }
   }
 

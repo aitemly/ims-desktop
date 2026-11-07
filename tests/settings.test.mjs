@@ -655,7 +655,7 @@ test('settings:update cannot bypass password confirmation when disabling login',
     const result = env.update(sender, { auth: { loginEnabled: false } })
     assert.deepEqual(result, {
       ok: false,
-      error: { code: 'INVALID_INPUT', message: '请输入当前密码', path: 'currentPassword' }
+      error: { code: 'INVALID_INPUT', message: '请输入当前密码', path: 'auth.loginEnabled' }
     })
     assert.deepEqual({ ...env.database.prepare('SELECT * FROM auth_user').get() }, before.account)
     assert.deepEqual(readSettings(env.database), before.settings)
