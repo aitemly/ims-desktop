@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AuthState } from '../../../shared/auth'
 import { Icon } from './Icon'
 import { LoginPage } from './LoginPage'
@@ -87,14 +87,20 @@ export function AuthGate({ children }: AuthGateProps) {
     }
   }, [applyState])
 
+  // 认证态确定后才有意义，这里固定住引用避免下游 useEffect 反复触发
+  const contextValue = useMemo<AuthStateContextValue>(
+    () => ({ auth: auth as AuthState, applyState }),
+    [auth, applyState]
+  )
+
   if (auth === null) {
     if (startupError) {
       return (
         <main className="auth-page">
-          <section className="auth-card auth-status-card" aria-labelledby="session-error-title" role="alert">
+          <section className="auth-card auth-status-card" aria-labelledby="session-error-title">
             <span className="empty-icon"><Icon name="alert" /></span>
             <h1 id="session-error-title">无法确认登录状态</h1>
-            <p>请检查应用状态后重试。货品工作区将保持锁定。</p>
+            <p role="alert">请检查应用状态后重试。货品工作区将保持锁定。</p>
             <button type="button" className="button primary" onClick={() => { setStartupError(false); setRetryRevision((value) => value + 1) }}>
               重新检查
             </button>
@@ -104,10 +110,12 @@ export function AuthGate({ children }: AuthGateProps) {
     }
     return (
       <main className="auth-page">
-        <div className="auth-loading" role="status">
-          <span className="loading-spinner" aria-hidden="true" />
-          <p>正在确认登录状态…</p>
-        </div>
+        <section className="auth-card auth-status-card">
+          <div className="auth-loading" role="status">
+            <span className="loading-spinner" aria-hidden="true" />
+            <p>正在确认登录状态…</p>
+          </div>
+        </section>
       </main>
     )
   }
@@ -117,7 +125,7 @@ export function AuthGate({ children }: AuthGateProps) {
   }
 
   return (
-    <AuthStateContext.Provider value={{ auth, applyState }}>
+    <AuthStateContext.Provider value={contextValue}>
       {children(logout)}
     </AuthStateContext.Provider>
   )

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiResult } from '../../../../shared/api'
 import type { DisableLoginRequest, SetCredentialsRequest } from '../../../../shared/auth'
 import type { AppSettings, SettingsMutation, SettingsPatch } from '../../../../shared/settings'
@@ -108,9 +108,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     }
     return result
   }, [applyState, close])
+  const contextValue = useMemo<SettingsContextValue>(() => ({
+    settings, loading, loadError, refresh, update, setCredentials, disableLogin
+  }), [settings, loading, loadError, refresh, update, setCredentials, disableLogin])
+  const panelContextValue = useMemo<SettingsPanelContextValue>(() => ({ isOpen, open, close }), [isOpen, open, close])
   return (
-    <SettingsContext.Provider value={{ settings, loading, loadError, refresh, update, setCredentials, disableLogin }}>
-      <SettingsPanelContext.Provider value={{ isOpen, open, close }}>
+    <SettingsContext.Provider value={contextValue}>
+      <SettingsPanelContext.Provider value={panelContextValue}>
         {children}
       </SettingsPanelContext.Provider>
     </SettingsContext.Provider>

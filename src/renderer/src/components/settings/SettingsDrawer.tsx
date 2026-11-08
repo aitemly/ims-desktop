@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../Icon'
 import { useAuthState } from '../AuthGate'
 import { SETTINGS_SECTIONS } from './registry'
@@ -14,10 +14,9 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
   const { settings, loading, loadError, refresh } = useSettings()
   const { auth } = useAuthState()
   const [activeSection, setActiveSection] = useState('account')
-  const sections = settings === null ? [] : SETTINGS_SECTIONS
+  const sections = useMemo(() => settings === null ? [] : SETTINGS_SECTIONS
     .filter((section) => section.visible?.({ settings, auth }) ?? true)
-    .slice()
-    .sort((a, b) => a.order - b.order)
+    .sort((a, b) => a.order - b.order), [settings, auth])
 
   useEffect(() => {
     const dialog = ref.current
@@ -35,8 +34,8 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
   return (
     <dialog
       ref={ref}
+      id="settings-drawer"
       className="settings-drawer"
-      role="dialog"
       aria-labelledby="settings-title"
       onCancel={(event) => { event.preventDefault(); onClose() }}
       onClose={() => { if (open) onClose() }}
@@ -57,7 +56,7 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
               <button
                 type="button"
                 key={section.id}
-                aria-current={activeSection === section.id ? 'true' : undefined}
+                aria-current={activeSection === section.id ? 'location' : undefined}
                 onClick={() => {
                   setActiveSection(section.id)
                   document.getElementById(`settings-section-${section.id}`)?.scrollIntoView({ block: 'start' })
@@ -70,13 +69,15 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
         )}
         <div className="settings-drawer-body" aria-busy={loading}>
           {loading && settings === null ? (
-            <div className="settings-status" role="status"><span className="loading-spinner" />正在加载设置…</div>
+            <div className="settings-status" role="status"><span className="loading-spinner" aria-hidden="true" />正在加载设置…</div>
           ) : loadError && settings === null ? (
             <div className="settings-status" role="alert">
               <p>{loadError}</p>
               <button type="button" className="button" onClick={() => void refresh()}>重新加载</button>
             </div>
-          ) : sections.map(({ id, title, description, Component }) => (
+          ) : sections.length === 0 ? (
+            <div className="settings-status">暂无可用的设置项</div>
+          ) : open && sections.map(({ id, title, description, Component }) => (
             <section className="settings-section" id={`settings-section-${id}`} aria-labelledby={`settings-section-title-${id}`} key={id}>
               <header>
                 <h3 id={`settings-section-title-${id}`}>{title}</h3>

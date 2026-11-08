@@ -18,17 +18,24 @@ export function validateCredentials(input: CredentialValidationInput): Credentia
   if (/[\u0000-\u001f\u007f]/.test(username)) return { username: '用户名不能包含控制字符' }
 
   const currentPassword = input.currentPassword ?? ''
-  if (input.requireCurrentPassword && (currentPassword.length === 0 || currentPassword.length > 128)) {
+  if (input.requireCurrentPassword && currentPassword.length === 0) {
     return { currentPassword: '请输入当前密码' }
+  }
+  if (currentPassword.length > 128) {
+    return { currentPassword: '当前密码过长' }
   }
 
   const password = input.password ?? ''
+  const confirmPassword = input.confirmPassword ?? ''
   if (input.requirePassword && password.length === 0) return { password: '请设置登录密码' }
   if (password.length > 0 && (password.length < 8 || password.length > 128)) {
     return { password: '密码长度应为 8–128 位' }
   }
-  if (password.length > 0 && input.confirmPassword !== password) {
+  if (password.length > 0 && confirmPassword !== password) {
     return { confirmPassword: '两次输入的密码不一致' }
+  }
+  if (password.length === 0 && confirmPassword.length > 0) {
+    return { password: '请先设置新密码' }
   }
   return {}
 }
