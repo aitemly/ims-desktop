@@ -31,7 +31,7 @@ function HoverPreview({ url, rect }: { url: string; rect: DOMRect }) {
   )
 }
 
-function useZoomable(url: string | null, alt: string, zoomable: boolean) {
+function useZoomable(url: string | null, alt: string, zoomable: boolean, keyboard: boolean) {
   const [previewRect, setPreviewRect] = useState<DOMRect | null>(null)
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -54,22 +54,38 @@ function useZoomable(url: string | null, alt: string, zoomable: boolean) {
     setPreviewRect(null)
   }
 
+  const viewerUrl = url
+  function openViewer() {
+    cancelPreview()
+    showImageViewer(viewerUrl, alt)
+  }
+
   return {
     handlers: {
       onMouseEnter: (event: React.MouseEvent<HTMLElement>) => {
-        // 延迟显示，鼠标快速划过时不会闪现预览
-        const rect = event.currentTarget.getBoundingClientRect()
+        // 延迟显示，鼠标快速划过时不会闪现预览；触发时重新定位，避免滚动后错位
+        const target = event.currentTarget
         previewTimerRef.current = setTimeout(() => {
           previewTimerRef.current = null
-          setPreviewRect(rect)
+          setPreviewRect(target.getBoundingClientRect())
         }, HOVER_PREVIEW_DELAY)
       },
       onMouseLeave: cancelPreview,
       onClick: (event: React.MouseEvent) => {
         event.stopPropagation()
-        cancelPreview()
-        showImageViewer(url, alt)
-      }
+        openViewer()
+      },
+      ...(keyboard ? {
+        tabIndex: 0,
+        role: 'button',
+        'aria-label': `放大查看 ${alt}`,
+        onKeyDown: (event: React.KeyboardEvent) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return
+          event.preventDefault()
+          event.stopPropagation()
+          openViewer()
+        }
+      } : {})
     },
     preview: previewRect ? <HoverPreview url={url} rect={previewRect} /> : null
   }
@@ -85,7 +101,7 @@ interface GoodsThumbProps {
 export function GoodsThumb({ url, alt, className = '', zoomable = false }: GoodsThumbProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const effectiveUrl = url && failedUrl !== url ? url : null
-  const { handlers, preview } = useZoomable(effectiveUrl, alt, zoomable)
+  const { handlers, preview } = useZoomable(effectiveUrl, alt, zoomable, true)
 
   if (!effectiveUrl) {
     return (
@@ -120,7 +136,7 @@ interface ColorSwatchProps {
 export function ColorSwatch({ name, hex, imageUrl, zoomable = false }: ColorSwatchProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const effectiveUrl = imageUrl && imageUrl !== failedUrl ? imageUrl : null
-  const { handlers, preview } = useZoomable(effectiveUrl, name, zoomable)
+  const { handlers, preview } = useZoomable(effectiveUrl, name, zoomable, false)
 
   if (effectiveUrl) {
     return (

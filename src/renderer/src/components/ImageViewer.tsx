@@ -28,12 +28,14 @@ interface ImageViewerProps {
 
 function ImageViewer({ url, alt, onClose }: ImageViewerProps) {
   const stageRef = useRef<HTMLDivElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number; moved: boolean; onImage: boolean } | null>(null)
   const scaleRef = useRef(1)
   const offsetRef = useRef({ x: 0, y: 0 })
   const [scale, setScale] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   // cx/cy 是相对舞台中心的光标坐标，缩放时保持光标下的图像位置不动
   const zoomTo = useCallback((nextScale: number, cx = 0, cy = 0) => {
@@ -50,29 +52,70 @@ function ImageViewer({ url, alt, onClose }: ImageViewerProps) {
   }, [])
 
   useEffect(() => {
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    closeButtonRef.current?.focus()
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previousOverflow
+      trigger?.focus()
+    }
+  }, [])
+
+  useEffect(() => {
     function handleKeydown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         event.preventDefault()
         onClose()
+        return
       }
+      if (event.key === 'Tab') {
+        // 焦点陷阱：仅在工具栏按钮间循环
+        const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.image-viewer-toolbar button'))
+        if (buttons.length === 0) return
+        const first = buttons[0]
+        const last = buttons[buttons.length - 1]
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault()
+          first.focus()
+        }
+        return
+      }
+      // 方向键平移放大后的图片
+      if (scaleRef.current <= MIN_SCALE) return
+      const step = 40
+      const delta = {
+        ArrowUp: { x: 0, y: step },
+        ArrowDown: { x: 0, y: -step },
+        ArrowLeft: { x: step, y: 0 },
+        ArrowRight: { x: -step, y: 0 }
+      }[event.key]
+      if (!delta) return
+      const target = event.target
+      if (target instanceof HTMLButtonElement) return
+      event.preventDefault()
+      offsetRef.current = { x: offsetRef.current.x + delta.x, y: offsetRef.current.y + delta.y }
+      setOffset(offsetRef.current)
     }
     document.addEventListener('keydown', handleKeydown)
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.removeEventListener('keydown', handleKeydown)
-      document.body.style.overflow = ''
-    }
+    return () => document.removeEventListener('keydown', handleKeydown)
   }, [onClose])
 
   useEffect(() => {
     const stage = stageRef.current
     if (!stage) return
     function handleWheel(event: WheelEvent) {
+      const next = clampScale(scaleRef.current * (event.deltaY < 0 ? 1.2 : 1 / 1.2))
+      // 已达缩放边界时放行滚轮，避免吞掉底层列表的滚动
+      if (next === scaleRef.current) return
       event.preventDefault()
       const rect = stage!.getBoundingClientRect()
       const cx = event.clientX - (rect.left + rect.width / 2)
       const cy = event.clientY - (rect.top + rect.height / 2)
-      zoomTo(scaleRef.current * (event.deltaY < 0 ? 1.2 : 1 / 1.2), cx, cy)
+      zoomTo(next, cx, cy)
     }
     stage.addEventListener('wheel', handleWheel, { passive: false })
     return () => stage.removeEventListener('wheel', handleWheel)
@@ -140,26 +183,31 @@ function ImageViewer({ url, alt, onClose }: ImageViewerProps) {
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
       >
-        <img
-          src={url}
-          alt={alt}
-          draggable={false}
-          onDoubleClick={handleDoubleClick}
-          style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }}
-        />
+        {failed ? (
+          <p className="muted" role="status">图片加载失败</p>
+        ) : (
+          <img
+            src={url}
+            alt={alt}
+            draggable={false}
+            onDoubleClick={handleDoubleClick}
+            onError={() => setFailed(true)}
+            style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }}
+          />
+        )}
       </div>
       <div className="image-viewer-toolbar">
         <button type="button" className="icon-button" aria-label="缩小" disabled={scale <= MIN_SCALE} onClick={() => zoomTo(scaleRef.current / 1.25)}>
           <Icon name="minus" />
         </button>
-        <span className="image-viewer-scale" aria-live="polite">{Math.round(scale * 100)}%</span>
+        <span className="image-viewer-scale" aria-live="off">{Math.round(scale * 100)}%</span>
         <button type="button" className="icon-button" aria-label="放大" disabled={scale >= MAX_SCALE} onClick={() => zoomTo(scaleRef.current * 1.25)}>
           <Icon name="plus" />
         </button>
         <button type="button" className="link-button" disabled={scale === MIN_SCALE} onClick={() => zoomTo(MIN_SCALE)}>
           重置
         </button>
-        <button type="button" className="icon-button" aria-label="关闭大图预览" onClick={onClose}>
+        <button ref={closeButtonRef} type="button" className="icon-button" aria-label="关闭大图预览" onClick={onClose}>
           <Icon name="close" />
         </button>
       </div>

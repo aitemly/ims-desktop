@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { cartonsForStock, type Goods } from '../../../shared/goods'
 import { ColorSwatch, GoodsThumb } from './GoodsVisuals'
+import { ConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
 
 interface GoodsStockDialogProps {
@@ -28,10 +29,31 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
   )
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false)
+
+  const dirty = stocks.some((draft) => {
+    const color = goods.colors.find((item) => item.id === draft.id)
+    return color === undefined || String(color.stock) !== draft.value
+  })
 
   useEffect(() => {
-    dialogRef.current?.showModal()
+    const dialog = dialogRef.current
+    if (dialog && !dialog.open) dialog.showModal()
+    return () => {
+      // 直接卸载节点会让焦点落到 body；close() 会把焦点还给触发元素
+      if (dialog?.open) dialog.close()
+    }
   }, [])
+
+  function requestClose() {
+    if (saving) return
+    if (dirty) {
+      setConfirmingDiscard(true)
+      return
+    }
+    onClose()
+  }
 
   // 撤销：焦点在输入框时交给浏览器原生撤销，否则回退到上一个库存快照
   const snapshotRef = useRef(stocks)
@@ -53,7 +75,7 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
   useEffect(() => {
     function handleKeydown(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || event.shiftKey) return
-      if (saving) return
+      if (savingRef.current) return
       const target = event.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
       const previous = undoPastRef.current.pop()
@@ -65,11 +87,12 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
     }
     document.addEventListener('keydown', handleKeydown)
     return () => document.removeEventListener('keydown', handleKeydown)
-  }, [saving])
+  }, [])
 
   const parsed = stocks.map((draft) => parseStock(draft.value))
-  const valid = parsed.every((stock) => stock !== null)
-  const total = valid ? (parsed as number[]).reduce((sum, stock) => sum + stock, 0) : null
+  const total = parsed.every((stock) => stock !== null)
+    ? (parsed as number[]).reduce((sum, stock) => sum + stock, 0)
+    : null
 
   function updateStock(id: number, value: string) {
     setStocks((current) => current.map((draft) => (draft.id === id ? { ...draft, value } : draft)))
@@ -77,10 +100,12 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!valid) {
+    if (parsed.some((stock) => stock === null)) {
       setError('库存必须为有效的非负整数')
       return
     }
+    if (savingRef.current) return
+    savingRef.current = true
     setSaving(true)
     setError(null)
     try {
@@ -97,6 +122,7 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
       console.error('Failed to update stock:', cause)
       setError('保存失败，请重试')
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -109,12 +135,10 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
       aria-describedby="stock-dialog-description"
       onCancel={(event) => {
         event.preventDefault()
-        if (!saving) {
-          onClose()
-        }
+        requestClose()
       }}
     >
-      <form onSubmit={handleSubmit}>
+      <form onSubmit={handleSubmit} noValidate>
         <header className="dialog-header stock-dialog-header">
           <GoodsThumb url={goods.imageUrl} alt={`${goods.articleNumber} ${goods.name}`} className="small" />
           <div className="stock-goods-info">
@@ -123,52 +147,74 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
               <span className="mono">{goods.articleNumber}</span>{goods.name ? ` · ${goods.name}` : ''}
             </p>
           </div>
-          <span className="stock-total">
+          <span className="stock-total" aria-live="polite">
             总库存 <strong>{total === null ? '—' : total.toLocaleString('zh-CN')}</strong>
           </span>
-          <button type="button" className="icon-button" aria-label="关闭弹窗" onClick={onClose} disabled={saving}>
+          <button type="button" className="icon-button" aria-label="关闭弹窗" onClick={requestClose}>
             <Icon name="close" />
           </button>
         </header>
 
         <div className="stock-body">
-          <p className="form-help">包装容量：{goods.capacity ? `${goods.capacity} 个/箱` : '未设置'} · 所需箱数：<strong aria-label="库存所需箱数">{total === null ? '—' : cartonsForStock(total, goods.capacity) ?? '—'}</strong> 箱（按总库存向上取整）</p>
-          {goods.colors.map((color, index) => (
-            <div key={color.id} className="stock-row">
-              <span className="color-label">
-                <ColorSwatch name={color.colorName || color.code} hex={color.colorHex} imageUrl={color.imageUrl} />
-                <span className="stock-color-name">
-                  <span className="mono">{color.code}</span>
-                  <span className="muted">{color.colorName || '—'}</span>
+          <p className="form-help">包装容量：{goods.capacity ? `${goods.capacity} 个/箱` : '未设置'} · 所需箱数：<strong>{total === null ? '—' : cartonsForStock(total, goods.capacity) ?? '—'}</strong> 箱（按总库存向上取整）</p>
+          {goods.colors.length === 0 && (
+            <p className="form-help">该货品还没有颜色记录，请先在编辑货品中添加颜色。</p>
+          )}
+          {goods.colors.map((color, index) => {
+            const invalid = parsed[index] === null
+            const errorId = `stock-error-${color.id}`
+            return (
+              <div key={color.id} className="stock-row">
+                <span className="color-label">
+                  <ColorSwatch name={color.colorName || color.code} hex={color.colorHex} imageUrl={color.imageUrl} zoomable />
+                  <span className="stock-color-name">
+                    <span className="mono">{color.code}</span>
+                    <span className="muted">{color.colorName || '—'}</span>
+                  </span>
                 </span>
-              </span>
-              <label className="field stock-field">
-                <span>库存</span>
-                <input
-                  type="number"
-                  min="0"
-                  max={Number.MAX_SAFE_INTEGER}
-                  step="1"
-                  aria-label={`${color.colorName || color.code} 库存`}
-                  value={stocks[index]?.value ?? ''}
-                  onChange={(event) => updateStock(color.id, event.target.value)}
-                  required
-                />
-              </label>
-            </div>
-          ))}
+                <label className="field stock-field">
+                  <span>库存</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max={Number.MAX_SAFE_INTEGER}
+                    step="1"
+                    aria-label={`${color.colorName || color.code} 库存`}
+                    aria-invalid={invalid || undefined}
+                    aria-describedby={invalid ? errorId : undefined}
+                    value={stocks[index]?.value ?? ''}
+                    onChange={(event) => updateStock(color.id, event.target.value)}
+                  />
+                  {invalid && <span className="stock-field-error" id={errorId}>请输入非负整数</span>}
+                </label>
+              </div>
+            )
+          })}
         </div>
 
         <footer className="dialog-footer">
           {error && <p className="form-error" role="alert">{error}</p>}
-          <button type="button" className="button" onClick={onClose} disabled={saving}>
+          <button type="button" className="button" onClick={requestClose} disabled={saving}>
             取消
           </button>
-          <button type="submit" className="button primary" disabled={saving}>
-            {saving ? '保存中…' : <><Icon name="check" /> 保存库存</>}
+          <button type="submit" className="button primary" disabled={saving || goods.colors.length === 0} aria-busy={saving}>
+            {saving ? <><span className="loading-spinner" aria-hidden="true" /> 保存中…</> : <><Icon name="check" /> 保存库存</>}
           </button>
         </footer>
       </form>
+      {confirmingDiscard && (
+        <ConfirmDialog
+          title="放弃修改"
+          message="已输入的库存修改尚未保存，确定放弃吗？"
+          confirmLabel="放弃修改"
+          danger
+          onConfirm={() => {
+            setConfirmingDiscard(false)
+            onClose()
+          }}
+          onClose={() => setConfirmingDiscard(false)}
+        />
+      )}
     </dialog>
   )
 }

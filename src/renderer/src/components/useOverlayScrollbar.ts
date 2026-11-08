@@ -23,10 +23,12 @@ export function useOverlayScrollbar(scrollRef: RefObject<HTMLDivElement | null>)
       const { clientHeight, scrollHeight, scrollTop } = scroll
       if (scrollHeight <= clientHeight + 1) {
         thumb.classList.remove('visible')
+        thumb.style.height = ''
+        thumb.style.transform = ''
         return
       }
       const height = Math.max(MIN_THUMB, Math.round((clientHeight * clientHeight) / scrollHeight))
-      const top = Math.round((scrollTop / (scrollHeight - clientHeight)) * (clientHeight - height))
+      const top = Math.max(0, Math.round((scrollTop / (scrollHeight - clientHeight)) * (clientHeight - height)))
       thumb.style.height = `${height}px`
       thumb.style.transform = `translateY(${top}px)`
     }
@@ -75,11 +77,16 @@ export function useOverlayScrollbar(scrollRef: RefObject<HTMLDivElement | null>)
 
     const observer = new ResizeObserver(update)
     observer.observe(scroll)
+    // 内容高度变化（翻页、加载更多、图片撑开）不一定改变容器尺寸，一并观察内容节点
+    if (scroll.firstElementChild instanceof HTMLElement) observer.observe(scroll.firstElementChild)
     update()
+
+    const onFocusIn = () => { show(); scheduleHide() }
 
     scroll.addEventListener('scroll', onScroll, { passive: true })
     scroll.addEventListener('pointerenter', show)
     scroll.addEventListener('pointerleave', scheduleHide)
+    scroll.addEventListener('focusin', onFocusIn)
     thumb.addEventListener('pointerdown', onPointerDown)
     thumb.addEventListener('pointermove', onPointerMove)
     thumb.addEventListener('pointerup', onPointerUp)
@@ -91,6 +98,7 @@ export function useOverlayScrollbar(scrollRef: RefObject<HTMLDivElement | null>)
       scroll.removeEventListener('scroll', onScroll)
       scroll.removeEventListener('pointerenter', show)
       scroll.removeEventListener('pointerleave', scheduleHide)
+      scroll.removeEventListener('focusin', onFocusIn)
       thumb.removeEventListener('pointerdown', onPointerDown)
       thumb.removeEventListener('pointermove', onPointerMove)
       thumb.removeEventListener('pointerup', onPointerUp)
