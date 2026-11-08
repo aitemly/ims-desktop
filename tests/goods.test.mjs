@@ -1874,7 +1874,7 @@ test('forms and both goods views display carton sizes and readonly computed volu
   assert.ok(stockInput)
   assert.match(stockInput, /readonly=""/i)
   assert.match(stockInput, /value="12"/)
-  for (const label of ['货品单箱体积（自动计算）', '所需箱数']) {
+  for (const label of ['单箱体积（m³）', '所需箱数']) {
     const volumeInput = form.match(new RegExp(`<input[^>]*aria-label="${label}"[^>]*>`))?.[0]
     assert.ok(volumeInput)
     assert.match(volumeInput, /readonly=""/i)
@@ -1889,10 +1889,10 @@ test('forms and both goods views display carton sizes and readonly computed volu
   assert.match(form, /颜色编码/)
   assert.match(form, /aria-label="货品主图说明"/)
   assert.match(form, /aria-label="颜色缩略图说明"/)
-  assert.doesNotMatch(form, /class="form-help"|class="form-image-note"/)
+  assert.doesNotMatch(form, /class="form-help"(?! role="status")|class="form-image-note"/)
   assert.doesNotMatch(form, /SKU|Sku|sku/)
   assert.match(form, /aria-label="货号说明"/)
-  assert.equal(form.match(/<input class="mono"[^>]*readOnly=""/g)?.length, 2, 'edit form should freeze article number and color code')
+  assert.equal(form.match(/<input[^>]*class="mono"[^>]*readOnly=""/g)?.length, 2, 'edit form should freeze article number and color code')
   const createForm = renderToStaticMarkup(createElement(GoodsForm, { goods: null, onClose: noop, onSaved: noop }))
   assert.match(createForm, /aria-label="货号说明"/)
   assert.equal(createForm.match(/value="0"/g)?.length, 5)

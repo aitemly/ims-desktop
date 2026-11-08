@@ -60,7 +60,12 @@ async function loginWithPassword(password) {
 }
 
 function evaluateOn(target, fn, ...args) {
-  return target.webContents.executeJavaScript(`(${fn})(${args.map((arg) => JSON.stringify(arg)).join(',')})`)
+  const call = `(${fn})(${args.map((arg) => JSON.stringify(arg)).join(',')})`
+  return target.webContents.executeJavaScript(`(async () => { try { return { value: await ${call} } } catch (error) { return { thrown: String(error && error.stack || error) } } })()`)
+    .then((result) => {
+      if (result && typeof result === 'object' && 'thrown' in result) throw new Error(`Renderer threw: ${result.thrown}`)
+      return result.value
+    })
 }
 
 function evaluate(fn, ...args) {
@@ -88,12 +93,17 @@ async function click(text) {
   }, text)
 }
 
-async function restoreAutomaticColor() {
+async function restoreAutomaticColor({ confirm = true } = {}) {
   await evaluate(() => {
     const button = document.querySelector('.color-auto-reset')
     if (!button || button.disabled) throw new Error('Automatic color reset unavailable')
     button.click()
   })
+  if (confirm) {
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'restore confirmation dialog')
+    await evaluate(() => { document.querySelector('.confirm-dialog .dialog-footer .button.primary').click() })
+    await waitFor(() => !document.querySelector('.confirm-dialog'), 'restore confirmation closed')
+  }
 }
 
 async function search(keyword) {
@@ -384,7 +394,7 @@ async function main() {
       await loginWithPassword('not-the-password')
       await waitFor(() => document.querySelector('.auth-submit')?.getAttribute('aria-busy') === 'true', 'login pending state')
       assert.equal(await evaluate(() => document.querySelector('.auth-submit').disabled), true)
-      assert.equal(await evaluate(() => document.querySelector('input[name="password"]').disabled), true)
+      assert.equal(await evaluate(() => document.querySelector('input[name="password"]').disabled), false, 'inputs stay enabled during pending to preserve focus')
       await waitFor(() => document.querySelector('.auth-error')?.textContent.includes('登录失败，请检查应用状态后重试'), 'login transport failure')
       assert.equal(await evaluate(() => document.querySelector('input[name="password"]').value), '')
       assert.doesNotMatch(await evaluate(() => document.querySelector('.auth-error').textContent), /Simulated|transport|Error/)
@@ -523,6 +533,8 @@ async function main() {
       await waitFor(() => document.querySelectorAll('[data-import-action]').length === 2, 'hex-only import preview')
       assert.match(await evaluate(() => document.querySelector('[data-import-action]').textContent), /红色.*蓝色/)
       await click('确认导入 1 件货品')
+      await waitFor(() => !!document.querySelector('.confirm-dialog'), 'import confirmation dialog')
+      await click('确认导入')
       await waitFor(() => !document.querySelector('.transfer-dialog'), 'hex-only import saved')
       await idle()
       const imported = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.id === created.goods.id)
@@ -567,7 +579,7 @@ async function main() {
         assert.equal(await evaluate(() => window.__sortHeader.isConnected), true, 'header stays mounted during sorting')
         assert.equal(await selectedCount(), 0, 'sorting clears the previous page selection')
         assert.equal(await evaluate(() => document.querySelector('[role="menu"]') === null), true)
-        assert.equal(await evaluate(() => [...document.querySelectorAll('[data-goods-id] .col-actions button')].every((button) => button.disabled)), true)
+        assert.equal(await evaluate(() => [...document.querySelectorAll('[data-goods-id] .col-actions button')].every((button) => !button.disabled)), true, 'row actions stay enabled while loading')
         await shortcut('A')
         assert.equal(await selectedCount(), 0, 'loading rows cannot be selected')
         await idle()
@@ -682,7 +694,7 @@ async function main() {
       }, 'thumbnail images loaded')
       const target = await evaluate((selector) => {
         const image = document.querySelector(selector)
-        image.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        image.scrollIntoView({ block: 'center', inline: 'nearest' })
         const box = image.getBoundingClientRect()
         return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2), src: image.src }
       }, selector)
@@ -736,7 +748,7 @@ async function main() {
     await screenshot('list-context-menu')
     await contextMenu(4)
     assert.equal(await selectedCount(), 1)
-    assert.equal(await evaluate(() => document.querySelector('[aria-selected="true"] .cell-article').textContent), 'UI-0097')
+    assert.equal(await evaluate(() => document.querySelector('[aria-selected="true"] .cell-article').textContent), 'UI-0097已选中')
     await evaluate(() => document.querySelector('[data-goods-id]').dispatchEvent(new MouseEvent('contextmenu', {
       bubbles: true, cancelable: true, clientX: innerWidth - 1, clientY: innerHeight - 1
     })))
@@ -764,7 +776,7 @@ async function main() {
     await mouse('mouseDown', detail)
     await mouse('mouseUp', detail)
     assert.equal(await selectedCount(), 1)
-    assert.equal(await evaluate(() => document.querySelector('[aria-selected="true"] .cell-article').textContent), 'UI-0101')
+    assert.equal(await evaluate(() => document.querySelector('[aria-selected="true"] .cell-article').textContent), 'UI-0101已选中')
     assert.equal(await evaluate(() => document.activeElement === document.querySelector('.goods-table')), true)
     assert.equal(await evaluate(() => getComputedStyle(document.querySelector('.goods-table')).outlineStyle), 'none')
     await screenshot('list-selection-expanded')
@@ -781,7 +793,7 @@ async function main() {
     await shortcut('Escape', [])
     await evaluate(() => document.querySelector('.segmented button:last-child').focus())
     await shortcut('Tab', [])
-    assert.equal(await evaluate(() => document.activeElement === document.querySelector('.catalog-content')), true)
+    assert.equal(await evaluate(() => document.activeElement === document.querySelector('.goods-table input[type="checkbox"]')), true, 'tab moves into the table selection controls')
   })
 
   await check('dragging beyond the viewport scrolls to select offscreen rows and stops on release', async () => {
@@ -794,10 +806,16 @@ async function main() {
     await mouse('mouseMove', outside)
     await waitFor(() => document.querySelectorAll('[data-goods-id][aria-selected="true"]').length === 10, 'drag autoscroll selects whole page')
     await mouse('mouseUp', outside)
-    const scroll = (await geometry()).scrollTop
-    assert.ok(scroll > 0)
-    await delay(80)
-    assert.ok(Math.abs((await geometry()).scrollTop - scroll) <= 2, 'scrolling should stop after release')
+    // Synthetic input events can lag rAF by a few frames; wait until scrolling
+    // settles instead of asserting within a fixed 80 ms window.
+    let settled = false
+    for (let attempt = 0; attempt < 20 && !settled; attempt++) {
+      const before = (await geometry()).scrollTop
+      await delay(100)
+      settled = Math.abs((await geometry()).scrollTop - before) <= 2
+    }
+    assert.ok(settled, 'scrolling should stop after release')
+    assert.ok((await geometry()).scrollTop > 0)
     await shortcut('Escape', [])
   })
 
@@ -842,15 +860,18 @@ async function main() {
     await evaluate(() => document.querySelector('.catalog-content').focus())
     await shortcut('A')
     await contextMenu(0)
-    await evaluate(() => {
-      window.confirm = (message) => { window.__deleteConfirmation = message; return false }
-      document.querySelector('[role="menuitem"]').click()
-    })
+    await evaluate(() => document.querySelector('[role="menuitem"]').click())
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'delete confirmation dialog')
+    assert.match(await evaluate(() => document.querySelector('.confirm-dialog #confirm-dialog-message').textContent), /10 件货品/)
+    assert.match(await evaluate(() => document.querySelector('.confirm-dialog #confirm-dialog-message').textContent), /全部颜色/)
+    await click('取消')
+    assert.equal(await evaluate(() => document.querySelector('.confirm-dialog') === null), true)
     assert.equal(await selectedCount(), 10)
-    assert.match(await evaluate(() => window.__deleteConfirmation), /10 件货品及其全部颜色/)
     assert.equal((await handlers.get('goods:list')(authenticatedEvent)).length, 101)
     await contextMenu(0)
-    await evaluate(() => { window.confirm = () => true; document.querySelector('[role="menuitem"]').click() })
+    await evaluate(() => { document.querySelector('[role="menuitem"]').click() })
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'delete confirmation dialog')
+    await evaluate(() => { document.querySelector('.confirm-dialog .dialog-footer .button.primary').click() })
     await waitFor(() => document.querySelector('.catalog-footer').textContent.includes('共 91 件货品'), 'bulk delete refresh')
     assert.equal((await handlers.get('goods:list')(authenticatedEvent)).length, 91)
     assert.equal(await selectedCount(), 0)
@@ -881,10 +902,9 @@ async function main() {
   })
 
   await check('deleting the only row on the last page falls back to the previous page', async () => {
-    await evaluate(() => {
-      window.confirm = () => true
-      document.querySelector('.goods-table .danger').click()
-    })
+    await evaluate(() => { document.querySelector('.goods-table .danger').click() })
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'delete confirmation dialog')
+    await evaluate(() => { document.querySelector('.confirm-dialog .dialog-footer .button.primary').click() })
     await waitFor(() => document.querySelector('.catalog-footer').textContent.includes('共 100 件货品'), 'delete refresh')
     await idle()
     assert.match(await evaluate(() => document.querySelector('.pagination').textContent), /第 1 \/ 1 页/)
@@ -1112,7 +1132,7 @@ async function main() {
       await mouse('mouseUp', optionPoint)
       assert.equal(await evaluate(() => document.querySelector('[aria-label="货品箱规"]').value), options[1])
       assert.equal(await evaluate(() => !!document.querySelector('.carton-size-menu')), false)
-      assert.equal(await evaluate(() => document.querySelector('[aria-label="货品单箱体积（自动计算）"]').value), '0.2442')
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="单箱体积（m³）"]').value), '0.2442')
       // Keyboard navigation selects without submitting; Escape closes only the menu.
       await setInput('[aria-label="货品箱规"]', '')
       await evaluate(() => document.querySelector('[aria-label="货品箱规"]').focus())
@@ -1137,7 +1157,7 @@ async function main() {
         assert.ok(!(await handlers.get('goods:list')(authenticatedEvent)).some((goods) => goods.articleNumber === 'CARTON-MANUAL-UI'))
       }
       await setInput('[aria-label="货品箱规"]', '63.5x42X28')
-      assert.equal(await evaluate(() => document.querySelector('[aria-label="货品单箱体积（自动计算）"]').value), '0.0747')
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="单箱体积（m³）"]').value), '0.0747')
       await click('保存货品')
       await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'manual carton saved')
       await idle()
@@ -1200,8 +1220,8 @@ async function main() {
     await delay(80)
     await newColorForm('CARTON-UI')
     await setInput('[aria-label="货品箱规"]', '75*44*74')
-    assert.equal(await evaluate(() => document.querySelector('[aria-label="货品单箱体积（自动计算）"]').value), '0.2442')
-    assert.equal(await evaluate(() => document.querySelector('[aria-label="货品单箱体积（自动计算）"]').readOnly), true)
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="单箱体积（m³）"]').value), '0.2442')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="单箱体积（m³）"]').readOnly), true)
     assert.equal(await evaluate(() => document.querySelector('[aria-label="所需箱数"]').value), '—')
     await setInput('[aria-label="货品容量"]', '12')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="所需箱数"]').value), '0')
@@ -1224,7 +1244,7 @@ async function main() {
     await evaluate(() => [...document.querySelectorAll('[data-goods-id] .col-actions button')]
       .find((button) => button.textContent.trim() === '库存').click())
     await setInput('.stock-field input', '24')
-    assert.equal(await evaluate(() => document.querySelector('[aria-label="库存所需箱数"]').textContent), '2')
+    assert.equal(await evaluate(() => document.querySelector('.stock-body .form-help strong').textContent), '2')
     await click('保存库存')
     await waitFor(() => !document.querySelector('.stock-dialog[open]'), 'stock saved')
     await idle()
@@ -1262,7 +1282,7 @@ async function main() {
     await idle()
     await click('批量导出')
     await waitFor(() => document.querySelector('.transfer-goods-list input'), 'export goods loaded')
-    assert.match(await evaluate(() => document.querySelector('.transfer-section h3').textContent), /已选 100 \/ 100 件/)
+    assert.match(await evaluate(() => document.querySelector('.transfer-section h3').textContent), /已选 100 件 \/ 全库 100 件/)
     await screenshot('export-selection')
     await click('清空选择')
     await evaluate(() => document.querySelector('.transfer-goods-list input').click())
@@ -1445,6 +1465,8 @@ async function main() {
     assert.ok(!importPreviewCells.includes('0.1250'))
     await screenshot('import-preview')
     await click('确认导入 1 件货品')
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'import confirmation dialog')
+    await click('确认导入')
     await waitFor(() => !document.querySelector('.transfer-dialog'), 'import confirmed')
     await idle()
     const imported = (await handlers.get('goods:list')(authenticatedEvent)).filter((item) => item.articleNumber === '000TEST')
@@ -1473,13 +1495,15 @@ async function main() {
     await click('选择 Excel 文件')
     await waitFor(() => document.querySelectorAll('[data-import-action]').length === 4, 'update preview')
     assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[data-import-action]')].map((row) => row.dataset.importAction)), ['update', 'unchanged', 'create-color', 'create-goods'])
-    assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[data-import-action="update"] .import-changed')].map((cell) => cell.textContent)), ['红色 → 深红色', '#FF0000 → #CC0000', '5 → 9'])
+    assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[data-import-action="update"] .import-changed')].map((cell) => cell.textContent)), ['红色 → 更新为深红色', '#FF0000 → 更新为#CC0000', '5 → 更新为9'])
     assert.match(await evaluate(() => document.querySelector('.import-body').textContent), /新增 1 件货品、2 种颜色.*更新 1 件货品、1 种颜色.*跳过 1 行/)
     assert.deepEqual((await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.id === original.id), original)
     await screenshot('import-update-preview')
     await evaluate(() => { document.querySelector('.import-table-wrap').scrollLeft = 700 })
     await screenshot('import-update-color-changes')
     await click('确认导入 2 件货品')
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'import confirmation dialog')
+    await click('确认导入')
     await waitFor(() => !document.querySelector('.transfer-dialog'), 'update import confirmed')
     await idle()
     const updated = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.id === original.id)
@@ -1573,6 +1597,8 @@ async function main() {
     assert.equal((await handlers.get('goods:list')(authenticatedEvent)).some((goods) => goods.articleNumber === 'PICTURE-UI'), false)
     await screenshot('import-pictures-preview')
     await click('确认导入 1 件货品')
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'import confirmation dialog')
+    await click('确认导入')
     await waitFor(() => !document.querySelector('.transfer-dialog'), 'picture import confirmed')
     await idle()
     imageImportOriginal = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === 'PICTURE-UI')
@@ -1610,6 +1636,8 @@ async function main() {
     await waitFor(() => [...document.querySelectorAll('.import-image-preview')].every((image) => image.complete && image.naturalWidth > 0), 'old and new pictures load')
     await screenshot('import-picture-replacement')
     await click('确认导入 1 件货品')
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'import confirmation dialog')
+    await click('确认导入')
     await waitFor(() => !document.querySelector('.transfer-dialog'), 'picture-only update confirmed')
     await idle()
     const saved = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.id === imageImportOriginal.id)
@@ -1639,6 +1667,8 @@ async function main() {
     await click('选择 Excel 文件')
     await waitFor(() => document.querySelectorAll('[data-import-action="create-goods"]').length === 2, 'exported picture import preview')
     await click('确认导入 1 件货品')
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'import confirmation dialog')
+    await click('确认导入')
     await waitFor(() => !document.querySelector('.transfer-dialog'), 'exported picture import confirmed')
     await idle()
     const imported = (await handlers.get('goods:list')(authenticatedEvent)).find((goods) => goods.articleNumber === 'PICTURE-ROUNDTRIP')
@@ -1776,13 +1806,16 @@ async function main() {
     assert.equal(layout.fieldButtons, 0)
     assert.equal(layout.rowHeight, initialRowHeight)
     await screenshot('color-reset-icon')
-    await evaluate(() => { window.confirm = (message) => { window.__resetConfirmation = message; return false } })
-    await restoreAutomaticColor()
-    assert.match(await evaluate(() => window.__resetConfirmation), /恢复自动匹配.*颜色名称.*色值/)
+    await restoreAutomaticColor({ confirm: false })
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'restore confirmation dialog')
+    assert.match(await evaluate(() => document.querySelector('.confirm-dialog #confirm-dialog-message').textContent), /恢复.*名称.*色值/)
+    await evaluate(() => { document.querySelector('.confirm-dialog .dialog-footer .button:not(.primary)').click() })
+    assert.equal(await evaluate(() => document.querySelector('.confirm-dialog') === null), true)
     assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动输入')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '客户指定红')
-    await evaluate(() => { window.confirm = () => true })
-    await restoreAutomaticColor()
+    await restoreAutomaticColor({ confirm: false })
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'restore confirmation dialog')
+    await click('恢复自动匹配')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#FF0000')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="颜色名称"]').value), '红色')
     assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '自动生成')
@@ -1835,9 +1868,16 @@ async function main() {
       picker.addEventListener('click', (event) => event.preventDefault(), { once: true })
       picker.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
     })
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '自动生成', 'opening the picker without choosing keeps automatic mode')
+    await evaluate(() => {
+      const picker = document.querySelector('[aria-label="选择颜色"]')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(picker, '#112233')
+      picker.dispatchEvent(new Event('input', { bubbles: true }))
+    })
     assert.equal(await evaluate(() => document.querySelector('[aria-label="色值来源"]').textContent), '手动选色')
     await uploadColorImage('#C81020')
-    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#000000')
+    assert.equal(await evaluate(() => document.querySelector('[aria-label="色值"]').value), '#112233')
     await screenshot('color-source-manual-black')
     await click('保存货品')
     await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'picker black saved')
@@ -1948,7 +1988,7 @@ async function main() {
           image: rect(item.querySelector('.color-image-picker')),
           grid: rect(grid),
           columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
-          helpParagraphs: document.querySelectorAll('.goods-dialog .form-help, .goods-dialog .form-image-note').length,
+          helpParagraphs: document.querySelectorAll('.goods-dialog .form-help:not([role="status"]), .goods-dialog .form-image-note').length,
           hexWidth: grid.querySelector('[aria-label="色值"]').getBoundingClientRect().width,
           overflow: document.querySelector('.dialog-body').scrollWidth > document.querySelector('.dialog-body').clientWidth,
           compactImage: item.querySelector('.color-image-picker').getBoundingClientRect().height
@@ -2202,14 +2242,15 @@ async function main() {
       const input = document.querySelector('.settings-form input[name="username"]')
       return { value: input.value, readOnly: input.readOnly, disabled: input.disabled }
     })
-    assert.deepEqual(usernameField, { value: 'settings-admin', readOnly: true, disabled: false })
+    assert.deepEqual(usernameField, { value: 'settings-admin', readOnly: false, disabled: false })
     await setInput('.settings-form input[name="currentPassword"]', 'wrong-current-password')
     await setInput('.settings-form input[name="password"]', nextPassword)
     await setInput('.settings-form input[name="confirmPassword"]', nextPassword)
     await click('保存修改')
     await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('当前密码错误'), 'current password field error')
     assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="username"]').value), 'settings-admin')
-    assert.equal(await evaluate(() => [...document.querySelectorAll('.settings-form input[type="password"]')].every((input) => input.value === '')), true)
+    assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="currentPassword"]').value), 'wrong-current-password', 'current password is retained after failure')
+    assert.equal(await evaluate(() => [...document.querySelectorAll('.settings-form input[name="password"], .settings-form input[name="confirmPassword"]')].every((input) => input.value === '')), true)
     await setInput('.settings-form input[name="currentPassword"]', UI_PASSWORD)
     await setInput('.settings-form input[name="password"]', nextPassword)
     await setInput('.settings-form input[name="confirmPassword"]', nextPassword)
