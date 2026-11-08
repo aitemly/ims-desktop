@@ -47,7 +47,9 @@ const paths: Record<IconName, string> = {
   arrowDown: 'M12 4v15M5 12l7 7 7-7'
 }
 
-export function Icon({ name, className = '' }: { name: IconName; className?: string }) {
+import { memo } from 'react'
+
+export const Icon = memo(function Icon({ name, className = '' }: { name: IconName; className?: string }) {
   return (
     <svg
       className={`icon ${className}`}
@@ -64,4 +66,4 @@ export function Icon({ name, className = '' }: { name: IconName; className?: str
       <path d={paths[name]} />
     </svg>
   )
-}
+})
