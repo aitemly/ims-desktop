@@ -36,15 +36,15 @@ export function ColorImagePicker({ name, imageUrl, file, disabled, extracting = 
       <button
         type="button"
         className="color-image-preview"
-        aria-label={`${hasImage ? '更换' : '上传'}${name}的颜色缩略图`}
+        aria-label={`${hasImage ? '更换' : '上传'} ${name} 的缩略图`}
         onClick={() => inputRef.current?.click()}
         disabled={disabled}
       >
         <GoodsThumb url={displayedImage} alt={`${name}缩略图`} className="color-preview" />
       </button>
       <div className="color-image-description">
-        <strong className="field-heading">颜色缩略图<FieldHelp label="颜色缩略图">{`上传花色、纹理图片作为颜色值。支持 PNG、JPG、WebP、GIF，最大 ${GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB；光标在本颜色区域时可直接粘贴（⌘V）剪贴板图片。有图时优先显示图片色样，色值作为备用。`}</FieldHelp></strong>
-        {extracting && <p className="form-help" role="status">正在提取图片中心主色…</p>}
+        <strong className="field-heading">颜色缩略图<FieldHelp label="颜色缩略图">{`上传花色、纹理图片作为颜色值。支持 PNG、JPG、WebP、GIF，最大 ${GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB；光标在本颜色区域时可直接粘贴（⌘V / Ctrl+V）剪贴板图片。有图时优先显示图片色样，色值作为备用。`}</FieldHelp></strong>
+        <p className="form-help" role="status" aria-live="polite">{extracting ? '正在提取图片中心主色…' : ''}</p>
         <div className="color-image-actions">
           <button type="button" className="link-button" onClick={() => inputRef.current?.click()} disabled={disabled}>
             <Icon name="image" />{hasImage ? '更换缩略图' : '上传缩略图'}

@@ -13,6 +13,7 @@ import { Icon } from './Icon'
 import { ColorImagePicker } from './ColorImagePicker'
 import { FieldHelp } from './FieldHelp'
 import { CartonSizeInput } from './CartonSizeInput'
+import { ConfirmDialog } from './ConfirmDialog'
 import { attributeDraft, createColorDraft, withCartonSize, withColorHex, type AttributeDraft, type ColorDraft } from './goods-drafts'
 import { extractCenterColor } from './dominant-color'
 
@@ -25,6 +26,7 @@ interface GoodsFormProps {
 const COLOR_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/
 const COLOR_SOURCE_LABELS = { auto: '自动生成', picker: '手动选色', input: '手动输入' }
 const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
+const REDUCE_MOTION = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const CLIPBOARD_MIME_EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
@@ -78,6 +80,7 @@ function nextColorCode(articleNumber: string, colors: Array<Pick<ColorDraft, 'co
 export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const articleInputRef = useRef<HTMLInputElement>(null)
   const [cartonSizes, setCartonSizes] = useState<string[]>([])
   const [cartonSizesError, setCartonSizesError] = useState(false)
   const [name, setName] = useState(goods?.name ?? '')
@@ -92,23 +95,33 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [focusColorKey, setFocusColorKey] = useState<number | null>(null)
+  const [restoreColorKey, setRestoreColorKey] = useState<number | null>(null)
   const colorImageJobs = useRef(new Map<number, symbol>())
   const [extractingKeys, setExtractingKeys] = useState<ReadonlySet<number>>(new Set())
 
   useEffect(() => {
-    dialogRef.current?.showModal()
-    return () => colorImageJobs.current.clear()
+    const dialog = dialogRef.current
+    if (dialog && !dialog.open) dialog.showModal()
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    return () => {
+      colorImageJobs.current.clear()
+      // 直接卸载节点会让焦点落到 body；close() 会把焦点还给触发元素
+      if (dialog?.open) dialog.close()
+      trigger?.focus()
+    }
   }, [])
 
-  useEffect(() => {
+  function loadCartonSizes() {
     let cancelled = false
+    setCartonSizesError(false)
     void window.goodsApi.listCartonSizes().then((sizes) => {
       if (!cancelled) setCartonSizes(sizes)
     }).catch(() => {
       if (!cancelled) setCartonSizesError(true)
     })
     return () => { cancelled = true }
-  }, [])
+  }
+  useEffect(loadCartonSizes, [])
 
   // 新增颜色后滚动到该颜色区块并聚焦编码输入框
   useEffect(() => {
@@ -116,7 +129,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
     const item = dialogRef.current?.querySelector(`[data-color-key="${focusColorKey}"]`)
     const input = item?.querySelector('input[aria-label="颜色编码"]')
     if (item && input instanceof HTMLElement) {
-      item.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      item.scrollIntoView({ block: 'nearest', behavior: REDUCE_MOTION() ? 'auto' : 'smooth' })
       input.focus()
       setFocusColorKey(null)
     }
@@ -125,7 +138,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   const colorsRef = useRef(colors)
   colorsRef.current = colors
 
-  // 表单撤销：焦点在输入框时交给浏览器原生撤销，否则回退到上一个表单快照
+  // 表单撤销：焦点在可编辑元素时交给浏览器原生撤销，否则回退到上一个表单快照
   interface FormSnapshot {
     name: string
     articleNumber: string
@@ -156,7 +169,10 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || event.shiftKey) return
       if (saving) return
       const target = event.target
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
+      if (target instanceof HTMLInputElement && !target.readOnly) return
+      if (target instanceof HTMLTextAreaElement) return
+      if (target instanceof HTMLSelectElement || target instanceof HTMLButtonElement) return
+      if (target instanceof HTMLElement && target.isContentEditable) return
       const previous = undoPastRef.current.pop()
       if (!previous) return
       event.preventDefault()
@@ -234,10 +250,10 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   }
 
   function restoreAutomaticColor(key: number) {
-    if (!window.confirm('恢复自动匹配？颜色名称将按当前色值重新生成，之后上传、更换或粘贴缩略图时，色值和名称将自动更新。')) return
     setColors((current) => current.map((color) => color.key === key
       ? withColorHex({ ...color, colorHexSource: 'auto', colorNameSource: 'auto' }, COLOR_HEX_PATTERN.test(color.colorHex) ? color.colorHex : DEFAULT_COLOR_HEX)
       : color))
+    setRestoreColorKey(null)
   }
 
   function handleImageChange(file: File | undefined) {
@@ -295,11 +311,22 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
     })
   }
 
+  function focusField(selector: string) {
+    const input = dialogRef.current?.querySelector(selector)
+    if (input instanceof HTMLElement) input.focus()
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (colorImageJobs.current.size > 0) return
     if (colors.length === 0) {
       setError('请至少添加一种颜色')
+      return
+    }
+    const numericEmpty = [attributes.unitPrice, attributes.capacity, attributes.weight].some((value) => value.trim() === '') ||
+      colors.some((color) => color.stock.trim() === '' || color.unitPrice.trim() === '' || color.weight.trim() === '')
+    if (numericEmpty) {
+      setError('数值字段不能为空，请填写 0 或具体数值')
       return
     }
     if (!Number.isSafeInteger(stock)) {
@@ -347,6 +374,8 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
         onSaved()
       } else {
         setError(result.message)
+        if (result.message.includes('货号')) focusField('input[aria-label="货号"]')
+        else if (result.message.includes('颜色编码')) focusField('[data-color-key] input[aria-label="颜色编码"]')
       }
     } catch (cause) {
       console.error('Failed to save goods:', cause)
@@ -356,6 +385,8 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
     }
   }
 
+  const restoreColor = restoreColorKey === null ? null : colors.find((color) => color.key === restoreColorKey)
+
   return (
     <dialog
       ref={dialogRef}
@@ -363,13 +394,18 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
       aria-labelledby="goods-dialog-title"
       aria-describedby="goods-dialog-description"
       onCancel={(event) => {
+        // 帮助浮层打开时 Esc 只关浮层，不关闭整个表单（浮层的按键处理会兜底 blur）
+        if (document.querySelector('.field-help-tooltip')) {
+          event.preventDefault()
+          return
+        }
         event.preventDefault()
         if (!saving) {
           onClose()
         }
       }}
     >
-      <form onSubmit={handleSubmit}>
+      <form onSubmit={handleSubmit} noValidate>
         <header className="dialog-header">
           <span className="stat-icon green"><Icon name="box" /></span>
           <div>
@@ -382,12 +418,14 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
         </header>
 
         <div className="dialog-body">
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <fieldset className="form-fields-set" disabled={saving}>
           <section className="form-image">
-            <h3 className="form-section-title field-heading">货品主图<FieldHelp label="货品主图">{`支持 PNG、JPG、WebP、GIF，不超过 ${GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB；可直接粘贴（⌘V）剪贴板中的图片。`}</FieldHelp></h3>
+            <h3 className="form-section-title field-heading">货品主图<FieldHelp label="货品主图">{`支持 PNG、JPG、WebP、GIF，不超过 ${GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB；可直接粘贴（⌘V / Ctrl+V）剪贴板中的图片。`}</FieldHelp></h3>
             <button
               type="button"
               className="form-image-picker"
-              aria-label={displayedImage ? '更换货品主图' : '上传货品主图'}
+              aria-label={displayedImage ? '更换货品主图' : '点击上传货品主图'}
               title={displayedImage ? '点击更换主图' : '点击上传主图'}
               onClick={() => fileInputRef.current?.click()}
             >
@@ -415,72 +453,98 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
           <section className="form-fields">
             <h3 className="form-section-title">基本信息</h3>
             <div className="basic-fields">
-              <label className="field">
-                <span className="field-heading">货号<FieldHelp label="货号">{goods ? '货号是货品的唯一标识，创建后不可修改。' : '货号必填且唯一。填写后可添加颜色，颜色编码按货号自动生成。'}</FieldHelp></span>
+              <div className="field">
+                <span className="field-heading">
+                  <label htmlFor="goods-article-number">货号</label>
+                  <FieldHelp label="货号">{goods ? '货号是货品的唯一标识，创建后不可修改。' : '货号必填且唯一。填写后可添加颜色，颜色编码按货号自动生成。'}</FieldHelp>
+                </span>
                 <input
+                  ref={articleInputRef}
+                  id="goods-article-number"
                   className="mono"
                   placeholder="例如：BG-2026-001"
                   value={articleNumber}
                   onChange={(event) => setArticleNumber(event.target.value)}
                   maxLength={100}
                   readOnly={Boolean(goods)}
+                  autoFocus={!goods}
                   required
                 />
-              </label>
-              <label className="field">
-                <span className="field-heading">货品名称<FieldHelp label="货品名称">选填，用于描述货品。</FieldHelp></span>
+              </div>
+              <div className="field">
+                <span className="field-heading">
+                  <label htmlFor="goods-name">货品名称</label>
+                  <FieldHelp label="货品名称">选填，用于描述货品。</FieldHelp>
+                </span>
                 <input
+                  id="goods-name"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                   placeholder="例如：轻量日常帆布包"
                   maxLength={200}
+                  autoFocus={Boolean(goods)}
                 />
-              </label>
-              <label className="field">
-                <span className="field-heading">货品库存<FieldHelp label="货品库存">各颜色库存之和，自动汇总，无需填写。</FieldHelp></span>
-                <input type="number" value={stock} readOnly aria-label="货品库存" />
-              </label>
-              <label className="field">
-                <span className="field-heading">单价（元）<FieldHelp label="货品单价">新增颜色会默认填入此单价，之后可在颜色中单独修改。</FieldHelp></span>
+              </div>
+              <div className="field">
+                <span className="field-heading">
+                  <label htmlFor="goods-stock">货品库存</label>
+                  <FieldHelp label="货品库存">各颜色库存之和，自动汇总，无需填写。</FieldHelp>
+                </span>
+                <input id="goods-stock" type="number" value={stock} readOnly aria-label="货品库存" />
+              </div>
+              <div className="field">
+                <span className="field-heading">
+                  <label htmlFor="goods-unit-price">单价（元）</label>
+                  <FieldHelp label="货品单价">新增颜色会默认填入此单价，之后可在颜色中单独修改。</FieldHelp>
+                </span>
                 <input
+                  id="goods-unit-price"
                   type="number" min="0" max={Number.MAX_SAFE_INTEGER / 100} step="0.01"
                   value={attributes.unitPrice}
                   onChange={(event) => setAttributes((current) => ({ ...current, unitPrice: event.target.value }))}
                   required
                 />
-              </label>
+              </div>
             </div>
             <section className="packaging-section" aria-label="货品包装属性">
               <h3 className="form-section-title">包装属性</h3>
               <div className="attribute-fields">
                 {ATTRIBUTE_FIELDS.map(({ key, label, help, step, max, readOnly }) => (
-                  <label key={key} className="field">
+                  <div key={key} className="field">
                     <span className="field-heading">{label}<FieldHelp label={label}>{help}</FieldHelp></span>
                     {key === 'cartonSize' ? <CartonSizeInput
                       value={attributes.cartonSize}
                       options={cartonSizes}
                       onChange={(value) => setAttributes((current) => withCartonSize(current, value))}
-                    /> : <input
-                      type="number"
-                      min={0}
-                      max={max}
-                      step={step}
-                      aria-label={key === 'volume' ? '货品单箱体积（自动计算）' : key === 'capacity' ? '货品容量' : undefined}
-                      value={attributes[key]}
-                      readOnly={readOnly}
-                      onChange={readOnly ? undefined : (event) => setAttributes((current) => ({ ...current, [key]: event.target.value }))}
-                      required
-                    />}
-                    {key === 'cartonSize' && cartonSizesError && <small role="status">箱规选项加载失败，可手动输入</small>}
-                  </label>
+                      /> : <input
+                        type="number"
+                        min={0}
+                        max={max}
+                        step={step}
+                        aria-label={key === 'capacity' ? '货品容量' : label}
+                        value={attributes[key]}
+                        readOnly={readOnly}
+                        onChange={readOnly ? undefined : (event) => setAttributes((current) => ({ ...current, [key]: event.target.value }))}
+                        required
+                      />}
+                    {key === 'cartonSize' && cartonSizesError && (
+                      <small role="status">箱规选项加载失败，可手动输入{' '}
+                        <button type="button" className="link-button" onClick={() => loadCartonSizes()}>重新加载</button>
+                      </small>
+                    )}
+                  </div>
                 ))}
-                <label className="field">
-                  <span className="field-heading">所需箱数（箱）<FieldHelp label="所需箱数">各颜色总库存合计 ÷ 容量，向上取整；容量未设置时显示「—」。</FieldHelp></span>
+                <div className="field">
+                  <span className="field-heading">
+                    <label htmlFor="goods-carton-count">所需箱数（箱）</label>
+                    <FieldHelp label="所需箱数">各颜色总库存合计 ÷ 容量，向上取整；容量未设置时显示「—」。</FieldHelp>
+                  </span>
                   <input
+                    id="goods-carton-count"
                     aria-label="所需箱数"
                     value={cartonsForStock(stock, Number(attributes.capacity)) ?? '—'} readOnly
                   />
-                </label>
+                </div>
               </div>
             </section>
 
@@ -514,7 +578,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                           aria-label={`恢复颜色${index + 1}的自动匹配`}
                           title="恢复自动匹配"
                           disabled={saving}
-                          onClick={() => restoreAutomaticColor(color.key)}
+                          onClick={() => setRestoreColorKey(color.key)}
                         >
                           <Icon name="reset" />
                         </button>
@@ -543,9 +607,13 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                     onRemove={() => updateColor(color.key, { newImage: null, imageRemoved: true })}
                   />
                   <div className="color-editor-row">
-                    <label className="field">
-                      <span className="field-heading">颜色编码<FieldHelp label="颜色编码">{goods && color.id !== undefined ? '颜色编码创建后不可修改。' : '按「货号-序号」自动生成，新增时可修改，编码在全库内唯一。'}</FieldHelp></span>
+                    <div className="field">
+                      <span className="field-heading">
+                        <label htmlFor={`color-code-${color.key}`}>颜色编码</label>
+                        <FieldHelp label="颜色编码">{goods && color.id !== undefined ? '颜色编码创建后不可修改。' : '按「货号-序号」自动生成，新增时可修改，编码在全库内唯一。'}</FieldHelp>
+                      </span>
                       <input
+                        id={`color-code-${color.key}`}
                         className="mono"
                         aria-label="颜色编码"
                         placeholder="颜色编码"
@@ -555,19 +623,24 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                         readOnly={Boolean(goods) && color.id !== undefined}
                         required
                       />
-                    </label>
-                    <label className="field">
-                      <span className="field-heading">颜色名称<small className="color-source" aria-label="颜色名称来源">{color.colorNameSource === 'auto' ? '自动命名' : '手动输入'}</small><FieldHelp label="颜色名称">选填，默认按色值自动匹配；手动修改后保留你的命名。可通过右上角恢复图标重新启用自动匹配。</FieldHelp></span>
+                    </div>
+                    <div className="field">
+                      <span className="field-heading">
+                        <label htmlFor={`color-name-${color.key}`}>颜色名称</label>
+                        <small className="color-source" aria-label="颜色名称来源">{color.colorNameSource === 'auto' ? '自动命名' : '手动输入'}</small>
+                        <FieldHelp label="颜色名称">选填，默认按色值自动匹配；手动修改后保留你的命名。可通过右上角恢复图标重新启用自动匹配。</FieldHelp>
+                      </span>
                       <input
+                        id={`color-name-${color.key}`}
                         aria-label="颜色名称"
                         placeholder="颜色名称"
                         value={color.colorName}
                         onChange={(event) => updateColor(color.key, { colorName: event.target.value, colorNameSource: 'input' })}
                         maxLength={50}
                       />
-                    </label>
+                    </div>
                     <div className="field">
-                      <span className="field-heading color-value-heading">
+                      <span className="field-heading">
                         {color.newImage || (color.imageUrl && !color.imageRemoved) ? '备用色值' : '色值'}
                         <small className={`color-source ${color.colorHexSource}`} aria-label="色值来源">{COLOR_SOURCE_LABELS[color.colorHexSource]}</small>
                         <FieldHelp label="色值">格式为 #RRGGBB。自动模式从图片宽、高各中间 50% 的区域提取主色并随图更新；点击色块或输入编码后固定色值。有图时作为备用色值。</FieldHelp>
@@ -577,62 +650,84 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
                           type="color"
                           aria-label="选择颜色"
                           value={COLOR_HEX_PATTERN.test(color.colorHex) ? color.colorHex : DEFAULT_COLOR_HEX}
-                          onClick={() => updateColor(color.key, { colorHexSource: 'picker' })}
                           onChange={(event) => updateColor(color.key, { colorHex: event.target.value.toUpperCase(), colorHexSource: 'picker' })}
                         />
                         <input
                           className="mono"
                           aria-label="色值"
                           value={color.colorHex}
-                          onChange={(event) => updateColor(color.key, { colorHex: event.target.value, colorHexSource: 'input' })}
-                          pattern="#[0-9a-fA-F]{6}"
-                          title="格式为 #RRGGBB"
+                          onChange={(event) => {
+                            const value = event.target.value
+                            event.target.setCustomValidity(COLOR_HEX_PATTERN.test(value) || value === '' ? '' : '色值格式应为 #RRGGBB')
+                            updateColor(color.key, { colorHex: value, colorHexSource: 'input' })
+                          }}
+                          onBlur={(event) => event.target.setCustomValidity('')}
                           required
                         />
                       </div>
                     </div>
-                    <label className="field">
-                      <span className="field-heading">库存<FieldHelp label="颜色库存">该颜色的库存数量，填写非负整数。</FieldHelp></span>
+                    <div className="field">
+                      <span className="field-heading">
+                        <label htmlFor={`color-stock-${color.key}`}>库存</label>
+                        <FieldHelp label="颜色库存">该颜色的库存数量，填写非负整数。</FieldHelp>
+                      </span>
                       <input
+                        id={`color-stock-${color.key}`}
                         type="number"
                         min="0"
                         max={Number.MAX_SAFE_INTEGER}
                         step="1"
+                        aria-label="库存"
                         value={color.stock}
                         onChange={(event) => updateColor(color.key, { stock: event.target.value })}
                         required
                       />
-                    </label>
+                    </div>
                     {(['unitPrice', 'weight'] as const).map((key) => (
-                      <label key={key} className="field">
-                        <span>{key === 'unitPrice' ? '单价（元）' : '重量（g）'}</span>
+                      <div key={key} className="field">
+                        <span className="field-heading">
+                          <label htmlFor={`color-${key}-${color.key}`}>{key === 'unitPrice' ? '单价（元）' : '重量（g）'}</label>
+                          <FieldHelp label={key === 'unitPrice' ? '颜色单价' : '颜色重量'}>{key === 'unitPrice' ? '该颜色的单独单价，默认取货品单价。' : '该颜色的单独重量，默认取货品重量。'}</FieldHelp>
+                        </span>
                         <input
+                          id={`color-${key}-${color.key}`}
                           type="number" min="0"
                           max={key === 'unitPrice' ? Number.MAX_SAFE_INTEGER / 100 : Number.MAX_SAFE_INTEGER}
                           step={key === 'unitPrice' ? '0.01' : '0.0001'}
+                          aria-label={key === 'unitPrice' ? '颜色单价' : '颜色重量'}
                           value={color[key]}
                           onChange={(event) => updateColor(color.key, { [key]: event.target.value })}
                           required
                         />
-                      </label>
+                      </div>
                     ))}
                   </div>
                 </div>
               ))}
             </div>
           </section>
+          </fieldset>
         </div>
 
         <footer className="dialog-footer">
-          {error && <p className="form-error" role="alert">{error}</p>}
+          {extractingKeys.size > 0 && <span className="form-help" role="status">正在提取主色，请稍候…</span>}
           <button type="button" className="button" onClick={onClose} disabled={saving}>
             取消
           </button>
-          <button type="submit" className="button primary" disabled={saving || extractingKeys.size > 0}>
-            {saving ? '保存中…' : <><Icon name="check" /> 保存货品</>}
+          <button type="submit" className="button primary" disabled={saving || extractingKeys.size > 0} aria-busy={saving}>
+            {saving ? <><span className="loading-spinner" aria-hidden="true" /> 保存中…</> : <><Icon name="check" /> 保存货品</>}
           </button>
         </footer>
       </form>
+      {restoreColor && (
+        <ConfirmDialog
+          title="恢复自动匹配"
+          message={`恢复后颜色「${restoreColor.colorName || restoreColor.code}」的名称将按当前色值 ${COLOR_HEX_PATTERN.test(restoreColor.colorHex) ? restoreColor.colorHex : DEFAULT_COLOR_HEX} 重新生成，之后上传、更换或粘贴缩略图时，色值和名称将自动更新。`}
+          confirmLabel="恢复自动匹配"
+          onConfirm={() => restoreAutomaticColor(restoreColor.key)}
+          onClose={() => setRestoreColorKey(null)}
+        />
+      )}
     </dialog>
   )
 }

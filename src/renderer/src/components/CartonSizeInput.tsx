@@ -98,15 +98,15 @@ export function CartonSizeInput({ value, options, onChange }: CartonSizeInputPro
         role="combobox"
         aria-label="货品箱规"
         aria-autocomplete="list"
+        aria-haspopup="listbox"
         aria-expanded={open}
-        aria-controls={open ? id : undefined}
+        aria-controls={id}
         aria-activedescendant={open && active >= 0 && active < matches.length ? `${id}-${active}` : undefined}
         autoComplete="off"
         maxLength={CARTON_SIZE_MAX_LENGTH}
         placeholder="例如：75*44*74"
         value={value}
         onFocus={showOptions}
-        onClick={() => { if (!open) showOptions() }}
         onChange={(event) => {
           onChange(event.target.value)
           setFilter(event.target.value)
@@ -122,7 +122,7 @@ export function CartonSizeInput({ value, options, onChange }: CartonSizeInputPro
               setActive(event.key === 'ArrowDown' ? 0 : options.length - 1)
             } else if (matches.length) {
               setActive((current) => event.key === 'ArrowDown'
-                ? (current + 1) % matches.length : (current <= 0 ? matches.length : current) - 1)
+                ? (current + 1) % matches.length : Math.max(0, current - 1))
             }
           } else if (event.key === 'Enter' && open && matches[active]) {
             event.preventDefault()
@@ -131,7 +131,11 @@ export function CartonSizeInput({ value, options, onChange }: CartonSizeInputPro
             event.preventDefault()
             event.stopPropagation()
             setOpen(false)
-          } else if (event.key === 'Tab') setOpen(false)
+          } else if (event.key === 'Tab') {
+            // 接受当前高亮项后继续移动焦点
+            if (open && active >= 0 && matches[active]) select(matches[active])
+            else setOpen(false)
+          }
         }}
       />
       <button
