@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_DISPLAY_NAME } from '../../shared/app-info'
 import type { Goods, GoodsPage, GoodsSort } from '../../shared/goods'
 import { importSummaryText } from '../../shared/goods-transfer'
+import { ConfirmDialog } from './components/ConfirmDialog'
 import { GoodsForm } from './components/GoodsForm'
 import { formatPriceCents } from './components/GoodsAttributes'
 import { GoodsGrid } from './components/GoodsGrid'
@@ -29,6 +30,7 @@ interface CatalogQuery {
 }
 
 const GRID_PAGE_SIZE = 24
+const SEARCH_DEBOUNCE_MS = 250
 
 function sameSort(a: GoodsSort | null, b: GoodsSort | null): boolean {
   return (a?.field ?? null) === (b?.field ?? null) && (a?.order ?? null) === (b?.order ?? null)
@@ -38,6 +40,8 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
   const { auth } = useAuthState()
   const settingsPanel = useSettingsPanel()
   const [query, setQuery] = useState<CatalogQuery>({ keyword: '', viewMode: 'table', page: 1, pageSize: 10, revision: 0, sort: null })
+  // The input updates immediately, the query follows once typing settles.
+  const [keywordInput, setKeywordInput] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [data, setData] = useState<(GoodsPage & { query: CatalogQuery }) | null>(null)
@@ -46,20 +50,27 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
   const [editing, setEditing] = useState<Editing>(null)
   const [stockEditing, setStockEditing] = useState<Goods | null>(null)
   const [transfer, setTransfer] = useState<'import' | 'export' | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<Goods[] | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [selectedCount, setSelectedCount] = useState(0)
   const deletingRef = useRef(false)
+  const toastCounterRef = useRef(0)
   const [toast, setToast] = useState<{ id: number; message: string; undoable: boolean } | null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const loadMoreRef = useRef<HTMLDivElement>(null)
+  const focusReturnRef = useRef<HTMLElement | null>(null)
+  const lastFocusRef = useRef<HTMLElement | null>(null)
   const scrollThumbRef = useOverlayScrollbar(contentRef)
   const { keyword, viewMode, pageSize } = query
   const goods = data?.items ?? []
   const total = data?.total ?? 0
   const overview = data?.overview ?? { total: 0, stock: 0, colors: 0, stockVolume: null, stockCartons: null, totalValueCents: '0' }
   const loading = data?.query !== query && failure?.query !== query
+  // A pending debounced search has not started its request yet, but the
+  // region is still busy until the results arrive.
+  const busy = loading || keywordInput !== keyword
   const loadError = failure?.query === query ? failure.message : null
-  const error = logoutError ?? mutationError ?? loadError
+  const error = logoutError ?? mutationError
   const page = data?.page ?? 1
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const hasMore = data !== null && data.page * data.pageSize < total
@@ -71,6 +82,13 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
   }, [])
 
   useEffect(() => {
+    const timer = setTimeout(() => {
+      setQuery((current) => current.keyword === keywordInput ? current : { ...current, keyword: keywordInput, page: 1 })
+    }, SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [keywordInput])
+
+  useEffect(() => {
     let cancelled = false
     void window.goodsApi.listPage({
       page: query.page,
@@ -79,13 +97,17 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
       sort: query.sort ?? undefined
     }).then((result) => {
       if (cancelled) return
+      // The backend clamps a page that no longer exists, e.g. after the last
+      // row of the last page was deleted. Follow the page it actually served.
+      const servedQuery = result.page === query.page ? query : { ...query, page: result.page }
       setData((previous) => {
         const append = query.viewMode === 'grid' && query.page > 1 && previous !== null &&
           previous.query.viewMode === 'grid' && previous.query.keyword === query.keyword &&
           previous.query.revision === query.revision && sameSort(previous.query.sort, query.sort) &&
           previous.page + 1 === result.page
-        return { ...result, items: append ? [...previous.items, ...result.items] : result.items, query }
+        return { ...result, items: append ? [...previous.items, ...result.items] : result.items, query: servedQuery }
       })
+      if (servedQuery !== query) setQuery(servedQuery)
     }).catch((cause: unknown) => {
       if (cancelled) return
       console.error('Failed to load goods:', cause)
@@ -109,8 +131,9 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
     return () => observer.disconnect()
   }, [viewMode, loading, loadError, hasMore, data])
 
-  function setKeyword(keyword: string) {
-    setQuery((current) => ({ ...current, keyword, page: 1 }))
+  function applyKeyword(keyword: string) {
+    setKeywordInput(keyword)
+    setQuery((current) => current.keyword === keyword ? current : { ...current, keyword, page: 1 })
   }
 
   function setViewMode(viewMode: ViewMode) {
@@ -150,7 +173,8 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
   const overviewUnavailable = data === null
 
   function showToast(message: string, undoable: boolean) {
-    setToast({ id: Date.now(), message, undoable })
+    toastCounterRef.current += 1
+    setToast({ id: toastCounterRef.current, message, undoable })
   }
 
   useEffect(() => {
@@ -179,7 +203,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
     function handleKeydown(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || event.shiftKey) return
       // Block undo while any modal (dialogs or the aria-modal ImageViewer overlay) is open.
-      if (editing || stockEditing || transfer) return
+      if (editing || stockEditing || transfer || pendingDelete) return
       if (document.querySelector('dialog[open], [aria-modal="true"]')) return
       const target = event.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
@@ -188,19 +212,69 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
     }
     document.addEventListener('keydown', handleKeydown)
     return () => document.removeEventListener('keydown', handleKeydown)
-  }, [editing, stockEditing, transfer, handleUndo])
+  }, [editing, stockEditing, transfer, pendingDelete, handleUndo])
 
-  async function handleDeleteMany(items: Goods[]) {
-    if (deletingRef.current || items.length === 0) return
-    const goods = items[0]
-    const label = items.length === 1 ? `货品「${goods.articleNumber}${goods.name ? `（${goods.name}）` : ''}」` : `所选 ${items.length} 件货品`
-    if (!window.confirm(`确定删除${label}及其全部颜色吗？`)) {
+  // Remember the element that opened an overlay so focus can go back to it.
+  function rememberFocus() {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active.closest('[role="menu"], [aria-modal="true"]')) {
+      // A menu item that unmounts with the menu is not a valid target.
+      focusReturnRef.current = lastFocusRef.current
       return
     }
+    focusReturnRef.current = active instanceof HTMLElement ? active : null
+  }
+
+  // Fallback for triggers that lose focus before the overlay opens, e.g. a
+  // context-menu item that unmounts with the menu.
+  useEffect(() => {
+    function track(event: FocusEvent) {
+      const target = event.target
+      if (!(target instanceof HTMLElement)) return
+      if (target.closest('dialog, [role="menu"], [aria-modal="true"]')) return
+      lastFocusRef.current = target
+    }
+    document.addEventListener('focusin', track)
+    return () => document.removeEventListener('focusin', track)
+  }, [])
+
+  const overlayOpen = editing !== null || stockEditing !== null || transfer !== null || pendingDelete !== null
+
+  useEffect(() => {
+    if (overlayOpen) return
+    const element = focusReturnRef.current ?? lastFocusRef.current
+    focusReturnRef.current = null
+    if (element && element.isConnected) element.focus({ preventScroll: true })
+  }, [overlayOpen])
+
+  function openEditor(goods: Goods | null) {
+    rememberFocus()
+    setEditing({ goods })
+  }
+
+  function openStock(goods: Goods) {
+    rememberFocus()
+    setStockEditing(goods)
+  }
+
+  function openTransfer(kind: 'import' | 'export') {
+    rememberFocus()
+    setTransfer(kind)
+  }
+
+  function requestDelete(items: Goods[]) {
+    if (items.length === 0) return
+    rememberFocus()
+    setPendingDelete(items)
+  }
+  async function handleDeleteMany(items: Goods[]) {
+    if (deletingRef.current || items.length === 0) return
+    const target = items[0]
+    const label = items.length === 1 ? `货品「${target.articleNumber}${target.name ? `（${target.name}）` : ''}」` : `所选 ${items.length} 件货品`
     deletingRef.current = true
     setDeleting(true)
     try {
-      if (items.length === 1) await window.goodsApi.remove(goods.id)
+      if (items.length === 1) await window.goodsApi.remove(target.id)
       else await window.goodsApi.removeMany(items.map((item) => item.id))
       reload()
       showToast(`已删除${label}`, true)
@@ -213,6 +287,12 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
     }
   }
 
+  const deleteLabel = pendingDelete === null
+    ? ''
+    : pendingDelete.length === 1
+      ? `货品「${pendingDelete[0].articleNumber}${pendingDelete[0].name ? `（${pendingDelete[0].name}）` : ''}」`
+      : `所选 ${pendingDelete.length} 件货品`
+
   function renderContent() {
     // Keep the table mounted while changing its order or page, so its header
     // focus and horizontal scroll position survive the request.
@@ -220,7 +300,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
       data.query.keyword === keyword && data.query.pageSize === pageSize && data.query.revision === query.revision
     if (loading && !keepTable && (viewMode === 'table' || query.page === 1)) {
       return (
-        <div className="empty-state" role="status">
+        <div className="empty-state">
           <span className="loading-spinner" />
           <p>正在加载货品…</p>
         </div>
@@ -248,7 +328,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
           </span>
           <h2>从第一件货品开始</h2>
           <p>添加货品信息、上传主图，在这里轻松管理每一种颜色。</p>
-          <button type="button" className="button primary" onClick={() => setEditing({ goods: null })}>
+          <button type="button" className="button primary" onClick={() => openEditor(null)}>
             <Icon name="plus" /> 新增货品
           </button>
         </div>
@@ -262,7 +342,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
           </span>
           <h2>没有找到匹配的货品</h2>
           <p>没有匹配「{keyword.trim()}」的货品，试试其他货号、名称或颜色编码。</p>
-          <button type="button" className="button" onClick={() => setKeyword('')}>
+          <button type="button" className="button" onClick={() => applyKeyword('')}>
             清除搜索
           </button>
         </div>
@@ -271,16 +351,16 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
 
     const viewProps = {
       goods,
-      onEdit: (goods: Goods) => setEditing({ goods }),
-      onManageStock: (goods: Goods) => setStockEditing(goods),
-      onDelete: (goods: Goods) => void handleDeleteMany([goods])
+      onEdit: (goods: Goods) => openEditor(goods),
+      onManageStock: (goods: Goods) => openStock(goods),
+      onDelete: (goods: Goods) => requestDelete([goods])
     }
     return viewMode === 'table' ? (
-      <GoodsTable key={`${keyword}:${pageSize}`} {...viewProps} onDeleteMany={handleDeleteMany} deleting={deleting} loading={loading} selectionKey={`${query.page}:${query.sort?.field ?? ''}:${query.sort?.order ?? ''}:${query.revision}`} onSelectionCountChange={setSelectedCount} sort={query.sort} onSortChange={setSort} />
+      <GoodsTable key={String(pageSize)} {...viewProps} onDeleteMany={requestDelete} deleting={deleting} loading={loading} selectionKey={`${query.page}:${query.keyword}:${query.sort?.field ?? ''}:${query.sort?.order ?? ''}:${query.revision}`} onSelectionCountChange={setSelectedCount} sort={query.sort} onSortChange={setSort} />
     ) : (
       <>
         <GoodsGrid {...viewProps} />
-        <div ref={loadMoreRef} className="grid-load-more" role="status">
+        <div ref={loadMoreRef} className="grid-load-more">
           {loading ? <><span className="loading-spinner" />正在加载更多货品…</> : loadError ? (
             <button type="button" className="button" onClick={retry}>重新加载更多</button>
           ) : hasMore ? '向下滚动加载更多' : '已加载全部货品'}
@@ -288,6 +368,14 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
       </>
     )
   }
+
+  // Announcements live outside the scrolling data area, so they are not
+  // silenced by the region that is being replaced.
+  const catalogStatus = loading && (viewMode === 'table' || query.page === 1)
+    ? '正在加载货品…'
+    : viewMode === 'grid' && query.page > 1
+      ? (loading ? '正在加载更多货品…' : loadError ? '加载更多货品失败' : hasMore ? '向下滚动加载更多' : '已加载全部货品')
+      : ''
 
   return (
     <div className="app-shell">
@@ -305,11 +393,20 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
                 {loggingOut ? '正在退出…' : '退出登录'}
               </button>
             )}
-            <button type="button" className="icon-button settings-trigger" aria-label="打开全局设置" aria-expanded={settingsPanel.isOpen} onClick={settingsPanel.open}>
+            <button
+              type="button"
+              className="icon-button settings-trigger"
+              aria-label={settingsPanel.isOpen ? '关闭全局设置' : '打开全局设置'}
+              aria-expanded={settingsPanel.isOpen}
+              aria-controls="settings-drawer"
+              onClick={settingsPanel.isOpen ? settingsPanel.close : settingsPanel.open}
+            >
               <Icon name="settings" />
             </button>
           </div>
         </header>
+
+        <a href="#catalog-content" className="skip-link">跳到货品列表</a>
 
         <main className="content" id="main-content">
           <div className="page-heading">
@@ -319,15 +416,15 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
               <p>整理货品与规格，让每一件好物井然有序。</p>
             </div>
             <div className="page-actions">
-              <button type="button" className="button" onClick={() => setTransfer('import')}><Icon name="upload" />批量导入</button>
-              <button type="button" className="button" onClick={() => setTransfer('export')}><Icon name="download" />批量导出</button>
-              <button type="button" className="button primary" onClick={() => setEditing({ goods: null })}>
+              <button type="button" className="button" onClick={() => openTransfer('import')}><Icon name="upload" />批量导入</button>
+              <button type="button" className="button" onClick={() => openTransfer('export')}><Icon name="download" />批量导出</button>
+              <button type="button" className="button primary" onClick={() => openEditor(null)}>
                 <Icon name="plus" /> 新增货品
               </button>
             </div>
           </div>
 
-          <section className="overview" aria-label="货品概览" aria-busy={loading}>
+          <section className="overview" aria-label="货品概览">
             <article className="overview-card">
               <div>
                 <p>货品与颜色</p>
@@ -364,7 +461,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
           {error && (
             <p className="banner-error" role="alert">
               <Icon name="alert" />{error}
-              <button type="button" className="link-button" onClick={retry}>重试</button>
+              <button type="button" className="link-button" onClick={retry}>{logoutError ? '重新登录' : '重试'}</button>
             </p>
           )}
 
@@ -372,7 +469,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
             <div className="catalog-heading">
               <div>
                 <h2 id="catalog-title">货品目录</h2>
-                <span className="count-badge">{overview.total}</span>
+                <span className="count-badge">{total}</span>
               </div>
               {viewMode === 'table' && !loading && !loadError && goods.length > 0 ? (
                 <span className="goods-selection-status" role="status" title={selectionHint}>{selectionHint}</span>
@@ -386,8 +483,8 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
                   className="search-input"
                   aria-label="搜索货品"
                   placeholder="搜索货号、名称或颜色编码…"
-                  value={keyword}
-                  onChange={(event) => setKeyword(event.target.value)}
+                  value={keywordInput}
+                  onChange={(event) => setKeywordInput(event.target.value)}
                 />
               </label>
               <div className="segmented" role="group" aria-label="展示方式">
@@ -409,14 +506,16 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
                 </button>
               </div>
             </div>
+            <p className="sr-only" role="status">{catalogStatus}</p>
             <div className="catalog-scroll">
               <div
                 ref={contentRef}
+                id="catalog-content"
                 className={`catalog-content ${viewMode === 'grid' ? 'grid-content' : ''}`}
-                aria-busy={loading}
+                aria-busy={busy}
                 role="region"
                 aria-label={viewMode === 'table' ? '货品列表数据' : '货品卡片数据'}
-                tabIndex={0}
+                tabIndex={-1}
               >
                 {renderContent()}
               </div>
@@ -486,8 +585,19 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
           }}
         />
       )}
+      {pendingDelete && (
+        <ConfirmDialog
+          title="删除货品"
+          message={`确定删除${deleteLabel}吗？其全部颜色记录也会一并删除。`}
+          confirmLabel="删除"
+          danger
+          onConfirm={() => void handleDeleteMany(pendingDelete)}
+          onClose={() => setPendingDelete(null)}
+        />
+      )}
+      <span className="sr-only" role="status">{toast?.message ?? ''}</span>
       {toast && (
-        <div className="toast" role="status">
+        <div className="toast">
           <span>{toast.message}</span>
           {toast.undoable && (
             <button type="button" className="link-button" onClick={() => void handleUndo()}>
@@ -495,8 +605,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
             </button>
           )}
         </div>
-      )}
-      <ImageViewerHost />
+      )}      <ImageViewerHost />
       <SettingsDrawer open={settingsPanel.isOpen} onClose={settingsPanel.close} />
     </div>
   )

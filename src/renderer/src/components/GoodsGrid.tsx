@@ -12,7 +12,7 @@ interface GoodsGridProps {
 
 export function GoodsGrid({ goods, onEdit, onManageStock, onDelete }: GoodsGridProps) {
   return (
-    <ul className="goods-grid">
+    <ul className="goods-grid" aria-label="货品卡片">
       {goods.map((goods) => (
         <li key={goods.id} className="goods-card">
           <div className="card-visual">

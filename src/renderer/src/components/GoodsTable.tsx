@@ -11,7 +11,7 @@ interface GoodsTableProps {
   onEdit: (goods: Goods) => void
   onManageStock: (goods: Goods) => void
   onDelete: (goods: Goods) => void
-  onDeleteMany: (goods: Goods[]) => Promise<void>
+  onDeleteMany: (goods: Goods[]) => void
   deleting?: boolean
   loading?: boolean
   selectionKey?: string
@@ -21,6 +21,7 @@ interface GoodsTableProps {
 }
 
 const SUMMARY_SWATCH_LIMIT = 6
+const COLUMN_COUNT = 15
 
 function formatDate(value: string): string {
   return new Date(value).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
@@ -32,9 +33,13 @@ function formatTime(value: string): string {
 
 export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMany, deleting = false, loading = false, selectionKey, onSelectionCountChange, sort = null, onSortChange }: GoodsTableProps) {
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(new Set())
-  const disabled = deleting || loading
-  const { tableRef, selected, menu, setMenu, tableEvents } = useGoodsSelection(goods, disabled, selectionKey)
+  // Row actions stay usable while a request is in flight; only a running
+  // deletion locks them.
+  const actionsDisabled = deleting
+  const selectionDisabled = deleting || loading
+  const { tableRef, selected, menu, setMenu, toggleSelection, toggleAll, tableEvents } = useGoodsSelection(goods, selectionDisabled, selectionKey)
   const closeMenu = useCallback(() => setMenu(null), [setMenu])
+  const allSelected = goods.length > 0 && selected.size === goods.length
 
   function sortIcon(field: GoodsSortField): 'sort' | 'arrowUp' | 'arrowDown' {
     if (sort?.field !== field) return 'sort'
@@ -85,50 +90,74 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
       <table ref={tableRef} tabIndex={-1} className="goods-table selectable" aria-label="货品列表" {...tableEvents}>
         <thead>
           <tr>
-            <th className="col-toggle" aria-label="展开" />
-            <th className="col-image">主图</th>
-            <th aria-sort={ariaSort('articleNumber')}>
+            <th className="col-select" scope="col">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                disabled={selectionDisabled || goods.length === 0}
+                aria-label="全选当前页"
+                onChange={toggleAll}
+              />
+            </th>
+            <th className="col-toggle" scope="col" aria-label="展开" />
+            <th className="col-image" scope="col">主图</th>
+            <th scope="col" aria-sort={ariaSort('articleNumber')}>
               <button type="button" className="sort-button" aria-label={sortLabel('货号', 'articleNumber')} onClick={() => toggleSort('articleNumber')}>
                 <span>货号</span>
                 <Icon name={sortIcon('articleNumber')} className="sort-icon" />
               </button>
             </th>
-            <th>货品名称</th>
-            <th>颜色</th>
-            <th className="numeric" aria-sort={ariaSort('stock')}>
+            <th scope="col">货品名称</th>
+            <th scope="col">颜色</th>
+            <th className="numeric" scope="col" aria-sort={ariaSort('stock')}>
               <button type="button" className="sort-button" aria-label={sortLabel('库存', 'stock')} onClick={() => toggleSort('stock')}>
                 <span>库存</span>
                 <Icon name={sortIcon('stock')} className="sort-icon" />
               </button>
             </th>
-            <th className="numeric" aria-sort={ariaSort('unitPrice')}>
+            <th className="numeric" scope="col" aria-sort={ariaSort('unitPrice')}>
               <button type="button" className="sort-button" aria-label={sortLabel('单价（元）', 'unitPrice')} onClick={() => toggleSort('unitPrice')}>
                 <span>单价（元）</span>
                 <Icon name={sortIcon('unitPrice')} className="sort-icon" />
               </button>
             </th>
-            <th>箱规（cm）</th>
-            <th className="numeric">单箱体积（m³）</th>
-            <th className="numeric">容量（个/箱）</th>
-            <th className="numeric">所需箱数（箱）</th>
-            <th className="numeric">重量（g）</th>
-            <th aria-sort={ariaSort('updatedAt')}>
+            <th scope="col">箱规（cm）</th>
+            <th className="numeric" scope="col">单箱体积（m³）</th>
+            <th className="numeric" scope="col">容量（个/箱）</th>
+            <th className="numeric" scope="col">所需箱数（箱）</th>
+            <th className="numeric" scope="col">重量（g）</th>
+            <th scope="col" aria-sort={ariaSort('updatedAt')}>
               <button type="button" className="sort-button" aria-label={sortLabel('更新时间', 'updatedAt')} onClick={() => toggleSort('updatedAt')}>
                 <span>更新时间</span>
                 <Icon name={sortIcon('updatedAt')} className="sort-icon" />
               </button>
             </th>
-            <th className="col-actions">操作</th>
+            <th className="col-actions" scope="col">操作</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody aria-busy={loading}>
           {goods.map((goods) => {
             const expanded = expandedIds.has(goods.id)
             const hiddenCount = goods.colors.length - SUMMARY_SWATCH_LIMIT
+            const isSelected = selected.has(goods.id)
 
             return (
               <Fragment key={goods.id}>
-                <tr data-goods-id={goods.id} aria-selected={selected.has(goods.id)} className={`${expanded ? 'expanded ' : ''}${selected.has(goods.id) ? 'selected' : ''}`}>
+                <tr
+                  data-goods-id={goods.id}
+                  aria-selected={isSelected}
+                  tabIndex={-1}
+                  className={`${expanded ? 'expanded ' : ''}${isSelected ? 'selected' : ''}`}
+                >
+                  <td className="col-select">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      disabled={selectionDisabled}
+                      aria-label={`选择货品 ${goods.articleNumber}`}
+                      onChange={() => toggleSelection(goods.id)}
+                    />
+                  </td>
                   <td className="col-toggle">
                     <button
                       type="button"
@@ -144,7 +173,10 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
                   <td className="col-image">
                     <GoodsThumb url={goods.imageUrl} alt={`${goods.articleNumber} ${goods.name}`} className="small" zoomable />
                   </td>
-                  <td className="cell-article mono">{goods.articleNumber}</td>
+                  <td className="cell-article mono">
+                    {goods.articleNumber}
+                    {isSelected && <span className="sr-only">已选中</span>}
+                  </td>
                   <td className="cell-name">{goods.name || '—'}</td>
                   <td>
                     <button
@@ -178,29 +210,29 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
                     </time>
                   </td>
                   <td className="col-actions">
-                    <button type="button" className="link-button" disabled={disabled} onClick={() => onManageStock(goods)}>
+                    <button type="button" className="link-button" disabled={actionsDisabled} onClick={() => onManageStock(goods)}>
                       <Icon name="grid" />库存
                     </button>
-                    <button type="button" className="link-button" disabled={disabled} onClick={() => onEdit(goods)}>
+                    <button type="button" className="link-button" disabled={actionsDisabled} onClick={() => onEdit(goods)}>
                       <Icon name="edit" />编辑
                     </button>
-                    <button type="button" className="link-button danger" disabled={disabled} onClick={() => onDelete(goods)}>
+                    <button type="button" className="link-button danger" disabled={actionsDisabled} onClick={() => onDelete(goods)}>
                       <Icon name="trash" />删除
                     </button>
                   </td>
                 </tr>
                 {expanded && (
-                  <tr data-goods-owner-id={goods.id} className={`color-detail-row${selected.has(goods.id) ? ' selected' : ''}`} id={`color-detail-${goods.id}`}>
-                    <td colSpan={14}>
+                  <tr data-goods-owner-id={goods.id} className={`color-detail-row${isSelected ? ' selected' : ''}`} id={`color-detail-${goods.id}`}>
+                    <td colSpan={COLUMN_COUNT}>
                       <table className="color-table">
                         <thead>
                           <tr>
-                            <th>颜色编码</th>
-                            <th>颜色名称</th>
-                            <th>颜色值</th>
-                            <th className="numeric">库存</th>
-                            <th className="numeric">单价（元）</th>
-                            <th className="numeric">重量（g）</th>
+                            <th scope="col">颜色编码</th>
+                            <th scope="col">颜色名称</th>
+                            <th scope="col">颜色值</th>
+                            <th className="numeric" scope="col">库存</th>
+                            <th className="numeric" scope="col">单价（元）</th>
+                            <th className="numeric" scope="col">重量（g）</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -229,9 +261,9 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
           })}
         </tbody>
       </table>
-      {menu && !disabled && <GoodsContextMenu {...menu} count={selected.size} onClose={closeMenu} onDelete={() => {
+      {menu && !selectionDisabled && <GoodsContextMenu {...menu} count={selected.size} onClose={closeMenu} onDelete={() => {
         closeMenu()
-        void onDeleteMany(goods.filter((item) => selected.has(item.id)))
+        onDeleteMany(goods.filter((item) => selected.has(item.id)))
       }} />}
     </>
   )

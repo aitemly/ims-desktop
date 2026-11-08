@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { PointerEvent as ReactPointerEvent } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import type { Goods } from '../../../shared/goods'
 
 const TEXT_INPUT = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
@@ -7,20 +7,34 @@ const TEXT_INPUT = 'input, textarea, select, [contenteditable]:not([contentedita
 const INTERACTIVE = `button, a, img.zoomable, ${TEXT_INPUT}`
 const GOODS_ROW = '[data-goods-id], [data-goods-owner-id]'
 
+export interface GoodsMenuState {
+  x: number
+  y: number
+  /** Row that opened the menu, so focus can be handed back when it closes. */
+  trigger: HTMLElement | null
+}
+
 export function useGoodsSelection(goods: Goods[], disabled: boolean, selectionKey?: string) {
   const tableRef = useRef<HTMLTableElement>(null)
   const anchorRef = useRef(0)
+  const activeRowRef = useRef<HTMLElement | null>(null)
   const startAnimationRef = useRef<() => void>(() => {})
   const updateDragRef = useRef<(scroll: boolean) => void>(() => {})
   const dragRef = useRef<{
     pointerId: number; start: number; startY: number; y: number; moved: boolean; base: Set<number>; subtract: boolean
   } | null>(null)
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set())
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const [menu, setMenu] = useState<GoodsMenuState | null>(null)
+  const menuRef = useRef<GoodsMenuState | null>(null)
+
+  useEffect(() => {
+    menuRef.current = menu
+  }, [menu])
 
   useEffect(() => {
     dragRef.current = null
     anchorRef.current = 0
+    activeRowRef.current = null
     setSelected(new Set())
     setMenu(null)
   }, [selectionKey])
@@ -33,6 +47,8 @@ export function useGoodsSelection(goods: Goods[], disabled: boolean, selectionKe
         event.preventDefault()
         setSelected(new Set(goods.map((item) => item.id)))
       } else if (event.key === 'Escape') {
+        // The open context menu owns Escape so it can hand focus back to its row.
+        if (menuRef.current) return
         dragRef.current = null
         setMenu(null)
         setSelected(new Set())
@@ -90,6 +106,22 @@ export function useGoodsSelection(goods: Goods[], disabled: boolean, selectionKe
     }
   }, [goods])
 
+  function toggleSelection(id: number) {
+    if (disabled) return
+    setSelected((current) => {
+      const next = new Set(current)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+    const index = goods.findIndex((item) => item.id === id)
+    if (index >= 0) anchorRef.current = index
+  }
+
+  function toggleAll() {
+    if (disabled) return
+    setSelected((current) => current.size === goods.length ? new Set() : new Set(goods.map((item) => item.id)))
+  }
+
   function pointerDown(event: ReactPointerEvent<HTMLTableElement>) {
     if (disabled || event.button !== 0 || (event.ctrlKey && !event.metaKey && navigator.platform.includes('Mac'))) return
     if (!(event.target instanceof Element) || event.target.closest(INTERACTIVE)) return
@@ -110,14 +142,39 @@ export function useGoodsSelection(goods: Goods[], disabled: boolean, selectionKe
     }
     setSelected(next)
     if (!event.shiftKey) anchorRef.current = index
+    activeRowRef.current = row
     dragRef.current = { pointerId: event.pointerId, start, startY: event.clientY, y: event.clientY, moved: false, base, subtract }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
   return {
-    tableRef, selected, menu, setMenu,
+    tableRef, selected, menu, setMenu, toggleSelection, toggleAll,
     tableEvents: {
       onPointerDown: pointerDown,
+      onFocus(event: React.FocusEvent<HTMLTableElement>) {
+        const row = event.target instanceof Element ? event.target.closest<HTMLElement>(GOODS_ROW) : null
+        if (row) activeRowRef.current = row
+      },
+      onKeyDown(event: ReactKeyboardEvent<HTMLTableElement>) {
+        if (disabled) return
+        if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return
+        const target = event.target instanceof Element ? event.target.closest<HTMLElement>(GOODS_ROW) : null
+        // Fall back to the last active row only while the focus sits in the
+        // table body, so the header shortcuts are not hijacked.
+        const inBody = event.target instanceof Element && event.target.closest('tbody') !== null
+        const row = target ?? (inBody ? activeRowRef.current : null)
+        if (!row) return
+        const id = Number(row.dataset.goodsId ?? row.dataset.goodsOwnerId)
+        if (!Number.isFinite(id)) return
+        event.preventDefault()
+        dragRef.current = null
+        if (!selected.has(id)) {
+          setSelected(new Set([id]))
+          anchorRef.current = goods.findIndex((item) => item.id === id)
+        }
+        const bounds = row.getBoundingClientRect()
+        setMenu({ x: bounds.left + 24, y: bounds.bottom - 8, trigger: row })
+      },
       onPointerMove(event: ReactPointerEvent<HTMLTableElement>) {
         const drag = dragRef.current
         if (!drag || drag.pointerId !== event.pointerId) return
@@ -149,7 +206,8 @@ export function useGoodsSelection(goods: Goods[], disabled: boolean, selectionKe
           setSelected(new Set([id]))
           anchorRef.current = goods.findIndex((item) => item.id === id)
         }
-        setMenu({ x: event.clientX, y: event.clientY })
+        if (row) activeRowRef.current = row
+        setMenu({ x: event.clientX, y: event.clientY, trigger: row ?? activeRowRef.current })
       }
     }
   }
