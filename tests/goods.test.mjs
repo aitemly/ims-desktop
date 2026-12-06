@@ -2025,6 +2025,27 @@ test('saving unchanged stock leaves the goods untouched and records no undo step
   await call('remove', goods.id)
 })
 
+test('updates that omit goods-level attributes keep the stored values', async () => {
+  const value = input('PARTIAL', { name: '保留名称' })
+  const created = await call('create', value)
+  const goods = created.goods
+  const { name, unitPrice, weight, ...omitted } = value
+
+  const updated = await call('update', goods.id, { ...omitted, colors: goods.colors })
+  assert.equal(updated.ok, true, JSON.stringify(updated))
+  assert.equal(updated.goods.name, '保留名称')
+  assert.equal(updated.goods.unitPrice, goods.unitPrice)
+  assert.equal(updated.goods.weight, goods.weight)
+  assert.equal(updated.goods.cartonSize, goods.cartonSize)
+  assert.equal(updated.goods.capacity, goods.capacity)
+
+  // 显式清空仍然生效
+  const cleared = await call('update', goods.id, { ...value, name: '' })
+  assert.equal(cleared.ok, true)
+  assert.equal(cleared.goods.name, '')
+  await call('remove', goods.id)
+})
+
 test('undo restores deleted goods with images and reverts stock updates', async () => {
   const value = input('UNDO', {
     image: uploadImage(),

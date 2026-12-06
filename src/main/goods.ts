@@ -366,14 +366,15 @@ function normalizeColors(value: unknown, defaults: GoodsAttributes): ColorInput[
 
 function normalizeInput(value: unknown, existing?: Goods): GoodsInput {
   const input = value as Partial<Record<keyof GoodsInput, unknown>> | null
+  // 更新时省略的货品级字段一律沿用现有值，避免部分提交悄悄清空名称或属性
   const attributes = normalizeAttributes({
-    unitPrice: input?.unitPrice,
+    unitPrice: input?.unitPrice === undefined ? existing?.unitPrice : input.unitPrice,
     cartonSize: input?.cartonSize === undefined ? existing?.cartonSize ?? '' : input.cartonSize,
     capacity: input?.capacity === undefined ? existing?.capacity ?? 0 : input.capacity,
-    weight: input?.weight
+    weight: input?.weight === undefined ? existing?.weight : input.weight
   }, '货品', existing?.cartonSize === '' ? existing.volume : 0)
   return {
-    name: optionalText(input?.name, '货品名称', 200),
+    name: optionalText(input?.name === undefined ? existing?.name ?? '' : input.name, '货品名称', 200),
     articleNumber: requireText(input?.articleNumber, '货号', 100),
     image: normalizeImage(input?.image),
     ...attributes,
