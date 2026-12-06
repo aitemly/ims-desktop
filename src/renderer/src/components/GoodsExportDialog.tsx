@@ -8,7 +8,7 @@ interface Props {
   viewMode: 'table' | 'grid'
   keyword: string
   onClose: () => void
-  onExported: () => void
+  onExported: (format: ExportFormat) => void
 }
 type ExportFormat = 'xlsx' | 'pdf'
 const DEFAULT_FIELDS: Record<ExportDimension, ExportField[]> = {
@@ -107,7 +107,7 @@ export function GoodsExportDialog({ viewMode, keyword, onClose, onExported }: Pr
     try {
       const result = await window.goodsTransferApi.saveExport(preview.token, format === 'pdf' ? pdfOptions : undefined)
       if (!result.ok) setError(result.message)
-      else if (!result.value.canceled) onExported()
+      else if (!result.value.canceled) onExported(format)
     } catch { setError('导出失败，请检查保存位置后重试') } finally { setBusy(false) }
   }
 

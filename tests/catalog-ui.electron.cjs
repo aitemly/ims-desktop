@@ -1321,6 +1321,25 @@ async function main() {
     assert.equal(sheet.getCell('C2').value, goods.stock)
   })
 
+  await check('export toast names the chosen format instead of the current view', async () => {
+    await click('列表')
+    await search('UI-0042')
+    await idle()
+    for (const [format, label] of [['pdf', 'PDF'], ['xlsx', 'Excel']]) {
+      await click('批量导出')
+      await waitFor(() => document.querySelector('.transfer-goods-list input'), 'export goods loaded')
+      await evaluate((format) => document.querySelector(`input[name="export-format"][value="${format}"]`).click(), format)
+      await click('预览导出数据')
+      await waitForExportPreview()
+      savePath = join(artifacts, `toast-${format}.${format}`)
+      await click(`确认导出 ${label}`)
+      await waitFor(() => !document.querySelector('.transfer-dialog'), `${label} saved`)
+      assert.match(await evaluate(() => document.querySelector('.toast').textContent), new RegExp(`已导出 ${label} 文件`))
+    }
+    await search('')
+    await idle()
+  })
+
   await check('card export creates a PDF from the color preview with embedded images and no local URLs', async () => {
     const goods = (await handlers.get('goods:list')(authenticatedEvent)).find((item) => item.articleNumber === 'UI-0042')
     const webp = await evaluate(() => {

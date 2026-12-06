@@ -563,9 +563,9 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
           }}
         />
       )}
-      {transfer === 'export' && <GoodsExportDialog viewMode={viewMode} keyword={keyword} onClose={() => setTransfer(null)} onExported={() => {
+      {transfer === 'export' && <GoodsExportDialog viewMode={viewMode} keyword={keyword} onClose={() => setTransfer(null)} onExported={(format) => {
         setTransfer(null)
-        showToast(`已导出 ${viewMode === 'table' ? 'Excel' : 'PDF'} 文件`, false)
+        showToast(`已导出 ${format === 'xlsx' ? 'Excel' : 'PDF'} 文件`, false)
       }} />}
       {transfer === 'import' && <GoodsImportDialog onClose={() => setTransfer(null)} onImported={(result) => {
         setTransfer(null)
