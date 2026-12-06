@@ -15,9 +15,11 @@ const DEFAULT_FIELDS: Record<ExportDimension, ExportField[]> = {
   goods: ['articleNumber', 'name', 'imageUrl', 'unitPrice', 'cartonSize', 'volume', 'capacity', 'cartonCount', 'weight', 'stock', 'colorCount'],
   color: ['articleNumber', 'name', 'code', 'colorName', 'colorHex', 'colorImageUrl', 'colorStock', 'colorUnitPrice', 'colorWeight']
 }
+// 与主进程 SQL 的 lower() 一致：列值只折叠 ASCII 大小写，关键词在 goods.ts 里已整体小写
+const asciiLower = (value: string) => value.replace(/[A-Z]/g, (char) => char.toLowerCase())
 function matches(goods: Goods, keyword: string): boolean {
   const text = keyword.trim().toLowerCase()
-  return !text || [goods.articleNumber, goods.name, ...goods.colors.map((color) => color.code)].some((value) => value.toLowerCase().includes(text))
+  return !text || [goods.articleNumber, goods.name, ...goods.colors.map((color) => color.code)].some((value) => asciiLower(value).includes(text))
 }
 
 export function GoodsExportDialog({ viewMode, keyword, onClose, onExported }: Props) {
