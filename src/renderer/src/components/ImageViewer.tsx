@@ -178,6 +178,12 @@ function ImageViewer({ url, alt, onClose }: ImageViewerProps) {
     }
   }
 
+  // 指针被系统取消（手势接管等）只结束拖动，不按「点击空白」关闭
+  function handlePointerCancel() {
+    dragRef.current = null
+    setDragging(false)
+  }
+
   function handleDoubleClick(event: React.MouseEvent) {
     const { cx, cy } = stagePoint(event)
     zoomTo(scaleRef.current === MIN_SCALE ? 2.5 : MIN_SCALE, cx, cy)
@@ -191,7 +197,7 @@ function ImageViewer({ url, alt, onClose }: ImageViewerProps) {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
       >
         {failed ? (
           <p className="muted" role="status">图片加载失败</p>
