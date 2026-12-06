@@ -664,10 +664,18 @@ type UndoOperation =
   | { kind: 'delete'; items: DeletedGoods[] }
   | { kind: 'stock'; goodsId: number; previous: ColorStockInput[]; applied: ColorStockInput[] }
 
+// 撤销历史只保留最近的操作，避免长时间运行后无限增长
+const UNDO_HISTORY_LIMIT = 100
 const undoStack: UndoOperation[] = []
+
+function rememberUndo(operation: UndoOperation): void {
+  undoStack.push(operation)
+  if (undoStack.length > UNDO_HISTORY_LIMIT) undoStack.shift()
+}
 
 async function updateColorStocks(id: number, stocks: ColorStockInput[]): Promise<Goods> {
   const database = getDatabase()
+  // 库存没有变化时不写库、不入撤销栈，空保存不应改变排序或占用撤销步骤
   const previous = inTransaction(database, () => {
     const existing = database.prepare('SELECT id FROM goods WHERE id = ?').get(id)
     if (!existing) {
@@ -708,7 +716,7 @@ async function removeGoods(ids: number[]): Promise<void> {
   if (items.length === 0) return
   const imageFiles = items.flatMap(({ goods, colors }) => [goods.image_file, ...colors.map((color) => color.image_file)])
   await Promise.all(imageFiles.filter((file): file is string => file !== null).map(trashGoodsImage))
-  undoStack.push({ kind: 'delete', items })
+  rememberUndo({ kind: 'delete', items })
 }
 
 function undoDelete(operation: Extract<UndoOperation, { kind: 'delete' }>): GoodsUndoResult {

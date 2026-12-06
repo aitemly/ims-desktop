@@ -424,6 +424,30 @@ test('color provenance migration preserves existing black and custom values as m
   } finally { database.close() }
 })
 
+// 必须排在所有会写入撤销栈的用例之前：撤销栈是模块级共享的，这里依赖它一开始为空。
+test('undo history keeps only the most recent 100 operations', async () => {
+  assert.equal((await call('undo')).ok, false, 'this test must run before any other undoable operation')
+
+  const oldest = (await call('create', input('UNDO-LIMIT-OLDEST'))).goods
+  await call('remove', oldest.id)
+  const target = (await call('create', input('UNDO-LIMIT', {
+    colors: [{ code: 'UNDO-LIMIT-01', colorName: '绿色', colorHex: '#28876C', stock: 0 }]
+  }))).goods
+  const colorId = target.colors[0].id
+  for (let stock = 1; stock <= 100; stock++) {
+    assert.equal((await call('update-stock', target.id, [{ id: colorId, stock }])).ok, true)
+  }
+
+  for (let undone = 0; undone < 100; undone++) {
+    assert.equal((await call('undo')).ok, true, `undo ${undone + 1} of 100`)
+  }
+  assert.equal((await call('list')).find((item) => item.id === target.id).stock, 0)
+  assert.equal((await call('undo')).ok, false, 'the oldest delete fell off the history')
+  assert.ok(!(await call('list')).some((item) => item.id === oldest.id))
+  await call('remove', target.id)
+  await call('undo')
+})
+
 test('color provenance survives editing, stock updates and delete undo, including explicitly selected black', async () => {
   const created = await call('create', input('SOURCE-PERSIST', { colors: [
     { code: 'SOURCE-AUTO', colorName: '', colorHex: '#0055FF', colorHexSource: 'auto' },
