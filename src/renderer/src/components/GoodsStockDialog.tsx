@@ -197,7 +197,8 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
           <button type="button" className="button" onClick={requestClose} disabled={saving}>
             取消
           </button>
-          <button type="submit" className="button primary" disabled={saving || goods.colors.length === 0} aria-busy={saving}>
+          {/* 没有改动时不入撤销栈，因此也不提供保存，避免空保存后再点「撤销」回退更早的操作 */}
+          <button type="submit" className="button primary" disabled={saving || !dirty || goods.colors.length === 0} aria-busy={saving}>
             {saving ? <><span className="loading-spinner" aria-hidden="true" /> 保存中…</> : <><Icon name="check" /> 保存库存</>}
           </button>
         </footer>

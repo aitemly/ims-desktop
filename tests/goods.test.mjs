@@ -2005,6 +2005,26 @@ test('stock management updates only color stock and validates input and ownershi
   await call('remove', foreignGoods.goods.id)
 })
 
+test('saving unchanged stock leaves the goods untouched and records no undo step', async () => {
+  const created = await call('create', input('STOCK-NOOP', {
+    colors: [{ code: 'STOCK-NOOP-01', colorName: '绿色', colorHex: '#28876C', stock: 5 }]
+  }))
+  const goods = created.goods
+  const colorId = goods.colors[0].id
+
+  const changed = await call('update-stock', goods.id, [{ id: colorId, stock: 9 }])
+  assert.equal(changed.ok, true)
+  const unchanged = await call('update-stock', goods.id, [{ id: colorId, stock: 9 }])
+  assert.equal(unchanged.ok, true)
+  assert.equal(unchanged.goods.updatedAt, changed.goods.updatedAt)
+
+  // 空保存不占撤销步骤：第一次撤销就回到真正的上一次修改
+  const undone = await call('undo')
+  assert.equal(undone.ok, true)
+  assert.equal((await call('list')).find((item) => item.id === goods.id).stock, 5)
+  await call('remove', goods.id)
+})
+
 test('undo restores deleted goods with images and reverts stock updates', async () => {
   const value = input('UNDO', {
     image: uploadImage(),

@@ -687,6 +687,7 @@ async function updateColorStocks(id: number, stocks: ColorStockInput[]): Promise
     if (stocks.length !== ownedIds.size || stocks.some((item) => !ownedIds.has(item.id))) {
       throw new GoodsValidationError('颜色不存在或不属于当前货品')
     }
+    if (stocks.every((item) => ownedIds.get(item.id) === item.stock)) return null
     const update = database.prepare('UPDATE goods_colors SET stock = ? WHERE id = ?')
     for (const item of stocks) {
       update.run(item.stock, item.id)
@@ -694,7 +695,7 @@ async function updateColorStocks(id: number, stocks: ColorStockInput[]): Promise
     database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), id)
     return stocks.map((item) => ({ id: item.id, stock: ownedIds.get(item.id) as number }))
   })
-  undoStack.push({ kind: 'stock', goodsId: id, previous, applied: stocks })
+  if (previous) rememberUndo({ kind: 'stock', goodsId: id, previous, applied: stocks })
   return getGoods(database, id)
 }
 
