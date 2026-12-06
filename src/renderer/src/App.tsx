@@ -81,6 +81,12 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
     setQuery((current) => ({ ...current, page: current.viewMode === 'grid' ? 1 : current.page, revision: current.revision + 1 }))
   }, [])
 
+  // 编辑后：默认排序（更新时间倒序）会把货品移到最前，回第 1 页能看到结果；
+  // 显式排序时留在当前页，不丢失浏览位置
+  function pageAfterEdit(current: CatalogQuery): number {
+    return current.viewMode === 'table' && current.sort !== null ? current.page : 1
+  }
+
   useEffect(() => {
     const timer = setTimeout(() => {
       setQuery((current) => current.keyword === keywordInput ? current : { ...current, keyword: keywordInput, page: 1 })
@@ -557,9 +563,10 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
           goods={editing.goods}
           onClose={() => setEditing(null)}
           onSaved={() => {
+            const wasEdit = editing.goods !== null
             setEditing(null)
             setMutationError(null)
-            setQuery((current) => ({ ...current, page: 1, revision: current.revision + 1 }))
+            setQuery((current) => ({ ...current, page: wasEdit ? pageAfterEdit(current) : 1, revision: current.revision + 1 }))
           }}
         />
       )}
@@ -580,7 +587,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
           onSaved={() => {
             setStockEditing(null)
             setMutationError(null)
-            setQuery((current) => ({ ...current, page: 1, revision: current.revision + 1 }))
+            setQuery((current) => ({ ...current, page: pageAfterEdit(current), revision: current.revision + 1 }))
             showToast('库存已更新', true)
           }}
         />
@@ -605,7 +612,8 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
             </button>
           )}
         </div>
-      )}      <ImageViewerHost />
+      )}
+      <ImageViewerHost />
       <SettingsDrawer open={settingsPanel.isOpen} onClose={settingsPanel.close} />
     </div>
   )

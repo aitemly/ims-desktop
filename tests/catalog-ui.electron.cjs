@@ -2159,6 +2159,64 @@ async function main() {
     await idle()
   })
 
+  await check('editing keeps the current page under an explicit sort and returns to the first page by default', async () => {
+    const pageText = () => evaluate(() => document.querySelector('.pagination [aria-live="polite"]').textContent)
+    const sortState = async (name) => evaluate((name) => {
+      const cell = [...document.querySelectorAll('.goods-table > thead th')].find((cell) => cell.textContent.includes(name))
+      return cell ? cell.getAttribute('aria-sort') : null
+    }, name)
+    const clickSort = async (name) => {
+      await evaluate((name) => {
+        const button = [...document.querySelectorAll('.goods-table > thead th')].find((cell) => cell.textContent.includes(name))?.querySelector('button')
+        if (!button) throw new Error(`Sortable header unavailable: ${name}`)
+        button.click()
+      }, name)
+      await delay(150)
+      await idle()
+    }
+    const setPageSize = async (size) => {
+      await evaluate((size) => {
+        const select = document.querySelector('.page-size select')
+        select.value = String(size)
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      }, size)
+      await idle()
+    }
+    const saveStock = async () => {
+      await evaluate(() => [...document.querySelectorAll('[data-goods-id] .col-actions button')].find((button) => button.textContent.trim() === '库存').click())
+      await waitFor(() => !!document.querySelector('.stock-dialog[open]'), 'stock dialog opened')
+      // 保存按钮在未改动时是禁用的，确保写入一个不同的值
+      await evaluate(() => {
+        const input = document.querySelector('.stock-field input')
+        const next = input.value === '7' ? '8' : '7'
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, next)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await click('保存库存')
+      await waitFor(() => !document.querySelector('.stock-dialog'), 'stock saved')
+      await idle()
+    }
+    await search('UI-0')
+    await idle()
+    await setPageSize(5)
+    for (let attempt = 0; attempt < 3 && (await sortState('货号')) !== 'ascending'; attempt++) await clickSort('货号')
+    await click('下一页')
+    await idle()
+    assert.match(await pageText(), /第 2 \//)
+    await saveStock()
+    assert.match(await pageText(), /第 2 \//, 'explicit sort keeps the current page after saving')
+    for (let attempt = 0; attempt < 3 && (await sortState('货号')) !== 'none'; attempt++) await clickSort('货号')
+    assert.match(await pageText(), /第 1 \//)
+    await click('下一页')
+    await idle()
+    assert.match(await pageText(), /第 2 \//)
+    await saveStock()
+    assert.match(await pageText(), /第 1 \//, 'default sort returns to the first page after saving')
+    await setPageSize(10)
+    await search('')
+    await idle()
+  })
+
   await check('settings gear opens an accessible drawer and Escape restores trigger focus', async () => {
     window.setContentSize(800, 500)
     await delay(80)
