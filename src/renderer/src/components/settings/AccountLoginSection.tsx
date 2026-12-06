@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps, type ComponentType, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { CredentialErrors } from './validate-credentials'
 import { validateCredentials } from './validate-credentials'
 import { useSettings } from './SettingsProvider'
@@ -6,21 +6,14 @@ import { ToggleSwitch } from './ToggleSwitch'
 
 const credentialFields = ['currentPassword', 'username', 'password', 'confirmPassword'] as const
 const credentialAutoComplete = {
-  current: { ['auto' + 'Complete']: 'current-password' },
-  username: { ['auto' + 'Complete']: 'username' },
-  newPassword: { ['auto' + 'Complete']: 'new-password' }
+  current: { autoComplete: 'current-password' },
+  username: { autoComplete: 'username' },
+  newPassword: { autoComplete: 'new-password' }
 }
 type FormMode = 'enable' | 'edit' | null
 type PendingAction = 'save' | 'disable' | null
 /** 焦点归还目标：开关按钮或内联链接 */
 type FocusTarget = 'toggle' | 'inline' | null
-
-/** ToggleSwitch 的额外属性透传由 F6 负责实现，这里先按目标契约声明并调用 */
-type AccountToggleProps = ComponentProps<typeof ToggleSwitch> & {
-  'aria-expanded'?: boolean
-  'aria-controls'?: string
-}
-const AccountToggleSwitch = ToggleSwitch as unknown as ComponentType<AccountToggleProps>
 
 export function AccountLoginSection() {
   const { settings, setCredentials, disableLogin } = useSettings()
@@ -239,7 +232,7 @@ export function AccountLoginSection() {
           <strong>密码登录</strong>
           <p>{auth.loginEnabled ? '已开启密码登录，下次打开应用时需要登录。' : '当前无需登录，任何能打开本应用的人都可以使用。'}</p>
         </div>
-        <AccountToggleSwitch
+        <ToggleSwitch
           checked={auth.loginEnabled}
           label="密码登录"
           busy={switchBusy}
