@@ -35,7 +35,8 @@ export function handleGoodsImageProtocol(): void {
 
   protocol.handle(SCHEME, (request) => {
     if (!isAccessAllowed()) return new Response(null, { status: 401 })
-    const fileName = decodeURIComponent(new URL(request.url).pathname.slice(1))
+    // 文件名由应用生成（UUID + 扩展名），无需解码；白名单同时挡住畸形的转义序列
+    const fileName = new URL(request.url).pathname.slice(1)
 
     // 只允许访问由应用生成的文件名，防止路径穿越
     if (!FILE_NAME_PATTERN.test(fileName)) {

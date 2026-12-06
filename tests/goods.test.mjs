@@ -363,6 +363,8 @@ test('legacy images move to the goods directory and mixed directories remain rea
   assert.equal(await readFile(join(goodsDirectory, fileName), 'utf8'), 'legacy-image-bytes')
   const handler = imageHandlers.get('ims-image')
   assert.equal(await (await handler({ url: images.goodsImageUrl(fileName) })).text(), 'legacy-image-bytes')
+  // 畸形转义序列按普通文件名处理：命中白名单拒绝，而不是让处理器抛异常
+  assert.equal((await handler({ url: 'ims-image://local/%E0%A4%A.png' })).status, 404)
   await mkdir(legacyDirectory)
   await writeFile(join(legacyDirectory, fallbackFile), 'fallback-image-bytes')
   images.handleGoodsImageProtocol()
