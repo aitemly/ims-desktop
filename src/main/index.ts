@@ -39,6 +39,19 @@ function createWindow(): void {
     }
   })
 
+  // 与辅助窗口一致：拒绝新开窗口，并阻止渲染进程主动导航到其他站点，
+  // 避免 contextBridge 暴露的接口跟随到任意外部页面。同源跳转要放行，
+  // 否则开发服务器的热重载（location.reload）也会被拦下。
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', (event) => {
+    try {
+      if (new URL(event.url).origin === new URL(mainWindow.webContents.getURL()).origin) return
+    } catch {
+      // 无法解析的地址按外部地址处理
+    }
+    event.preventDefault()
+  })
+
   mainWindow.once('ready-to-show', () => {
     mainWindow.show()
   })
