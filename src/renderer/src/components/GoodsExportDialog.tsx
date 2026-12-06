@@ -64,13 +64,14 @@ export function GoodsExportDialog({ viewMode, keyword, onClose, onExported }: Pr
     void window.goodsApi.list().then((items) => {
       if (canceled) return
       setGoods(items)
+      // 先在 updater 外登记新货品：StrictMode 开发模式会把 updater 调用两次，
+      // 第二次若再读到已登记的 ID 就会漏选。
+      const unseen = items.filter((item) => !seenIdsRef.current.has(item.id))
+      for (const item of unseen) seenIdsRef.current.add(item.id)
       setSelected((current) => {
         const next = new Set(current)
-        for (const item of items) {
-          if (!seenIdsRef.current.has(item.id)) {
-            seenIdsRef.current.add(item.id)
-            if (matches(item, keyword)) next.add(item.id)
-          }
+        for (const item of unseen) {
+          if (matches(item, keyword)) next.add(item.id)
         }
         return next
       })
