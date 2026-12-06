@@ -708,6 +708,11 @@ async function main() {
       assert.equal(await evaluate(() => !!document.querySelector('.color-detail-row')), selector.startsWith('.color-table'))
       await evaluate(() => document.querySelector('[aria-label="放大"]').click())
       assert.equal(await evaluate(() => document.querySelector('.image-viewer-scale').textContent), '125%')
+      // 焦点陷阱：焦点落到工具栏之外（点击舞台后回到 body）时 Tab 仍应留在工具栏，首尾之间 Shift+Tab 循环
+      await evaluate(() => { document.activeElement.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })) })
+      assert.equal(await evaluate(() => document.activeElement.getAttribute('aria-label')), '缩小')
+      await evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })))
+      assert.equal(await evaluate(() => document.activeElement.getAttribute('aria-label')), '关闭大图预览')
       await screenshot(selector.startsWith('.color-table') ? 'list-color-image-viewer' : selector.startsWith('.col-image') ? 'list-main-image-viewer' : 'list-summary-image-viewer')
       await shortcut('Escape', [])
       assert.equal(await evaluate(() => !!document.querySelector('.image-viewer-overlay')), false)

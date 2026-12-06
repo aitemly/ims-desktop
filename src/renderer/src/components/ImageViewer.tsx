@@ -28,6 +28,7 @@ interface ImageViewerProps {
 
 function ImageViewer({ url, alt, onClose }: ImageViewerProps) {
   const stageRef = useRef<HTMLDivElement>(null)
+  const toolbarRef = useRef<HTMLDivElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number; moved: boolean; onImage: boolean } | null>(null)
   const scaleRef = useRef(1)
@@ -70,15 +71,24 @@ function ImageViewer({ url, alt, onClose }: ImageViewerProps) {
         return
       }
       if (event.key === 'Tab') {
-        // 焦点陷阱：仅在工具栏按钮间循环
-        const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.image-viewer-toolbar button'))
+        // 焦点陷阱：仅在工具栏可用按钮间循环。焦点落在工具栏之外（例如点击舞台后回到 body）时
+        // 也要接住 Tab，否则会移到底层页面；禁用按钮不参与循环。
+        const toolbar = toolbarRef.current
+        const buttons = toolbar
+          ? Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button')).filter((button) => !button.disabled)
+          : []
         if (buttons.length === 0) return
         const first = buttons[0]
         const last = buttons[buttons.length - 1]
-        if (event.shiftKey && document.activeElement === first) {
+        const active = document.activeElement
+        const inside = active instanceof Node && toolbar?.contains(active) === true
+        if (!inside) {
+          event.preventDefault()
+          ;(event.shiftKey ? last : first).focus()
+        } else if (event.shiftKey && active === first) {
           event.preventDefault()
           last.focus()
-        } else if (!event.shiftKey && document.activeElement === last) {
+        } else if (!event.shiftKey && active === last) {
           event.preventDefault()
           first.focus()
         }
@@ -196,7 +206,7 @@ function ImageViewer({ url, alt, onClose }: ImageViewerProps) {
           />
         )}
       </div>
-      <div className="image-viewer-toolbar">
+      <div ref={toolbarRef} className="image-viewer-toolbar">
         <button type="button" className="icon-button" aria-label="缩小" disabled={scale <= MIN_SCALE} onClick={() => zoomTo(scaleRef.current / 1.25)}>
           <Icon name="minus" />
         </button>
