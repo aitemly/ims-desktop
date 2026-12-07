@@ -31,6 +31,7 @@ let loginDelay = 0
 let loginCalls = 0
 let failNextLogin = false
 let failNextSession = false
+let injectedCredentialError = null
 const expectedFailures = []
 const requests = []
 const handlers = new Map()
@@ -195,6 +196,15 @@ async function shortcut(keyCode, modifiers = ['meta']) {
   await delay(40)
 }
 
+async function realTab() {
+  const debuggerSession = window.webContents.debugger
+  if (!debuggerSession.isAttached()) debuggerSession.attach('1.3')
+  const definition = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 48 }
+  await debuggerSession.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', ...definition })
+  await debuggerSession.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...definition })
+  await delay(40)
+}
+
 async function selectedCount() {
   return evaluate(() => document.querySelectorAll('[data-goods-id][aria-selected="true"]').length)
 }
@@ -280,6 +290,11 @@ async function main() {
               failNextLogin = false
               throw new Error('Simulated login transport failure')
             }
+          }
+          if (name === 'auth:set-credentials' && injectedCredentialError) {
+            const error = injectedCredentialError
+            injectedCredentialError = null
+            return { ok: false, error }
           }
           if (name === 'goods:list-page') {
             const query = args[1]
@@ -2282,6 +2297,38 @@ async function main() {
     await setInput('.settings-form input[name="confirmPassword"]', 'different-password')
     await click('保存并开启')
     await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('两次输入的密码不一致'), 'password confirmation validation')
+    assert.equal(await evaluate(() => document.activeElement?.id), 'settings-confirm-password', 'confirmation errors take focus')
+
+    // ★6 服务端字段错误在忙碌状态解除后仍必须把焦点交给对应输入框。
+    await setInput('.settings-form input[name="confirmPassword"]', UI_PASSWORD)
+    injectedCredentialError = { code: 'VALIDATION', message: 'Injected server password error', path: 'password' }
+    await click('保存并开启')
+    await waitFor(() => {
+      const input = document.querySelector('#settings-password')
+      return document.querySelector('#settings-password-error')?.textContent.includes('Injected server password error') && !input.disabled
+    }, 'server password error rendered after busy state')
+    assert.equal(await evaluate(() => document.activeElement?.id), 'settings-password', 'server password errors take focus')
+    assert.deepEqual(await evaluate(() => {
+      const input = document.querySelector('#settings-password')
+      return { invalid: input.getAttribute('aria-invalid'), describedBy: input.getAttribute('aria-describedby') }
+    }), { invalid: 'true', describedBy: 'settings-password-rule settings-password-error' })
+
+    await setInput('.settings-form input[name="password"]', UI_PASSWORD)
+    await setInput('.settings-form input[name="confirmPassword"]', UI_PASSWORD)
+    injectedCredentialError = { code: 'VALIDATION', message: 'Injected server confirmation error', path: 'confirmPassword' }
+    await click('保存并开启')
+    await waitFor(() => {
+      const input = document.querySelector('#settings-confirm-password')
+      return document.querySelector('#settings-confirm-password-error')?.textContent.includes('Injected server confirmation error') && !input.disabled
+    }, 'server confirmation error rendered after busy state')
+    assert.equal(await evaluate(() => document.activeElement?.id), 'settings-confirm-password', 'server confirmation errors take focus')
+    assert.deepEqual(await evaluate(() => {
+      const input = document.querySelector('#settings-confirm-password')
+      return { invalid: input.getAttribute('aria-invalid'), describedBy: input.getAttribute('aria-describedby') }
+    }), { invalid: 'true', describedBy: 'settings-confirm-password-error' })
+    assert.equal(databaseModule.getDatabase().prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0, 'server field errors write no credentials')
+
+    await setInput('.settings-form input[name="password"]', UI_PASSWORD)
     await setInput('.settings-form input[name="confirmPassword"]', UI_PASSWORD)
     await click('保存并开启')
     await waitFor(() => document.querySelector('[role="switch"]#settings-login-toggle')?.getAttribute('aria-checked') === 'true', 'login enabled from settings')
@@ -2511,11 +2558,10 @@ await check('login switch confirms disabling with a password and requires new cr
     assert.deepEqual(await passwordTypes(), ['password', 'password'])
 
     await setInput('.settings-form input[name="confirmPassword"]', 'other-password-99')
-    await evaluate(() => {
-      const confirmInput = document.querySelector('.settings-form input[name="confirmPassword"]')
-      confirmInput.focus()
-      document.querySelector('.settings-form input[name="password"]').focus()
-    })
+    await delay(40)
+    await evaluate(() => document.querySelector('.settings-form input[name="confirmPassword"]').focus())
+    await waitFor(() => document.activeElement === document.querySelector('.settings-form input[name="confirmPassword"]'), 'confirmation field focused before blur')
+    await realTab()
     await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('两次输入的密码不一致'), 'blur reports the mismatch without submitting')
     assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="confirmPassword"]').getAttribute('aria-invalid')), 'true')
 
@@ -2526,6 +2572,20 @@ await check('login switch confirms disabling with a password and requires new cr
     await evaluate(() => document.querySelector('.confirm-dialog .dialog-footer .button:not(.primary)').click())
     await waitFor(() => !document.querySelector('.confirm-dialog'), 'discard confirmation dismissed')
     assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="password"]').value), 'discard-me-1234', 'cancelling keeps the typed input')
+
+    // ★1 内联确认上的真实 Esc 只取消最内层，不得冒泡成抽屉关闭确认。
+    const dirtyPassword = await evaluate(() => document.querySelector('.settings-form input[name="password"]').value)
+    await click('取消')
+    await waitFor(() => document.querySelector('.confirm-dialog[open]')?.textContent.includes('确定放弃吗'), 'inline discard confirmation from cancel button')
+    await shortcut('Escape', [])
+    await waitFor(() => !document.querySelector('.confirm-dialog') && document.querySelector('.settings-form')?.contains(document.activeElement), 'Escape dismisses only the inline confirmation and restores form focus')
+    assert.deepEqual(await evaluate(() => ({
+      drawerOpen: !!document.querySelector('.settings-drawer[open]'),
+      formOpen: !!document.querySelector('.settings-form'),
+      drawerConfirmation: document.body.textContent.includes('确定关闭并放弃吗'),
+      password: document.querySelector('.settings-form input[name="password"]').value,
+      focusInForm: document.querySelector('.settings-form').contains(document.activeElement)
+    })), { drawerOpen: true, formOpen: true, drawerConfirmation: false, password: dirtyPassword, focusInForm: true })
 
     // ★1 关闭抽屉同样先确认
     await evaluate(() => document.querySelector('[aria-label="关闭设置"]').click())

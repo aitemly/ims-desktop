@@ -38,6 +38,7 @@ export function ConfirmDialog({ title, message, confirmLabel = '确认', cancelL
       aria-describedby="confirm-dialog-message"
       onCancel={(event) => {
         event.preventDefault()
+        event.stopPropagation()
         close()
       }}
     >

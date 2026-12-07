@@ -39,6 +39,7 @@ export function AccountLoginSection() {
   const confirmPasswordRef = useRef<HTMLInputElement>(null)
   const triggerRef = useRef<FocusTarget>(null)
   const restoreFocusRef = useRef(false)
+  const pendingServerFocusRef = useRef<CredentialField | null>(null)
   /** 凭据表单的字段 → ref 映射，校验失败时按字段聚焦 */
   const credentialFieldRefs: Record<CredentialField, React.RefObject<HTMLInputElement | null>> = {
     currentPassword: currentPasswordRef,
@@ -215,7 +216,7 @@ export function AccountLoginSection() {
         // 失败时保留当前密码输入便于直接改正后重试，但清掉尚未提交的新密码
         updateDraft({ password: '', confirmPassword: '' })
         setErrors({ [result.error.path]: result.error.message })
-        credentialFieldRefs[result.error.path].current?.focus()
+        pendingServerFocusRef.current = result.error.path
       } else {
         setFormError(result.error.message)
       }
@@ -244,6 +245,15 @@ export function AccountLoginSection() {
     if (currentPasswordRef.current) currentPasswordRef.current.focus()
     else usernameRef.current?.focus()
   }, [formMode, confirmingDisable])
+
+  // 服务端错误返回时输入仍因 busy 而 disabled；解除忙碌并提交 DOM 后再聚焦。
+  useEffect(() => {
+    if (busy) return
+    const field = pendingServerFocusRef.current
+    if (!field) return
+    pendingServerFocusRef.current = null
+    credentialFieldRefs[field].current?.focus()
+  }, [busy])
 
   // 取消或成功后把焦点还给触发它的开关或链接
   useEffect(() => {
