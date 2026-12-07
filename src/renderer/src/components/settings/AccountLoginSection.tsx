@@ -14,7 +14,6 @@ const credentialAutoComplete = {
   newPassword: { autoComplete: 'new-password' }
 }
 type FormMode = 'enable' | 'edit' | null
-type PendingAction = 'save' | 'disable' | null
 /** 焦点归还目标：开关按钮或内联链接 */
 type FocusTarget = 'toggle' | 'inline' | null
 
@@ -30,7 +29,6 @@ export function AccountLoginSection() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [pendingAction, setPendingAction] = useState<PendingAction>(null)
   const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null)
   const rowRef = useRef<HTMLDivElement>(null)
   const inlineActionRef = useRef<HTMLButtonElement>(null)
@@ -156,7 +154,6 @@ export function AccountLoginSection() {
       return
     }
     setBusy(true)
-    setPendingAction('disable')
     setActionError(null)
     setErrors({})
     try {
@@ -177,7 +174,6 @@ export function AccountLoginSection() {
       setActionError('操作失败，请重试')
     } finally {
       setBusy(false)
-      setPendingAction(null)
     }
   }
 
@@ -203,7 +199,6 @@ export function AccountLoginSection() {
       return
     }
     setBusy(true)
-    setPendingAction('save')
     try {
       const result = await setCredentials({
         username,
@@ -229,7 +224,6 @@ export function AccountLoginSection() {
       setFormError('操作失败，请重试')
     } finally {
       setBusy(false)
-      setPendingAction(null)
     }
   }
 
