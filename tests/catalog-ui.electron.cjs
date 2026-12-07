@@ -680,6 +680,59 @@ async function main() {
     await screenshot('list-scrolled')
   })
 
+  await check('row actions stay pinned inside the data area while the table scrolls horizontally', async () => {
+    const actions = () => evaluate(() => {
+      const content = document.querySelector('.catalog-content')
+      const bounds = content.getBoundingClientRect()
+      const button = (text) => [...document.querySelectorAll('.goods-table .col-actions button')].find((item) => item.textContent.includes(text))
+      const box = (element) => { const rect = element.getBoundingClientRect(); return { left: rect.left, right: rect.right } }
+      return {
+        scrollLeft: content.scrollLeft, scrollWidth: content.scrollWidth, clientWidth: content.clientWidth,
+        content: { left: bounds.left, right: bounds.right },
+        del: box(button('删除')), header: box(document.querySelector('.goods-table > thead .col-actions'))
+      }
+    })
+    const colors = () => evaluate(() => {
+      const row = document.querySelector('[data-goods-id]')
+      const tinted = (selector) => getComputedStyle(row.querySelector(selector)).backgroundColor
+      return {
+        catalog: getComputedStyle(document.querySelector('.catalog')).backgroundColor,
+        row: getComputedStyle(row).backgroundColor, actions: tinted('.col-actions'), other: tinted('.cell-name')
+      }
+    })
+    const initial = await actions()
+    assert.ok(initial.scrollWidth > initial.clientWidth, JSON.stringify(initial))
+    assert.ok(initial.del.left >= initial.content.left && initial.del.right <= initial.content.right, JSON.stringify(initial))
+    assert.ok(initial.header.left >= initial.content.left && initial.header.right <= initial.content.right, JSON.stringify(initial))
+    await evaluate(() => { document.querySelector('.catalog-content').scrollLeft = 300 })
+    await delay(60)
+    const scrolled = await actions()
+    assert.ok(scrolled.scrollLeft > 0)
+    assert.ok(Math.abs(scrolled.del.right - initial.del.right) <= 1, 'delete stays pinned while the table scrolls')
+    assert.ok(Math.abs(scrolled.header.right - initial.header.right) <= 1, 'actions header stays pinned while the table scrolls')
+    await evaluate(() => { document.querySelector('.catalog-content').scrollLeft = 0 })
+    await delay(60)
+    // The pinned column paints its own background, so it has to follow the row state.
+    await mouse('mouseMove', { x: 5, y: 5 })
+    await delay(250)
+    const plain = await colors()
+    assert.equal(plain.actions, plain.catalog, JSON.stringify(plain))
+    const point = await rowPoint(0)
+    await mouse('mouseMove', point)
+    await delay(250)
+    const hovered = await colors()
+    assert.equal(hovered.actions, hovered.row, JSON.stringify(hovered))
+    await mouse('mouseDown', point)
+    await mouse('mouseUp', point)
+    await delay(250)
+    const selected = await colors()
+    assert.equal(selected.actions, selected.other, JSON.stringify(selected))
+    assert.notEqual(selected.actions, hovered.actions, JSON.stringify(selected))
+    await screenshot('list-pinned-actions')
+    await shortcut('Escape', [])
+    assert.equal(await selectedCount(), 0)
+  })
+
   await check('next/previous pages replace rows and reset the data scroll position', async () => {
     await click('下一页')
     await idle()
@@ -739,6 +792,12 @@ async function main() {
   await check('mouse dragging selects rows in both directions; row controls keep their behavior', async () => {
     window.setContentSize(1440, 1000)
     await delay(80)
+    const fit = await evaluate(() => {
+      const content = document.querySelector('.catalog-content')
+      const columns = [...document.querySelectorAll('.goods-table > thead th')].map((th) => `${th.textContent.trim() || th.className}:${Math.round(th.getBoundingClientRect().width)}`)
+      return { scrollWidth: content.scrollWidth, clientWidth: content.clientWidth, columns }
+    })
+    assert.ok(fit.scrollWidth <= fit.clientWidth, `the whole table fits at 1440 without horizontal scrolling: ${JSON.stringify(fit)}`)
     const first = await rowPoint(0)
     const third = await rowPoint(2)
     await mouse('mouseDown', first)
