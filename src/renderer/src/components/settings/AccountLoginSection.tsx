@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import type { CredentialErrors } from './validate-credentials'
-import { validateCredentials } from './validate-credentials'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react'
+import { ConfirmDialog } from '../ConfirmDialog'
+import { Icon } from '../Icon'
+import { createCredentialDraft, EMPTY_CREDENTIAL_DRAFT, isCredentialDraftDirty, type CredentialDraft } from './credential-form'
+import type { CredentialErrors, CredentialField } from './validate-credentials'
+import { CREDENTIAL_FIELDS, isCredentialField, validateCredentials } from './validate-credentials'
 import { useSettings } from './SettingsProvider'
 import { ToggleSwitch } from './ToggleSwitch'
+import { useUnsavedChangesGuard } from './unsaved-changes'
 
-const credentialFields = ['currentPassword', 'username', 'password', 'confirmPassword'] as const
 const credentialAutoComplete = {
   current: { autoComplete: 'current-password' },
   username: { autoComplete: 'username' },
@@ -19,36 +22,65 @@ export function AccountLoginSection() {
   const { settings, setCredentials, disableLogin } = useSettings()
   const [formMode, setFormMode] = useState<FormMode>(null)
   const [confirmingDisable, setConfirmingDisable] = useState(false)
-  const [username, setUsername] = useState('admin')
-  const [currentPassword, setCurrentPassword] = useState('')
-  const [password, setPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
+  const [draft, setDraft] = useState<CredentialDraft>(EMPTY_CREDENTIAL_DRAFT)
+  const [initialDraft, setInitialDraft] = useState<CredentialDraft>(EMPTY_CREDENTIAL_DRAFT)
+  const [showPassword, setShowPassword] = useState(false)
   const [errors, setErrors] = useState<CredentialErrors>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [pendingAction, setPendingAction] = useState<PendingAction>(null)
+  const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null)
   const rowRef = useRef<HTMLDivElement>(null)
   const inlineActionRef = useRef<HTMLButtonElement>(null)
   const disablePasswordRef = useRef<HTMLInputElement>(null)
   const currentPasswordRef = useRef<HTMLInputElement>(null)
   const usernameRef = useRef<HTMLInputElement>(null)
+  const passwordRef = useRef<HTMLInputElement>(null)
+  const confirmPasswordRef = useRef<HTMLInputElement>(null)
   const triggerRef = useRef<FocusTarget>(null)
   const restoreFocusRef = useRef(false)
-  if (!settings) return null
-  const { auth } = settings
+  /** 凭据表单的字段 → ref 映射，校验失败时按字段聚焦 */
+  const credentialFieldRefs: Record<CredentialField, React.RefObject<HTMLInputElement | null>> = {
+    currentPassword: currentPasswordRef,
+    username: usernameRef,
+    password: passwordRef,
+    confirmPassword: confirmPasswordRef
+  }
 
-  function clearPasswords() {
-    setCurrentPassword('')
-    setPassword('')
-    setConfirmPassword('')
+  const inlineOpen = formMode !== null || confirmingDisable
+  // 仅凭据表单的输入是需要保存的内容；关闭登录确认里的当前密码只是校验，取消即丢弃
+  const formDirty = formMode !== null && isCredentialDraftDirty(draft, initialDraft)
+  useUnsavedChangesGuard(formDirty)
+
+  function resetDraft(next: CredentialDraft) {
+    setDraft(next)
+    setInitialDraft(next)
+    setShowPassword(false)
+  }
+
+  function clearFieldError(field: CredentialField) {
+    setErrors((current) => ({ ...current, [field]: undefined }))
+  }
+
+  function updateDraft(patch: Partial<CredentialDraft>) {
+    setDraft((current) => ({ ...current, ...patch }))
+  }
+
+  /** 表单存在未提交输入时先确认，确认后才丢弃 */
+  function requestDiscard(next: () => void) {
+    if (pendingDiscard) return
+    if (!formDirty) {
+      next()
+      return
+    }
+    setPendingDiscard(() => next)
   }
 
   function openForm(mode: Exclude<FormMode, null>, trigger: FocusTarget) {
     triggerRef.current = trigger
-    setUsername(auth.username ?? 'admin')
-    clearPasswords()
+    resetDraft(createCredentialDraft(auth))
     setErrors({})
     setFormError(null)
     setActionError(null)
@@ -61,21 +93,23 @@ export function AccountLoginSection() {
     if (busy) return
     setNotice(null)
     setActionError(null)
-    if (auth.loginEnabled) {
-      setFormMode(null)
-      clearPasswords()
-      setErrors({})
-      setFormError(null)
-      triggerRef.current = 'toggle'
-      setConfirmingDisable(true)
-    } else {
-      openForm('enable', 'toggle')
-    }
+    requestDiscard(() => {
+      if (auth.loginEnabled) {
+        setFormMode(null)
+        resetDraft(EMPTY_CREDENTIAL_DRAFT)
+        setErrors({})
+        setFormError(null)
+        triggerRef.current = 'toggle'
+        setConfirmingDisable(true)
+      } else {
+        openForm('enable', 'toggle')
+      }
+    })
   }
 
   function closeCredentialForm() {
     setFormMode(null)
-    clearPasswords()
+    resetDraft(EMPTY_CREDENTIAL_DRAFT)
     setErrors({})
     setFormError(null)
     restoreFocusRef.current = true
@@ -83,10 +117,18 @@ export function AccountLoginSection() {
 
   function closeConfirmForm() {
     setConfirmingDisable(false)
-    clearPasswords()
+    resetDraft(EMPTY_CREDENTIAL_DRAFT)
     setErrors({})
     setActionError(null)
     restoreFocusRef.current = true
+  }
+
+  function requestCloseCredentialForm() {
+    requestDiscard(closeCredentialForm)
+  }
+
+  function requestCloseConfirmForm() {
+    closeConfirmForm()
   }
 
   /** 表单内的 Esc 只关闭当前内联表单，不连带关闭整个抽屉 */
@@ -94,14 +136,21 @@ export function AccountLoginSection() {
     if (event.key !== 'Escape') return
     event.preventDefault()
     event.stopPropagation()
-    if (confirmingDisable) closeConfirmForm()
-    else closeCredentialForm()
+    if (confirmingDisable) requestCloseConfirmForm()
+    else requestCloseCredentialForm()
+  }
+
+  /** 整行可点：点击行内文字与点击开关等价；开关自身的事件不重复触发 */
+  function handleRowClick(event: MouseEvent<HTMLDivElement>) {
+    if (switchBusy) return
+    if ((event.target as HTMLElement).closest('.toggle-switch')) return
+    handleToggle()
   }
 
   async function confirmDisable(event: FormEvent) {
     event.preventDefault()
     if (busy) return
-    if (!currentPassword) {
+    if (!draft.currentPassword) {
       setErrors({ currentPassword: '请输入当前密码' })
       disablePasswordRef.current?.focus()
       return
@@ -111,9 +160,9 @@ export function AccountLoginSection() {
     setActionError(null)
     setErrors({})
     try {
-      const result = await disableLogin({ currentPassword })
+      const result = await disableLogin({ currentPassword: draft.currentPassword })
       if (result.ok) {
-        setCurrentPassword('')
+        resetDraft(EMPTY_CREDENTIAL_DRAFT)
         setConfirmingDisable(false)
         setNotice('已关闭密码登录，并删除登录账户与密码')
         restoreFocusRef.current = true
@@ -137,6 +186,7 @@ export function AccountLoginSection() {
     if (busy || formMode === null) return
     const mode = formMode
     const requireCurrentPassword = mode === 'edit' && auth.loginEnabled
+    const { username, currentPassword, password, confirmPassword } = draft
     // 只填了确认密码却没有新密码时给出明确提示
     const nextErrors: CredentialErrors = confirmPassword && !password
       ? { password: '请先设置新密码' }
@@ -147,10 +197,9 @@ export function AccountLoginSection() {
       })
     setErrors(nextErrors)
     setFormError(null)
-    const firstErrorField = credentialFields.find((field) => nextErrors[field])
+    const firstErrorField = CREDENTIAL_FIELDS.find((field) => nextErrors[field])
     if (firstErrorField) {
-      if (firstErrorField === 'currentPassword') currentPasswordRef.current?.focus()
-      else if (firstErrorField === 'username') usernameRef.current?.focus()
+      credentialFieldRefs[firstErrorField].current?.focus()
       return
     }
     setBusy(true)
@@ -163,17 +212,15 @@ export function AccountLoginSection() {
         ...(mode === 'enable' ? { enableLogin: true } : {})
       })
       if (result.ok) {
-        clearPasswords()
+        resetDraft(EMPTY_CREDENTIAL_DRAFT)
         setFormMode(null)
         setNotice(mode === 'enable' ? '已开启密码登录' : auth.loginEnabled ? '登录账户已更新' : '已保存，下次开启登录时生效')
         restoreFocusRef.current = true
-      } else if (result.error.path && credentialFields.includes(result.error.path as typeof credentialFields[number])) {
+      } else if (isCredentialField(result.error.path)) {
         // 失败时保留当前密码输入便于直接改正后重试，但清掉尚未提交的新密码
-        setPassword('')
-        setConfirmPassword('')
+        updateDraft({ password: '', confirmPassword: '' })
         setErrors({ [result.error.path]: result.error.message })
-        if (result.error.path === 'currentPassword') currentPasswordRef.current?.focus()
-        else if (result.error.path === 'username') usernameRef.current?.focus()
+        credentialFieldRefs[result.error.path].current?.focus()
       } else {
         setFormError(result.error.message)
       }
@@ -186,8 +233,11 @@ export function AccountLoginSection() {
     }
   }
 
-  function clearFieldError(field: keyof CredentialErrors) {
-    setErrors((current) => ({ ...current, [field]: undefined }))
+  /** 确认密码失焦时即时校验两端是否一致（两端都非空才有意义） */
+  function handleConfirmPasswordBlur() {
+    if (!draft.password || !draft.confirmPassword) return
+    if (draft.password === draft.confirmPassword) clearFieldError('confirmPassword')
+    else setErrors((current) => ({ ...current, confirmPassword: '两次输入的密码不一致' }))
   }
 
   // 打开内联表单时聚焦第一个输入框
@@ -211,9 +261,28 @@ export function AccountLoginSection() {
     target?.focus()
   }, [busy, formMode, confirmingDisable])
 
+  if (!settings) return null
+  const { auth } = settings
+
   const credentialEntryVisible = auth.credentialConfigured && formMode === null && !confirmingDisable
-  const inlineOpen = formMode !== null || confirmingDisable
   const switchBusy = busy || confirmingDisable
+  const passwordType = showPassword ? 'text' : 'password'
+  const passwordToggleLabel = showPassword ? '隐藏密码' : '显示密码'
+
+  function renderPasswordToggle() {
+    return (
+      <button
+        type="button"
+        className="icon-button settings-password-toggle"
+        aria-label={passwordToggleLabel}
+        aria-pressed={showPassword}
+        disabled={busy}
+        onClick={() => setShowPassword((current) => !current)}
+      >
+        <Icon name={showPassword ? 'eyeOff' : 'eye'} />
+      </button>
+    )
+  }
 
   return (
     <>
@@ -227,21 +296,23 @@ export function AccountLoginSection() {
           {auth.loginEnabled ? '修改密码' : '修改登录账户'}
         </button>
       )}
-      <div className="settings-row" ref={rowRef}>
+      <div
+        className={`settings-row${switchBusy ? '' : ' is-interactive'}`}
+        ref={rowRef}
+        onClick={handleRowClick}
+      >
         <div className="settings-row-text">
-          <strong>密码登录</strong>
+          <strong id="settings-login-label">密码登录</strong>
           <p>{auth.loginEnabled ? '已开启密码登录，下次打开应用时需要登录。' : '当前无需登录，任何能打开本应用的人都可以使用。'}</p>
         </div>
         <ToggleSwitch
+          id="settings-login-toggle"
           checked={auth.loginEnabled}
-          label="密码登录"
+          labelledBy="settings-login-label"
           busy={switchBusy}
-          aria-expanded={inlineOpen}
-          aria-controls={formMode !== null ? 'account-login-credentials' : confirmingDisable ? 'account-login-confirm' : undefined}
           onToggle={handleToggle}
         />
       </div>
-      {pendingAction === 'disable' && <p className="form-help" role="status">正在关闭…</p>}
       {actionError && <p className="settings-form-error" role="alert">{actionError}</p>}
       {auth.credentialConfigured && <p className="settings-account">当前账户：<strong>{auth.username}</strong></p>}
       {notice && <p className="settings-success" role="status">{notice}</p>}
@@ -263,16 +334,16 @@ export function AccountLoginSection() {
               type="password"
               name="currentPassword"
               {...credentialAutoComplete.current}
-              value={currentPassword}
+              value={draft.currentPassword}
               disabled={busy}
               aria-invalid={errors.currentPassword ? true : undefined}
               aria-describedby={errors.currentPassword ? 'settings-disable-password-error' : undefined}
-              onChange={(event) => { setCurrentPassword(event.target.value); clearFieldError('currentPassword') }}
+              onChange={(event) => { updateDraft({ currentPassword: event.target.value }); clearFieldError('currentPassword') }}
             />
             {errors.currentPassword && <span className="settings-field-error" id="settings-disable-password-error" role="alert">{errors.currentPassword}</span>}
           </div>
           <div className="settings-confirm-actions">
-            <button type="button" className="button" disabled={busy} onClick={closeConfirmForm}>取消</button>
+            <button type="button" className="button" disabled={busy} onClick={requestCloseConfirmForm}>取消</button>
             <button type="submit" className="button primary danger" disabled={busy} aria-busy={busy}>
               {busy && <span className="loading-spinner" aria-hidden="true" />}
               {busy ? '正在关闭…' : '确认关闭'}
@@ -299,11 +370,11 @@ export function AccountLoginSection() {
                 type="password"
                 name="currentPassword"
                 {...credentialAutoComplete.current}
-                value={currentPassword}
+                value={draft.currentPassword}
                 disabled={busy}
                 aria-invalid={errors.currentPassword ? true : undefined}
                 aria-describedby={errors.currentPassword ? 'settings-current-password-error' : undefined}
-                onChange={(event) => { setCurrentPassword(event.target.value); clearFieldError('currentPassword') }}
+                onChange={(event) => { updateDraft({ currentPassword: event.target.value }); clearFieldError('currentPassword') }}
               />
               {errors.currentPassword && <span className="settings-field-error" id="settings-current-password-error" role="alert">{errors.currentPassword}</span>}
             </div>
@@ -315,57 +386,82 @@ export function AccountLoginSection() {
               ref={usernameRef}
               name="username"
               {...credentialAutoComplete.username}
-              value={username}
+              placeholder="admin"
+              value={draft.username}
               disabled={busy}
               aria-invalid={errors.username ? true : undefined}
               aria-describedby={errors.username ? 'settings-username-error' : undefined}
-              onChange={(event) => { setUsername(event.target.value); clearFieldError('username') }}
+              onChange={(event) => { updateDraft({ username: event.target.value }); clearFieldError('username') }}
             />
             {errors.username && <span className="settings-field-error" id="settings-username-error" role="alert">{errors.username}</span>}
           </div>
           <div className="settings-field">
             <label htmlFor="settings-password">{formMode === 'enable' ? '密码' : '新密码'}</label>
-            <input
-              id="settings-password"
-              type="password"
-              name="password"
-              {...credentialAutoComplete.newPassword}
-              value={password}
-              disabled={busy}
-              aria-invalid={errors.password ? true : undefined}
-              aria-describedby={
-                [formMode === 'edit' ? 'settings-password-hint' : null, errors.password ? 'settings-password-error' : null]
-                  .filter(Boolean)
-                  .join(' ') || undefined
-              }
-              onChange={(event) => { setPassword(event.target.value); clearFieldError('password') }}
-            />
-            {formMode === 'edit' && <span id="settings-password-hint">留空则不修改密码</span>}
+            <div className="settings-input-affix">
+              <input
+                id="settings-password"
+                ref={passwordRef}
+                type={passwordType}
+                name="password"
+                {...credentialAutoComplete.newPassword}
+                value={draft.password}
+                disabled={busy}
+                aria-invalid={errors.password ? true : undefined}
+                aria-describedby={
+                  ['settings-password-rule', formMode === 'edit' ? 'settings-password-hint' : null, errors.password ? 'settings-password-error' : null]
+                    .filter(Boolean)
+                    .join(' ') || undefined
+                }
+                onChange={(event) => { updateDraft({ password: event.target.value }); clearFieldError('password') }}
+              />
+              {renderPasswordToggle()}
+            </div>
+            <span className="settings-field-hint" id="settings-password-rule">8–128 位字符</span>
+            {formMode === 'edit' && <span className="settings-field-hint" id="settings-password-hint">留空则不修改密码</span>}
             {errors.password && <span className="settings-field-error" id="settings-password-error" role="alert">{errors.password}</span>}
           </div>
           <div className="settings-field">
             <label htmlFor="settings-confirm-password">确认密码</label>
-            <input
-              id="settings-confirm-password"
-              type="password"
-              name="confirmPassword"
-              {...credentialAutoComplete.newPassword}
-              value={confirmPassword}
-              disabled={busy}
-              aria-invalid={errors.confirmPassword ? true : undefined}
-              aria-describedby={errors.confirmPassword ? 'settings-confirm-password-error' : undefined}
-              onChange={(event) => { setConfirmPassword(event.target.value); clearFieldError('confirmPassword') }}
-            />
+            <div className="settings-input-affix">
+              <input
+                id="settings-confirm-password"
+                ref={confirmPasswordRef}
+                type={passwordType}
+                name="confirmPassword"
+                {...credentialAutoComplete.newPassword}
+                value={draft.confirmPassword}
+                disabled={busy}
+                aria-invalid={errors.confirmPassword ? true : undefined}
+                aria-describedby={errors.confirmPassword ? 'settings-confirm-password-error' : undefined}
+                onChange={(event) => { updateDraft({ confirmPassword: event.target.value }); clearFieldError('confirmPassword') }}
+                onBlur={handleConfirmPasswordBlur}
+              />
+              {renderPasswordToggle()}
+            </div>
             {errors.confirmPassword && <span className="settings-field-error" id="settings-confirm-password-error" role="alert">{errors.confirmPassword}</span>}
           </div>
           <div className="settings-form-actions">
-            <button type="button" className="button" disabled={busy} onClick={closeCredentialForm}>取消</button>
+            <button type="button" className="button" disabled={busy} onClick={requestCloseCredentialForm}>取消</button>
             <button type="submit" className="button primary" disabled={busy} aria-busy={busy}>
               {busy && <span className="loading-spinner" aria-hidden="true" />}
               {busy ? '正在保存…' : formMode === 'enable' ? '保存并开启' : '保存修改'}
             </button>
           </div>
         </form>
+      )}
+      {pendingDiscard && (
+        <ConfirmDialog
+          title="放弃修改"
+          message="已输入的登录账户信息尚未保存，确定放弃吗？"
+          confirmLabel="放弃修改"
+          danger
+          onConfirm={() => {
+            const discard = pendingDiscard
+            setPendingDiscard(null)
+            discard()
+          }}
+          onClose={() => setPendingDiscard(null)}
+        />
       )}
     </>
   )

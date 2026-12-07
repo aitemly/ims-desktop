@@ -2,17 +2,17 @@ import type { KeyboardEventHandler } from 'react'
 
 interface ToggleSwitchProps {
   checked: boolean
-  label: string
+  /** 行内已有可见标题时用 labelledBy 关联，避免与 aria-label 重复朗读 */
+  labelledBy?: string
+  label?: string
   disabled?: boolean
   busy?: boolean
   id?: string
-  'aria-expanded'?: boolean
-  'aria-controls'?: string
   onToggle: () => void
   onKeyDown?: KeyboardEventHandler<HTMLButtonElement>
 }
 
-export function ToggleSwitch({ checked, label, disabled = false, busy = false, id, 'aria-expanded': ariaExpanded, 'aria-controls': ariaControls, onToggle, onKeyDown }: ToggleSwitchProps) {
+export function ToggleSwitch({ checked, labelledBy, label, disabled = false, busy = false, id, onToggle, onKeyDown }: ToggleSwitchProps) {
   return (
     <button
       type="button"
@@ -20,10 +20,9 @@ export function ToggleSwitch({ checked, label, disabled = false, busy = false, i
       className="toggle-switch"
       role="switch"
       aria-checked={checked}
-      aria-label={label}
+      aria-labelledby={labelledBy}
+      aria-label={labelledBy ? undefined : label}
       aria-busy={busy}
-      aria-expanded={ariaExpanded}
-      aria-controls={ariaControls}
       disabled={disabled || busy}
       onClick={onToggle}
       onKeyDown={onKeyDown}

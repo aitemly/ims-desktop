@@ -440,7 +440,7 @@ async function main() {
     const before = databaseModule.getDatabase().prepare('SELECT * FROM auth_user').get()
     await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
     await waitFor(() => document.querySelector('.settings-drawer[open]'), 'settings drawer for disabling')
-    const switchSelector = '[role="switch"][aria-label="密码登录"]'
+    const switchSelector = '[role="switch"]#settings-login-toggle'
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
     await waitFor(() => !!document.querySelector('.settings-confirm input[name="currentPassword"]'), 'disable password confirmation')
 
@@ -458,7 +458,7 @@ async function main() {
 
     await setInput('.settings-confirm input[name="currentPassword"]', UI_PASSWORD)
     await click('确认关闭')
-    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'false', 'login disabled')
+    await waitFor(() => document.querySelector('[role="switch"]#settings-login-toggle')?.getAttribute('aria-checked') === 'false', 'login disabled')
     await waitFor(() => !document.querySelector('.topbar-logout'), 'logout hidden after disabling')
     assert.equal(await evaluate(() => !!document.querySelector('.catalog-content')), true)
     assert.equal(await evaluate(() => !!document.querySelector('.settings-account')), false)
@@ -2229,7 +2229,7 @@ async function main() {
     assert.equal(await evaluate(() => document.querySelector('.settings-drawer').getAttribute('aria-labelledby')), 'settings-title')
     assert.equal(await evaluate(() => document.querySelector('#settings-title').textContent), '全局设置')
     assert.equal(await evaluate(() => document.querySelector('.settings-drawer').textContent.includes('账户与登录')), true)
-    assert.equal(await evaluate(() => document.querySelector('[role="switch"][aria-label="密码登录"]').getAttribute('aria-checked')), 'false')
+    assert.equal(await evaluate(() => document.querySelector('[role="switch"]#settings-login-toggle').getAttribute('aria-checked')), 'false')
     const layout = await evaluate(() => {
       const drawer = document.querySelector('.settings-drawer')
       const body = document.querySelector('.settings-drawer-body')
@@ -2256,26 +2256,35 @@ async function main() {
     await idle()
     await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
     await waitFor(() => document.querySelector('.settings-drawer[open]'), 'settings ready for first enablement')
-    await waitFor(() => !!document.querySelector('[role="switch"][aria-label="密码登录"]'), 'settings snapshot loaded')
+    await waitFor(() => !!document.querySelector('[role="switch"]#settings-login-toggle'), 'settings snapshot loaded')
     const missingCredentials = await evaluate(() => window.settingsApi.update({ auth: { loginEnabled: true } }))
     assert.equal(missingCredentials.ok, false)
     assert.equal(missingCredentials.error.code, 'CREDENTIALS_NOT_SET')
-    assert.equal(await evaluate(() => document.querySelector('[role="switch"][aria-label="密码登录"]').getAttribute('aria-checked')), 'false')
-    await evaluate(() => document.querySelector('[role="switch"][aria-label="密码登录"]').click())
+    assert.equal(await evaluate(() => document.querySelector('[role="switch"]#settings-login-toggle').getAttribute('aria-checked')), 'false')
+    await evaluate(() => document.querySelector('[role="switch"]#settings-login-toggle').click())
     await waitFor(() => !!document.querySelector('.settings-form'), 'first credential form')
-    assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="username"]').value), 'admin')
+    // 免登录首次开启不再预填 admin，避免默认账户名被直接保存
+    const firstUsername = await evaluate(() => {
+      const input = document.querySelector('.settings-form input[name="username"]')
+      return { value: input.value, placeholder: input.placeholder }
+    })
+    assert.deepEqual(firstUsername, { value: '', placeholder: 'admin' })
+    await click('保存并开启')
+    await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('用户名应为 1–64 个字符'), 'username required validation')
+    assert.equal(await evaluate(() => document.activeElement?.getAttribute('name')), 'username', 'the first invalid field takes focus')
     await setInput('.settings-form input[name="username"]', 'settings-admin')
     await setInput('.settings-form input[name="password"]', '1234567')
     await setInput('.settings-form input[name="confirmPassword"]', '1234567')
     await click('保存并开启')
     await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('密码长度应为 8–128 位'), 'short password validation')
+    assert.equal(await evaluate(() => document.activeElement?.getAttribute('name')), 'password', 'password errors also take focus')
     await setInput('.settings-form input[name="password"]', UI_PASSWORD)
     await setInput('.settings-form input[name="confirmPassword"]', 'different-password')
     await click('保存并开启')
     await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('两次输入的密码不一致'), 'password confirmation validation')
     await setInput('.settings-form input[name="confirmPassword"]', UI_PASSWORD)
     await click('保存并开启')
-    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'true', 'login enabled from settings')
+    await waitFor(() => document.querySelector('[role="switch"]#settings-login-toggle')?.getAttribute('aria-checked') === 'true', 'login enabled from settings')
     await waitFor(() => !document.querySelector('.settings-form'), 'credential form closed after save')
     assert.equal(await evaluate(() => document.querySelector('.settings-account').textContent.includes('settings-admin')), true)
     const firstSetting = await evaluate(() => {
@@ -2361,7 +2370,7 @@ async function main() {
 
 await check('login switch confirms disabling with a password and requires new credentials when re-enabled', async () => {
     const nextPassword = 'new-settings-password'
-    const switchSelector = '[role="switch"][aria-label="密码登录"]'
+    const switchSelector = '[role="switch"]#settings-login-toggle'
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
     await waitFor(() => document.querySelector('.settings-confirm')?.textContent.includes('关闭后将删除当前登录账户与密码'), 'disable confirmation')
     assert.equal(await evaluate((selector) => document.querySelector(selector).getAttribute('aria-checked'), switchSelector), 'true')
@@ -2375,7 +2384,7 @@ await check('login switch confirms disabling with a password and requires new cr
     assert.equal(await evaluate((selector) => document.querySelector(selector).getAttribute('aria-checked'), switchSelector), 'true')
     await setInput('.settings-confirm input[name="currentPassword"]', nextPassword)
     await click('确认关闭')
-    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'false', 'login disabled')
+    await waitFor(() => document.querySelector('[role="switch"]#settings-login-toggle')?.getAttribute('aria-checked') === 'false', 'login disabled')
     await waitFor(() => !document.querySelector('.topbar-logout'), 'logout hidden after disabling')
     assert.equal(await evaluate(() => !!document.querySelector('.catalog-content')), true)
     assert.equal(await evaluate(() => !!document.querySelector('.settings-inline-action')), false)
@@ -2403,7 +2412,7 @@ await check('login switch confirms disabling with a password and requires new cr
     await setInput('.settings-form input[name="password"]', nextPassword)
     await setInput('.settings-form input[name="confirmPassword"]', nextPassword)
     await click('保存并开启')
-    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'true', 'new credentials enabled')
+    await waitFor(() => document.querySelector('[role="switch"]#settings-login-toggle')?.getAttribute('aria-checked') === 'true', 'new credentials enabled')
     await waitFor(() => !document.querySelector('.settings-form'), 'new credential form closed')
     assert.equal(await evaluate(() => !!document.querySelector('.topbar-logout')), true)
     saved = await evaluate(() => window.settingsApi.get())
@@ -2422,13 +2431,13 @@ await check('login switch confirms disabling with a password and requires new cr
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
     await setInput('.settings-confirm input[name="currentPassword"]', nextPassword)
     await click('确认关闭')
-    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'false', 'passwordless final state')
+    await waitFor(() => document.querySelector('[role="switch"]#settings-login-toggle')?.getAttribute('aria-checked') === 'false', 'passwordless final state')
     await waitForOn(auxiliaryWindow, () => !!document.querySelector('.catalog-content') && !document.querySelector('.topbar-logout'), 'all sessions cleared by final disable')
   })
 
   await check('passwordless mode allows credential replacement without a historical password', async () => {
     const recoveredPassword = 'recovered-settings-password'
-    const switchSelector = '[role="switch"][aria-label="密码登录"]'
+    const switchSelector = '[role="switch"]#settings-login-toggle'
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
     await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('设置登录账户'), 'passwordless replacement form')
     assert.equal(await evaluate(() => !!document.querySelector('.settings-form input[name="currentPassword"]')), false)
@@ -2438,7 +2447,7 @@ await check('login switch confirms disabling with a password and requires new cr
     await click('保存并开启')
     await waitFor(() => !document.querySelector('.settings-form'), 'replacement credentials saved')
     await waitFor(() => document.querySelector('.settings-account')?.textContent.includes('recovered-admin'), 'replacement username visible')
-    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'true', 'replacement credentials enabled')
+    await waitFor(() => document.querySelector('[role="switch"]#settings-login-toggle')?.getAttribute('aria-checked') === 'true', 'replacement credentials enabled')
     assert.equal(await evaluate(() => !!document.querySelector('.settings-form')), false)
     await waitForOn(auxiliaryWindow, () => document.querySelector('input[name="username"]')?.value === 'recovered-admin', 'recovered username on login page')
     const primaryWindow = window
@@ -2455,8 +2464,99 @@ await check('login switch confirms disabling with a password and requires new cr
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
     await setInput('.settings-confirm input[name="currentPassword"]', recoveredPassword)
     await click('确认关闭')
-    await waitFor(() => document.querySelector('[role="switch"][aria-label="密码登录"]')?.getAttribute('aria-checked') === 'false', 'passwordless after recovery check')
+    await waitFor(() => document.querySelector('[role="switch"]#settings-login-toggle')?.getAttribute('aria-checked') === 'false', 'passwordless after recovery check')
     await waitForOn(auxiliaryWindow, () => !!document.querySelector('.catalog-content'), 'other window passwordless after recovery check')
+  })
+
+  await check('settings controls expose correct ARIA, allow row toggling, aid password entry and protect unsaved input', async () => {
+    const switchSelector = '[role="switch"]#settings-login-toggle'
+    if (!(await evaluate(() => !!document.querySelector('.settings-drawer[open]')))) {
+      await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
+    }
+    await waitFor(() => document.querySelector('.settings-drawer[open]'), 'settings drawer for control checks')
+    await waitFor(() => !!document.querySelector('[role="switch"]#settings-login-toggle'), 'login switch present')
+
+    // ★4 switch 角色不再混用 aria-expanded/aria-controls，且只由行标题命名一次
+    const switchAria = await evaluate(() => {
+      const toggle = document.querySelector('[role="switch"]#settings-login-toggle')
+      const labelledBy = toggle.getAttribute('aria-labelledby')
+      return {
+        expanded: toggle.getAttribute('aria-expanded'),
+        controls: toggle.getAttribute('aria-controls'),
+        label: toggle.getAttribute('aria-label'),
+        labelledBy,
+        labelText: document.getElementById(labelledBy)?.textContent
+      }
+    })
+    assert.deepEqual(switchAria, {
+      expanded: null, controls: null, label: null, labelledBy: 'settings-login-label', labelText: '密码登录'
+    })
+
+    // ★3 整行可点：点击行文字与点击开关等价
+    await evaluate(() => document.querySelector('.settings-row-text strong').click())
+    await waitFor(() => !!document.querySelector('.settings-form'), 'row click opens the credential form')
+    assert.equal(await evaluate((selector) => document.querySelector(selector).getAttribute('aria-checked'), switchSelector), 'false', 'toggling does not flip the switch before saving')
+
+    // ★2 密码规则常驻可见 + 可视切换 + 失焦即时校验
+    assert.equal(await evaluate(() => document.querySelector('#settings-password-rule')?.textContent), '8–128 位字符')
+    const passwordTypes = () => evaluate(() => [...document.querySelectorAll('.settings-form input[name="password"], .settings-form input[name="confirmPassword"]')].map((input) => input.type))
+    assert.deepEqual(await passwordTypes(), ['password', 'password'])
+    await setInput('.settings-form input[name="password"]', 'discard-me-1234')
+    await evaluate(() => document.querySelector('.settings-password-toggle').click())
+    assert.deepEqual(await passwordTypes(), ['text', 'text'], 'one toggle reveals both password fields')
+    assert.equal(await evaluate(() => document.querySelector('.settings-password-toggle').getAttribute('aria-pressed')), 'true')
+    assert.equal(await evaluate(() => document.querySelector('.settings-password-toggle').getAttribute('aria-label')), '隐藏密码')
+    assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="password"]').value), 'discard-me-1234', 'toggling visibility keeps the value')
+    await evaluate(() => document.querySelector('.settings-password-toggle').click())
+    assert.deepEqual(await passwordTypes(), ['password', 'password'])
+
+    await setInput('.settings-form input[name="confirmPassword"]', 'other-password-99')
+    await evaluate(() => {
+      const confirmInput = document.querySelector('.settings-form input[name="confirmPassword"]')
+      confirmInput.focus()
+      document.querySelector('.settings-form input[name="password"]').focus()
+    })
+    await waitFor(() => document.querySelector('.settings-form')?.textContent.includes('两次输入的密码不一致'), 'blur reports the mismatch without submitting')
+    assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="confirmPassword"]').getAttribute('aria-invalid')), 'true')
+
+    // ★1 Esc 丢弃前先确认；取消确认后表单与输入都还在
+    await evaluate(() => document.querySelector('.settings-form').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'discard confirmation after Escape')
+    assert.equal(await evaluate(() => !!document.querySelector('.settings-form')), true, 'the form survives until the discard is confirmed')
+    await evaluate(() => document.querySelector('.confirm-dialog .dialog-footer .button:not(.primary)').click())
+    await waitFor(() => !document.querySelector('.confirm-dialog'), 'discard confirmation dismissed')
+    assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="password"]').value), 'discard-me-1234', 'cancelling keeps the typed input')
+
+    // ★1 关闭抽屉同样先确认
+    await evaluate(() => document.querySelector('[aria-label="关闭设置"]').click())
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'drawer close confirmation')
+    assert.equal(await evaluate(() => !!document.querySelector('.settings-drawer[open]')), true, 'the drawer stays open while confirming')
+    await evaluate(() => document.querySelector('.confirm-dialog .dialog-footer .button:not(.primary)').click())
+    await waitFor(() => !document.querySelector('.confirm-dialog'), 'drawer close confirmation dismissed')
+    assert.equal(await evaluate(() => !!document.querySelector('.settings-drawer[open]')), true)
+    assert.equal(await evaluate(() => !!document.querySelector('.settings-form')), true)
+
+    await evaluate(() => document.querySelector('[aria-label="关闭设置"]').click())
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'drawer close confirmation again')
+    await evaluate(() => document.querySelector('.confirm-dialog .dialog-footer .button.primary').click())
+    await waitFor(() => !document.querySelector('.settings-drawer[open]'), 'drawer closes after confirming the discard')
+    assert.equal(databaseModule.getDatabase().prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0, 'discarding writes no credentials')
+    assert.equal(await evaluate((password) => document.body.textContent.includes(password), 'discard-me-1234'), false)
+
+    // 重新打开后表单回到干净初值，密码可见性也复位
+    await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
+    await waitFor(() => document.querySelector('.settings-drawer[open]'), 'drawer reopened')
+    await waitFor(() => !!document.querySelector('[role="switch"]#settings-login-toggle'), 'switch present after reopening')
+    await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
+    await waitFor(() => !!document.querySelector('.settings-form'), 'fresh credential form')
+    assert.equal(await evaluate(() => document.querySelector('.settings-form input[name="password"]').value), '')
+    assert.deepEqual(await passwordTypes(), ['password', 'password'])
+    // 未填任何内容时取消直接关闭，不需要确认
+    await click('取消')
+    await waitFor(() => !document.querySelector('.settings-form'), 'clean form closes without confirmation')
+    assert.equal(await evaluate(() => !!document.querySelector('.confirm-dialog')), false)
+    await evaluate(() => document.querySelector('[aria-label="关闭设置"]').click())
+    await waitFor(() => !document.querySelector('.settings-drawer[open]'), 'drawer closed without confirmation')
   })
 
   

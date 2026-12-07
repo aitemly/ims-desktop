@@ -100,3 +100,39 @@ test('credential validation requires a password on first setup and normalizes us
     password: '请设置登录密码'
   })
 })
+
+test('credential field order drives which error is reported and focused first', async () => {
+  const { CREDENTIAL_FIELDS, isCredentialField } = await server.ssrLoadModule('/src/renderer/src/components/settings/validate-credentials.ts')
+  assert.deepEqual([...CREDENTIAL_FIELDS], ['currentPassword', 'username', 'password', 'confirmPassword'])
+  assert.equal(CREDENTIAL_FIELDS.find((field) => field === 'confirmPassword'), 'confirmPassword')
+  assert.equal(isCredentialField('password'), true)
+  assert.equal(isCredentialField('confirmPassword'), true)
+  // 服务端可能返回表单之外的 path，这类错误必须走整表提示而不是字段聚焦
+  assert.equal(isCredentialField('auth.loginEnabled'), false)
+  assert.equal(isCredentialField(undefined), false)
+  assert.equal(isCredentialField(null), false)
+})
+
+test('credential draft starts empty on first enablement and pre-fills only an existing account', async () => {
+  const { createCredentialDraft, EMPTY_CREDENTIAL_DRAFT } = await server.ssrLoadModule('/src/renderer/src/components/settings/credential-form.ts')
+  // 免登录首次开启：用户名为空，避免默认 admin 被直接保存
+  assert.deepEqual(createCredentialDraft({ username: null, credentialConfigured: false }), EMPTY_CREDENTIAL_DRAFT)
+  assert.equal(createCredentialDraft({ username: 'admin', credentialConfigured: false }).username, '', 'a stale username without credentials is not pre-filled')
+  // 已有账户的编辑态回填当前用户名
+  assert.deepEqual(createCredentialDraft({ username: 'alan', credentialConfigured: true }), {
+    username: 'alan', currentPassword: '', password: '', confirmPassword: ''
+  })
+})
+
+test('credential draft dirtiness ignores untouched fields and any typed password', async () => {
+  const { createCredentialDraft, isCredentialDraftDirty } = await server.ssrLoadModule('/src/renderer/src/components/settings/credential-form.ts')
+  const initial = createCredentialDraft({ username: 'alan', credentialConfigured: true })
+  assert.equal(isCredentialDraftDirty({ ...initial }, initial), false)
+  assert.equal(isCredentialDraftDirty({ ...initial, username: 'alan ' }, initial), true, 'a changed username is unsaved input')
+  assert.equal(isCredentialDraftDirty({ ...initial, username: 'alan2' }, initial), true)
+  assert.equal(isCredentialDraftDirty({ ...initial, currentPassword: 'old-password' }, initial), true)
+  assert.equal(isCredentialDraftDirty({ ...initial, password: '12345678' }, initial), true)
+  assert.equal(isCredentialDraftDirty({ ...initial, confirmPassword: '12345678' }, initial), true)
+  // 改回初始值后不再算脏
+  assert.equal(isCredentialDraftDirty({ ...initial, username: 'alan2' }, createCredentialDraft({ username: 'alan2', credentialConfigured: true })), false)
+})

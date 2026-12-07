@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ConfirmDialog } from '../ConfirmDialog'
 import { Icon } from '../Icon'
 import { useAuthState } from '../AuthGate'
 import { SETTINGS_SECTIONS } from './registry'
 import { useSettings } from './SettingsProvider'
+import { UnsavedChangesContext, type UnsavedChangesGuard } from './unsaved-changes'
 
 interface SettingsDrawerProps {
   open: boolean
@@ -14,9 +16,23 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
   const { settings, loading, loadError, refresh } = useSettings()
   const { auth } = useAuthState()
   const [activeSection, setActiveSection] = useState('account')
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false)
+  const guardsRef = useRef(new Set<UnsavedChangesGuard>())
+  const registerGuard = useCallback<RegisterGuard>((guard) => {
+    guardsRef.current.add(guard)
+    return () => { guardsRef.current.delete(guard) }
+  }, [])
   const sections = useMemo(() => settings === null ? [] : SETTINGS_SECTIONS
     .filter((section) => section.visible?.({ settings, auth }) ?? true)
     .sort((a, b) => a.order - b.order), [settings, auth])
+
+  // 确认框已打开时不能再触发抽屉级关闭，避免两层 dialog 叠在一起
+  const requestClose = useCallback(() => {
+    if (confirmingDiscard) return
+    const dirty = [...guardsRef.current].some((guard) => guard.hasUnsavedChanges())
+    if (dirty) setConfirmingDiscard(true)
+    else onClose()
+  }, [onClose, confirmingDiscard])
 
   useEffect(() => {
     const dialog = ref.current
@@ -24,6 +40,13 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
     if (open && !dialog.open) dialog.showModal()
     else if (!open && dialog.open) dialog.close()
   }, [open])
+
+  // 打开期间弹出的确认框关闭后，重新显示抽屉，避免确认期间抽屉被关掉
+  useEffect(() => {
+    const dialog = ref.current
+    if (!dialog || !open || dialog.open || !confirmingDiscard) return
+    dialog.showModal()
+  }, [open, confirmingDiscard])
 
   useEffect(() => {
     if (sections.length > 0 && !sections.some((section) => section.id === activeSection)) {
@@ -37,7 +60,7 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
       id="settings-drawer"
       className="settings-drawer"
       aria-labelledby="settings-title"
-      onCancel={(event) => { event.preventDefault(); onClose() }}
+      onCancel={(event) => { event.preventDefault(); requestClose() }}
       onClose={() => { if (open) onClose() }}
     >
       <header className="settings-drawer-header">
@@ -45,7 +68,7 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
           <h2 id="settings-title">全局设置</h2>
           <p>管理此设备上的应用偏好</p>
         </div>
-        <button type="button" className="icon-button" aria-label="关闭设置" onClick={onClose}>
+        <button type="button" className="icon-button" aria-label="关闭设置" onClick={requestClose}>
           <Icon name="close" />
         </button>
       </header>
@@ -56,7 +79,7 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
               <button
                 type="button"
                 key={section.id}
-                aria-current={activeSection === section.id ? 'location' : undefined}
+                aria-current={activeSection === section.id ? 'true' : undefined}
                 onClick={() => {
                   setActiveSection(section.id)
                   document.getElementById(`settings-section-${section.id}`)?.scrollIntoView({ block: 'start' })
@@ -83,11 +106,28 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
                 <h3 id={`settings-section-title-${id}`}>{title}</h3>
                 {description && <p>{description}</p>}
               </header>
-              <Component />
+              <UnsavedChangesContext.Provider value={registerGuard}>
+                <Component />
+              </UnsavedChangesContext.Provider>
             </section>
           ))}
         </div>
       </div>
+      {confirmingDiscard && (
+        <ConfirmDialog
+          title="放弃修改"
+          message="有尚未保存的设置内容，确定关闭并放弃吗？"
+          confirmLabel="放弃修改"
+          danger
+          onConfirm={() => {
+            setConfirmingDiscard(false)
+            onClose()
+          }}
+          onClose={() => setConfirmingDiscard(false)}
+        />
+      )}
     </dialog>
   )
 }
+
+type RegisterGuard = (guard: UnsavedChangesGuard) => () => void

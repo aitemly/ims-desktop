@@ -2834,6 +2834,11 @@ input::placeholder {
   gap: 18px;
 }
 
+/* 整行可点：文字与开关等价，busy 时保持中性 */
+.settings-row.is-interactive {
+  cursor: pointer;
+}
+
 .settings-row-text {
   min-width: 0;
 }
@@ -2961,6 +2966,31 @@ input::placeholder {
   background: var(--surface-raised);
   color: var(--text-muted);
   cursor: default;
+}
+
+/* 密码框右侧的可视切换按钮 */
+.settings-input-affix {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.settings-input-affix input {
+  padding-right: 38px;
+}
+
+.settings-password-toggle {
+  position: absolute;
+  right: 5px;
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+}
+
+.settings-field-hint {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .settings-field-error,

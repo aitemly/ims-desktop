@@ -1,6 +1,13 @@
 export type CredentialField = 'currentPassword' | 'username' | 'password' | 'confirmPassword'
 export type CredentialErrors = Partial<Record<CredentialField, string>>
 
+/** 字段顺序即校验报错与错误聚焦的优先级顺序 */
+export const CREDENTIAL_FIELDS = ['currentPassword', 'username', 'password', 'confirmPassword'] as const
+
+export function isCredentialField(value: unknown): value is CredentialField {
+  return typeof value === 'string' && (CREDENTIAL_FIELDS as readonly string[]).includes(value)
+}
+
 export interface CredentialValidationInput {
   username: string
   currentPassword?: string
