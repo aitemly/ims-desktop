@@ -106,22 +106,6 @@ export function useGoodsSelection(goods: Goods[], disabled: boolean, selectionKe
     }
   }, [goods])
 
-  function toggleSelection(id: number) {
-    if (disabled) return
-    setSelected((current) => {
-      const next = new Set(current)
-      if (!next.delete(id)) next.add(id)
-      return next
-    })
-    const index = goods.findIndex((item) => item.id === id)
-    if (index >= 0) anchorRef.current = index
-  }
-
-  function toggleAll() {
-    if (disabled) return
-    setSelected((current) => current.size === goods.length ? new Set() : new Set(goods.map((item) => item.id)))
-  }
-
   function pointerDown(event: ReactPointerEvent<HTMLTableElement>) {
     if (disabled || event.button !== 0 || (event.ctrlKey && !event.metaKey && navigator.platform.includes('Mac'))) return
     if (!(event.target instanceof Element) || event.target.closest(INTERACTIVE)) return
@@ -148,7 +132,7 @@ export function useGoodsSelection(goods: Goods[], disabled: boolean, selectionKe
   }
 
   return {
-    tableRef, selected, menu, setMenu, toggleSelection, toggleAll,
+    tableRef, selected, menu, setMenu,
     tableEvents: {
       onPointerDown: pointerDown,
       onFocus(event: React.FocusEvent<HTMLTableElement>) {

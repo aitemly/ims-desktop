@@ -1113,20 +1113,6 @@ input::placeholder {
   padding-right: 0;
 }
 
-.goods-table .col-select {
-  width: 34px;
-  padding-left: 13px;
-  padding-right: 0;
-}
-
-.goods-table .col-select input[type='checkbox'] {
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
 .goods-table .col-image {
   width: 62px;
 }

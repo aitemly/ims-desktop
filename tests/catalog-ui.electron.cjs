@@ -813,7 +813,7 @@ async function main() {
     await shortcut('Escape', [])
     await evaluate(() => document.querySelector('.segmented button:last-child').focus())
     await shortcut('Tab', [])
-    assert.equal(await evaluate(() => document.activeElement === document.querySelector('.goods-table input[type="checkbox"]')), true, 'tab moves into the table selection controls')
+    assert.equal(await evaluate(() => document.activeElement === document.querySelector('.goods-table > thead .sort-button')), true, 'tab moves into the table controls')
   })
 
   await check('dragging beyond the viewport scrolls to select offscreen rows and stops on release', async () => {
