@@ -696,6 +696,7 @@ input::placeholder {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
+  container-type: scroll-state;
 }
 
 .catalog-content::-webkit-scrollbar {
@@ -1022,7 +1023,7 @@ input::placeholder {
 
 .goods-table {
   width: 100%;
-  min-width: 1400px;
+  min-width: 1280px;
   border-spacing: 0;
 }
 
@@ -1035,7 +1036,7 @@ input::placeholder {
 }
 
 .goods-table th, .goods-table td {
-  padding: 14px 12px;
+  padding: 14px 8px;
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: middle;
@@ -1113,20 +1114,6 @@ input::placeholder {
   padding-right: 0;
 }
 
-.goods-table .col-select {
-  width: 34px;
-  padding-left: 13px;
-  padding-right: 0;
-}
-
-.goods-table .col-select input[type='checkbox'] {
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
 .goods-table .col-image {
   width: 62px;
 }
@@ -1135,6 +1122,41 @@ input::placeholder {
   width: 190px;
   padding-right: 16px;
   white-space: nowrap;
+}
+
+/* 表格比数据区宽时，操作列固定在右侧，库存 / 编辑 / 删除始终可见。
+   窗口很窄时固定列会占满数据区，退回横向滚动。 */
+@media (min-width: 700px) {
+  .goods-table .col-actions {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: var(--surface);
+    transition: background .15s;
+  }
+
+  .goods-table > thead .col-actions {
+    z-index: 3;
+    background: var(--surface-raised);
+  }
+
+  /* 固定列自带背景，需要跟着行状态换色 */
+  .goods-table > tbody > tr:hover:not(.color-detail-row) > .col-actions,
+  .goods-table > tbody > tr.expanded > .col-actions {
+    background: var(--row-hover);
+  }
+
+  .goods-table > tbody > tr.selected > .col-actions,
+  .goods-table > tbody > tr.selected:hover > .col-actions {
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  }
+
+  /* 横向可滚动时给固定列加左侧阴影，提示下方还有内容 */
+  @container scroll-state(scrollable: inline) {
+    .goods-table .col-actions {
+      box-shadow: -12px 0 12px -12px rgb(0 0 0 / 28%);
+    }
+  }
 }
 
 .cell-article, .cell-name {

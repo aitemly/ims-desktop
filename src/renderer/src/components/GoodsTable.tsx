@@ -21,7 +21,7 @@ interface GoodsTableProps {
 }
 
 const SUMMARY_SWATCH_LIMIT = 6
-const COLUMN_COUNT = 15
+const COLUMN_COUNT = 14
 
 function formatDate(value: string): string {
   return new Date(value).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
@@ -37,9 +37,8 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
   // deletion locks them.
   const actionsDisabled = deleting
   const selectionDisabled = deleting || loading
-  const { tableRef, selected, menu, setMenu, toggleSelection, toggleAll, tableEvents } = useGoodsSelection(goods, selectionDisabled, selectionKey)
+  const { tableRef, selected, menu, setMenu, tableEvents } = useGoodsSelection(goods, selectionDisabled, selectionKey)
   const closeMenu = useCallback(() => setMenu(null), [setMenu])
-  const allSelected = goods.length > 0 && selected.size === goods.length
 
   function sortIcon(field: GoodsSortField): 'sort' | 'arrowUp' | 'arrowDown' {
     if (sort?.field !== field) return 'sort'
@@ -90,15 +89,6 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
       <table ref={tableRef} tabIndex={-1} className="goods-table selectable" aria-label="货品列表" {...tableEvents}>
         <thead>
           <tr>
-            <th className="col-select" scope="col">
-              <input
-                type="checkbox"
-                checked={allSelected}
-                disabled={selectionDisabled || goods.length === 0}
-                aria-label="全选当前页"
-                onChange={toggleAll}
-              />
-            </th>
             <th className="col-toggle" scope="col" aria-label="展开" />
             <th className="col-image" scope="col">主图</th>
             <th scope="col" aria-sort={ariaSort('articleNumber')}>
@@ -149,15 +139,6 @@ export function GoodsTable({ goods, onEdit, onManageStock, onDelete, onDeleteMan
                   tabIndex={-1}
                   className={`${expanded ? 'expanded ' : ''}${isSelected ? 'selected' : ''}`}
                 >
-                  <td className="col-select">
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      disabled={selectionDisabled}
-                      aria-label={`选择货品 ${goods.articleNumber}`}
-                      onChange={() => toggleSelection(goods.id)}
-                    />
-                  </td>
                   <td className="col-toggle">
                     <button
                       type="button"
