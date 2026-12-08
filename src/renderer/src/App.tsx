@@ -4,7 +4,7 @@ import type { Goods, GoodsPage, GoodsSort } from '../../shared/goods'
 import { importSummaryText } from '../../shared/goods-transfer'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { GoodsForm } from './components/GoodsForm'
-import { formatPriceCents } from './components/GoodsAttributes'
+import { formatPriceCents, renderDecimal } from './components/GoodsAttributes'
 import { GoodsGrid } from './components/GoodsGrid'
 import { GoodsStockDialog } from './components/GoodsStockDialog'
 import { GoodsTable } from './components/GoodsTable'
@@ -447,7 +447,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
                 <p>库存总数</p>
                 <strong>
                   {overviewUnavailable ? '—' : overview.stock.toLocaleString('zh-CN')}<span>件库存</span>
-                  {overviewUnavailable || overview.stockVolume === null ? '—' : overview.stockVolume.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}<span>m³</span>
+                  {overviewUnavailable || overview.stockVolume === null ? '—' : renderDecimal(overview.stockVolume.toLocaleString('zh-CN', { maximumFractionDigits: 2 }))}<span>m³</span>
                   {overviewUnavailable || overview.stockCartons === null ? '—' : overview.stockCartons.toLocaleString('zh-CN')}<span>箱</span>
                 </strong>
                 <small>全部货品的颜色库存合计，及按容量折算的占用体积与箱数</small>
@@ -457,7 +457,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
             <article className="overview-card overview-value">
               <div>
                 <p>货品总值</p>
-                <strong title={overviewUnavailable ? undefined : `${formatPriceCents(overview.totalValueCents)} 元`}>{overviewUnavailable ? '—' : formatPriceCents(overview.totalValueCents)}<span>元</span></strong>
+                <strong title={overviewUnavailable ? undefined : `${formatPriceCents(overview.totalValueCents)} 元`}>{overviewUnavailable ? '—' : renderDecimal(formatPriceCents(overview.totalValueCents))}<span>元</span></strong>
                 <small>全部颜色单价 × 对应库存之和</small>
               </div>
               <span className="stat-icon green"><Icon name="money" /></span>

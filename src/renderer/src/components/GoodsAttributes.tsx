@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { cartonsForStock, MEASUREMENT_DECIMALS, type GoodsAttributes as Attributes, type ColorAttributes } from '../../../shared/goods'
 
 const priceFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -10,6 +11,20 @@ export function formatPrice(value: number): string {
 export function formatPriceCents(value: string): string {
   const cents = BigInt(value)
   return `${(cents / 100n).toLocaleString('zh-CN')}.${(cents % 100n).toString().padStart(2, '0')}`
+}
+
+/**
+ * 把形如 "12,345.67" 的数字渲染成 React 片段，小数部分用更小的字号呈现。
+ */
+export function renderDecimal(value: string, fractionClass = 'decimal-fraction'): ReactNode {
+  const point = value.indexOf('.')
+  if (point === -1) return value
+  return (
+    <>
+      {value.slice(0, point)}
+      <span className={fractionClass}>{value.slice(point)}</span>
+    </>
+  )
 }
 
 export function formatMeasurement(value: number): string {
