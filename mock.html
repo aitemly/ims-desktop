@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>IMS mock runtime</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/renderer/src/main.tsx"></script>
+    <script>
+      // 在 React 启动前注入 mock 的 Electron preload API
+      const settings = { theme: 'system' }
+      const noop = () => {}
+      window.authApi = {
+        getState: () => Promise.resolve({ loginEnabled: false }),
+        login: () => Promise.resolve({ loginEnabled: false }),
+        logout: () => Promise.resolve({ loginEnabled: false }),
+        setCredentials: () => Promise.resolve({ ok: true }),
+        disableLogin: () => Promise.resolve({ ok: true }),
+        onStateChanged: () => noop
+      }
+      window.goodsApi = {
+        list: () => Promise.resolve([]),
+        listPage: () => Promise.resolve({
+          items: [],
+          total: 0,
+          page: 1,
+          pageSize: 20,
+          overview: {
+            total: 5,
+            stock: 3600,
+            colors: 35,
+            stockVolume: 7.33,
+            stockCartons: 30,
+            totalValueCents: '5040000'
+          }
+        }),
+        listCartonSizes: () => Promise.resolve([]),
+        create: () => Promise.resolve({ ok: true }),
+        update: () => Promise.resolve({ ok: true }),
+        updateStock: () => Promise.resolve({ ok: true }),
+        remove: () => Promise.resolve(),
+        removeMany: () => Promise.resolve(),
+        undo: () => Promise.resolve({ ok: true })
+      }
+      window.goodsTransferApi = {
+        exportGoods: () => Promise.resolve({ ok: true }),
+        importGoods: () => Promise.resolve({ ok: true }),
+        pickImportFile: () => Promise.resolve(null),
+        chooseExportPath: () => Promise.resolve(null)
+      }
+      window.settingsApi = {
+        get: () => Promise.resolve({ ok: true, value: settings }),
+        update: () => Promise.resolve({ ok: true, value: settings }),
+        onChanged: () => noop
+      }
+    </script>
+  </body>
+</html>
