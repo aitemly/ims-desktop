@@ -98,7 +98,16 @@ before(async () => {
   assert.equal(credentials.value.settings.auth.loginEnabled, false)
   assert.equal(credentials.value.auth.loginEnabled, false)
   const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
-  goodsModule.registerGoodsHandlers()
+  const { DataSourceManager } = await server.ssrLoadModule('/src/main/data-source/manager.ts')
+  const { createAppMetadataDataSourcePersistence } = await server.ssrLoadModule('/src/main/data-source/store.ts')
+  const { registerDataSourceHandlers } = await server.ssrLoadModule('/src/main/data-source/ipc.ts')
+  // 与生产一致：只注入本地数据访问，远端后端保持未提供
+  const dataSourceManager = await DataSourceManager.create({
+    local: goodsModule.createLocalGoodsDataAccess(),
+    persistence: createAppMetadataDataSourcePersistence()
+  })
+  goodsModule.registerGoodsHandlers(dataSourceManager)
+  registerDataSourceHandlers(dataSourceManager)
   const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
   transferModule.registerGoodsTransferHandlers()
   await server.ssrLoadModule('/src/preload/index.ts')
@@ -329,9 +338,10 @@ test('version 5 color image migration keeps existing colors and defaults the new
   }
 })
 
-test('every goods and transfer IPC channel rejects unauthenticated callers while login is enabled', async () => {
-  const channels = [...handlers.keys()].filter((name) => name.startsWith('goods:') || name.startsWith('goods-transfer:'))
-  assert.equal(channels.length, 14)
+test('every goods, transfer and data source IPC channel rejects unauthenticated callers while login is enabled', async () => {
+  const channels = [...handlers.keys()].filter((name) =>
+    name.startsWith('goods:') || name.startsWith('goods-transfer:') || name.startsWith('dataSource:'))
+  assert.equal(channels.length, 16)
   const sender = new FakeSender(2)
   const event = { sender }
   // 默认免登录：任何窗口都能调用
@@ -791,9 +801,10 @@ test('preload and IPC expose the goods API and mutation results', async () => {
     'auth:get-state', 'auth:login', 'auth:logout', 'auth:set-credentials', 'auth:disable-login',
     'settings:get', 'settings:update',
     'goods:list', 'goods:list-page', 'goods:list-carton-sizes', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:remove-many', 'goods:undo',
+    'dataSource:get-state', 'dataSource:switch',
     'goods-transfer:prepare-export', 'goods-transfer:save-export', 'goods-transfer:import-template', 'goods-transfer:preview-import', 'goods-transfer:confirm-import'
   ])
-  assert.deepEqual([...exposed.keys()], ['runtime', 'authApi', 'goodsApi', 'goodsTransferApi', 'settingsApi'])
+  assert.deepEqual([...exposed.keys()], ['runtime', 'authApi', 'goodsApi', 'goodsTransferApi', 'settingsApi', 'dataSourceApi'])
   const api = exposed.get('goodsApi')
   const created = await api.create(input('BRIDGE'))
   assert.equal(created.ok, true)
@@ -808,6 +819,25 @@ test('preload and IPC expose the goods API and mutation results', async () => {
   assert.ok((await api.listCartonSizes()).includes(created.goods.cartonSize))
   await api.remove(created.goods.id)
   assert.ok(!(await api.list()).some((goods) => goods.id === created.goods.id))
+})
+
+test('data source bridge reports local mode and refuses remote while no remote backend exists', async () => {
+  const api = exposed.get('dataSourceApi')
+  const initial = await api.getState()
+  assert.deepEqual(
+    { active: initial.active, generation: initial.generation, transitioning: initial.transitioning, availableSources: initial.availableSources },
+    { active: 'local', generation: 0, transitioning: false, availableSources: { local: true, remote: false } }
+  )
+  assert.equal(typeof initial.undoContextId, 'string')
+  await assert.rejects(() => api.switch({ target: 'remote' }), /远端数据暂未开放/)
+  await assert.rejects(() => api.switch({ target: 'cloud' }), /未知的数据源/)
+  const after = await api.getState()
+  assert.equal(after.active, 'local')
+  assert.equal(after.generation, initial.generation)
+  assert.equal(after.undoContextId, initial.undoContextId)
+  // 同值切换幂等；业务请求仍走本地
+  assert.deepEqual(await api.switch({ target: 'local' }), after)
+  assert.ok(Array.isArray(await exposed.get('goodsApi').list()))
 })
 
 test('batch deletion validates all IDs and restores the entire selection and images with one undo', async () => {

@@ -3,6 +3,7 @@ import type { RuntimeBridge } from '../../shared/runtime'
 import type { GoodsTransferBridge } from '../../shared/goods-transfer'
 import type { AuthBridge } from '../../shared/auth'
 import type { SettingsBridge } from '../../shared/settings'
+import type { DataSourceBridge } from '../../shared/data-source'
 
 declare global {
   interface Window {
@@ -11,6 +12,7 @@ declare global {
     readonly goodsTransferApi: GoodsTransferBridge
     readonly authApi: AuthBridge
     readonly settingsApi: SettingsBridge
+    readonly dataSourceApi: DataSourceBridge
   }
 }
 

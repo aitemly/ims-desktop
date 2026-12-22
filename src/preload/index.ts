@@ -4,6 +4,7 @@ import { GOODS_CHANNELS, type GoodsBridge } from '../shared/goods'
 import type { RuntimeBridge } from '../shared/runtime'
 import { TRANSFER_CHANNELS, type GoodsTransferBridge } from '../shared/goods-transfer'
 import { SETTINGS_CHANNELS, type AppSettings, type SettingsBridge } from '../shared/settings'
+import { DATA_SOURCE_CHANNELS, type DataSourceBridge, type DataSourceState } from '../shared/data-source'
 
 const runtime: RuntimeBridge = {
   versions: {
@@ -62,3 +63,15 @@ const settingsApi: SettingsBridge = {
   }
 }
 contextBridge.exposeInMainWorld('settingsApi', settingsApi)
+
+// 追加在现有 5 个 key 之后，保持 tests/goods.test.mjs 的 key 顺序断言只需在末尾加一项
+const dataSourceApi: DataSourceBridge = {
+  getState: () => ipcRenderer.invoke(DATA_SOURCE_CHANNELS.getState),
+  switch: (input) => ipcRenderer.invoke(DATA_SOURCE_CHANNELS.switch, input),
+  onChanged: (listener) => {
+    const wrapped = (_event: unknown, state: DataSourceState) => listener(state)
+    ipcRenderer.on(DATA_SOURCE_CHANNELS.changed, wrapped)
+    return () => ipcRenderer.removeListener(DATA_SOURCE_CHANNELS.changed, wrapped)
+  }
+}
+contextBridge.exposeInMainWorld('dataSourceApi', dataSourceApi)

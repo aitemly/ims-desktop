@@ -49,6 +49,17 @@
         pickImportFile: () => Promise.resolve(null),
         chooseExportPath: () => Promise.resolve(null)
       }
+      window.dataSourceApi = {
+        getState: () => Promise.resolve({
+          active: 'local',
+          generation: 0,
+          transitioning: false,
+          availableSources: { local: true, remote: false },
+          undoContextId: 'mock-local'
+        }),
+        switch: () => Promise.resolve(window.dataSourceApi.getState()),
+        onChanged: () => noop
+      }
       window.settingsApi = {
         get: () => Promise.resolve({ ok: true, value: settings }),
         update: () => Promise.resolve({ ok: true, value: settings }),

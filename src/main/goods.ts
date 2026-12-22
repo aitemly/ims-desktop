@@ -25,6 +25,7 @@ import {
 } from '../shared/goods'
 import { getDatabase } from './database'
 import { protectedHandle } from './auth-guard'
+import type { GoodsDataAccess, GoodsDataDispatcher } from './data-access/types'
 import { deleteGoodsImage, goodsImageFileName, goodsImageUrl, restoreGoodsImage, saveGoodsImage, trashGoodsImage } from './goods-images'
 import { planGoodsImport } from './goods-import-plan'
 import { IMPORT_IMAGE_MAX_TOTAL_BYTES, type ImportResult } from '../shared/goods-transfer'
@@ -821,29 +822,48 @@ async function toMutationResult(work: () => Promise<Goods>): Promise<GoodsMutati
   }
 }
 
-export function registerGoodsHandlers(): void {
-  protectedHandle(GOODS_CHANNELS.list, () => listGoods(getDatabase()))
-  protectedHandle(GOODS_CHANNELS.listPage, (_event, query: unknown) => listGoodsPage(getDatabase(), query))
-  protectedHandle(GOODS_CHANNELS.listCartonSizes, () => listCartonSizes(getDatabase()))
-  protectedHandle(GOODS_CHANNELS.create, (_event, input: unknown) =>
-    toMutationResult(() => createGoods(normalizeInput(input)))
-  )
-  protectedHandle(GOODS_CHANNELS.update, (_event, id: unknown, input: unknown) =>
-    toMutationResult(async () => {
-      const goodsId = requireId(id)
-      const existing = getGoods(getDatabase(), goodsId)
-      return updateGoods(goodsId, normalizeInput(input, existing))
-    })
-  )
-  protectedHandle(GOODS_CHANNELS.updateStock, (_event, id: unknown, stocks: unknown) =>
-    toMutationResult(() => updateColorStocks(requireId(id), normalizeStocks(stocks)))
-  )
-  protectedHandle(GOODS_CHANNELS.remove, (_event, id: unknown) => removeGoods([requireId(id)]))
-  protectedHandle(GOODS_CHANNELS.removeMany, (_event, ids: unknown) => {
-    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100) {
-      throw new GoodsValidationError('每批需选择 1–100 件货品')
-    }
-    return removeGoods([...new Set(ids.map((id) => requireId(id)))])
-  })
-  protectedHandle(GOODS_CHANNELS.undo, () => undoLastOperation())
+/**
+ * 本地货品数据访问：现有 SQLite 逻辑的服务化封装，行为与原通道处理函数一致。
+ * 入参保持 IPC 原始值，校验与业务错误包装（`GoodsMutationResult`）都在实现内完成。
+ */
+export function createLocalGoodsDataAccess(): GoodsDataAccess {
+  return {
+    list: () => listGoods(getDatabase()),
+    listPage: (_context, query: unknown) => listGoodsPage(getDatabase(), query),
+    listCartonSizes: () => listCartonSizes(getDatabase()),
+    create: (_context, input: unknown) =>
+      toMutationResult(() => createGoods(normalizeInput(input))),
+    update: (_context, id: unknown, input: unknown) =>
+      toMutationResult(async () => {
+        const goodsId = requireId(id)
+        const existing = getGoods(getDatabase(), goodsId)
+        return updateGoods(goodsId, normalizeInput(input, existing))
+      }),
+    updateStock: (_context, id: unknown, stocks: unknown) =>
+      toMutationResult(() => updateColorStocks(requireId(id), normalizeStocks(stocks))),
+    remove: (_context, id: unknown) => removeGoods([requireId(id)]),
+    removeMany: (_context, ids: unknown) => {
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100) {
+        throw new GoodsValidationError('每批需选择 1–100 件货品')
+      }
+      return removeGoods([...new Set(ids.map((id) => requireId(id)))])
+    },
+    undo: () => undoLastOperation()
+  }
+}
+
+/**
+ * 业务通道只注册一次，并始终委托给注入的调度入口（生产环境为 DataSourceManager）。
+ * 通道本身不感知数据源，也不会在切换时更换处理函数。
+ */
+export function registerGoodsHandlers(dispatcher: GoodsDataDispatcher): void {
+  protectedHandle(GOODS_CHANNELS.list, () => dispatcher.list())
+  protectedHandle(GOODS_CHANNELS.listPage, (_event, query: unknown) => dispatcher.listPage(query))
+  protectedHandle(GOODS_CHANNELS.listCartonSizes, () => dispatcher.listCartonSizes())
+  protectedHandle(GOODS_CHANNELS.create, (_event, input: unknown) => dispatcher.create(input))
+  protectedHandle(GOODS_CHANNELS.update, (_event, id: unknown, input: unknown) => dispatcher.update(id, input))
+  protectedHandle(GOODS_CHANNELS.updateStock, (_event, id: unknown, stocks: unknown) => dispatcher.updateStock(id, stocks))
+  protectedHandle(GOODS_CHANNELS.remove, (_event, id: unknown) => dispatcher.remove(id))
+  protectedHandle(GOODS_CHANNELS.removeMany, (_event, ids: unknown) => dispatcher.removeMany(ids))
+  protectedHandle(GOODS_CHANNELS.undo, () => dispatcher.undo())
 }

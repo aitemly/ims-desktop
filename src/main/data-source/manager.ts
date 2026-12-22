@@ -1,0 +1,203 @@
+import { randomUUID } from 'node:crypto'
+import { isDataSource, type DataSource, type DataSourceState } from '../../shared/data-source'
+import type { DataAccessContext, GoodsDataAccess, GoodsDataDispatcher, MaybePromise } from '../data-access/types'
+import { DataSourceError } from './errors'
+
+function isThenable<T>(value: MaybePromise<T>): value is Promise<T> {
+  return typeof (value as { then?: unknown } | null)?.then === 'function'
+}
+
+/**
+ * 活动数据源的持久化适配器。`loadActive` 返回原始存储值，
+ * 取值是否合法由管理器判断（非法或缺失一律按本地启动，且不改动存储值）。
+ */
+export interface DataSourcePersistence {
+  loadActive(): MaybePromise<unknown>
+  saveActive(source: DataSource): MaybePromise<void>
+}
+
+export interface DataSourceManagerOptions {
+  local: GoodsDataAccess
+  /** 未提供时远端不可切换；生产环境在真实远端数据访问就绪前保持未提供 */
+  remote?: GoodsDataAccess
+  persistence: DataSourcePersistence
+  /** 每个新工作区生成新的撤销上下文 ID */
+  createUndoContextId?: () => string
+  /** 等待在途写入的上限；超时取消本次切换而不取消写本身 */
+  drainTimeoutMs?: number
+}
+
+type DataSourceListener = (state: DataSourceState) => void
+
+/**
+ * 数据源状态机与统一调度入口（不依赖 Electron，可在 Node 中直接测试）。
+ *
+ * 不变量：
+ * - 业务请求只路由到当前活动后端，不接受调用方指定数据源，远端失败绝不回退本地。
+ * - 切换期间拒绝新的业务操作和新的切换（`DATA_SOURCE_BUSY`）。
+ * - 写入租约在第一个 await 之前同步登记；切换等待全部在途写入结束。
+ * - 切换先持久化目标，再发布已提交状态；失败时活动源、世代和持久化值都保持原样。
+ * - 切换前世代的读取结果以 `STALE_DATA_SOURCE` 拒绝，不作为当前结果返回。
+ */
+export class DataSourceManager implements GoodsDataDispatcher {
+  private activeSource: DataSource = 'local'
+  private generation = 0
+  private transitioning = false
+  private undoContextId: string
+  private readonly backends: Record<DataSource, GoodsDataAccess | undefined>
+  private readonly inFlightWrites = new Set<Promise<unknown>>()
+  private readonly listeners = new Set<DataSourceListener>()
+  private readonly persistence: DataSourcePersistence
+  private readonly createUndoContextId: () => string
+  private readonly drainTimeoutMs: number
+
+  private constructor(options: DataSourceManagerOptions) {
+    this.backends = { local: options.local, remote: options.remote }
+    this.persistence = options.persistence
+    this.createUndoContextId = options.createUndoContextId ?? randomUUID
+    this.drainTimeoutMs = options.drainTimeoutMs ?? 30_000
+    this.undoContextId = this.createUndoContextId()
+  }
+
+  static async create(options: DataSourceManagerOptions): Promise<DataSourceManager> {
+    const manager = new DataSourceManager(options)
+    let persisted: unknown = null
+    try {
+      persisted = await options.persistence.loadActive()
+    } catch (error) {
+      console.warn('Failed to read the persisted data source; starting with local:', error)
+    }
+    // 持久化为远端但没有远端后端：本次以本地运行，但不改写存储值，
+    // 远端接入后仍能按用户上次的选择恢复。
+    if (isDataSource(persisted) && manager.backends[persisted]) manager.activeSource = persisted
+    return manager
+  }
+
+  getState(): DataSourceState {
+    return {
+      active: this.activeSource,
+      generation: this.generation,
+      transitioning: this.transitioning,
+      availableSources: { local: this.backends.local !== undefined, remote: this.backends.remote !== undefined },
+      undoContextId: this.undoContextId
+    }
+  }
+
+  /** 状态变化（含 transitioning 翻转）时收到完整快照；返回取消订阅函数 */
+  subscribe(listener: DataSourceListener): () => void {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  async switchSource(target: unknown): Promise<DataSourceState> {
+    if (!isDataSource(target)) {
+      throw new DataSourceError('INVALID_DATA_SOURCE', '未知的数据源')
+    }
+    if (this.transitioning) {
+      throw new DataSourceError('DATA_SOURCE_BUSY', '正在切换数据源，请稍后重试')
+    }
+    // 同值切换是幂等操作：不写持久化、不增加世代、不广播。
+    if (target === this.activeSource) return this.getState()
+
+    this.transitioning = true
+    this.publish()
+    try {
+      await this.drainWrites()
+      if (!this.backends[target]) {
+        throw new DataSourceError('REMOTE_DATA_UNAVAILABLE', '远端数据暂未开放')
+      }
+      try {
+        // 先落盘再提交内存状态：持久化失败时活动源、世代和撤销上下文都不变。
+        await this.persistence.saveActive(target)
+      } catch (cause) {
+        throw new DataSourceError('DATA_SOURCE_SWITCH_FAILED', '保存数据源设置失败', { cause })
+      }
+      this.activeSource = target
+      this.generation += 1
+      this.undoContextId = this.createUndoContextId()
+    } finally {
+      this.transitioning = false
+      this.publish()
+    }
+    return this.getState()
+  }
+
+  // 业务操作：切换期间同步抛出 DATA_SOURCE_BUSY；同步后端的结果与抛错保持原样，不额外包 Promise。
+  list() { return this.read((access, context) => access.list(context)) }
+  listPage(query: unknown) { return this.read((access, context) => access.listPage(context, query)) }
+  listCartonSizes() { return this.read((access, context) => access.listCartonSizes(context)) }
+  create(input: unknown) { return this.write((access, context) => access.create(context, input)) }
+  update(id: unknown, input: unknown) { return this.write((access, context) => access.update(context, id, input)) }
+  updateStock(id: unknown, stocks: unknown) { return this.write((access, context) => access.updateStock(context, id, stocks)) }
+  remove(id: unknown) { return this.write((access, context) => access.remove(context, id)) }
+  removeMany(ids: unknown) { return this.write((access, context) => access.removeMany(context, ids)) }
+  undo() { return this.write((access, context) => access.undo(context)) }
+
+  private read<T>(run: (access: GoodsDataAccess, context: DataAccessContext) => MaybePromise<T>): MaybePromise<T> {
+    const { access, context } = this.capture()
+    const result = run(access, context)
+    // 同步结果在同一次调用内完成，世代不可能变化；只有异步结果才需要在返回后核对世代。
+    return isThenable(result) ? this.settleRead(context, result) : result
+  }
+
+  private async settleRead<T>(context: DataAccessContext, pending: Promise<T>): Promise<T> {
+    const result = await pending
+    if (context.generation !== this.generation) {
+      throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新加载')
+    }
+    return result
+  }
+
+  private write<T>(run: (access: GoodsDataAccess, context: DataAccessContext) => MaybePromise<T>): MaybePromise<T> {
+    const { access, context } = this.capture()
+    const result = run(access, context)
+    // 同步写入已经在本次调用内结束，没有需要等待的租约。
+    if (!isThenable(result)) return result
+    // 写入租约必须同步登记，切换屏障才不会漏掉它；
+    // 后端与上下文在登记前就已捕获，写入因此一定落在原数据源上。
+    const tracked: Promise<T> = result.finally(() => { this.inFlightWrites.delete(tracked) })
+    this.inFlightWrites.add(tracked)
+    return tracked
+  }
+
+  /** 同步捕获活动后端与上下文；切换期间直接拒绝 */
+  private capture(): { access: GoodsDataAccess; context: DataAccessContext } {
+    if (this.transitioning) {
+      throw new DataSourceError('DATA_SOURCE_BUSY', '正在切换数据源，请稍后重试')
+    }
+    const source = this.activeSource
+    const access = this.backends[source]
+    if (!access) {
+      throw new DataSourceError('REMOTE_DATA_UNAVAILABLE', '远端数据暂未开放')
+    }
+    return { access, context: { source, generation: this.generation, undoContextId: this.undoContextId } }
+  }
+
+  private drainWrites(): Promise<void> {
+    // 切换期间新写入已被拒绝，调用时的快照包含所有仍在途的写。
+    const pending = [...this.inFlightWrites]
+    if (pending.length === 0) return Promise.resolve()
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new DataSourceError('DATA_SOURCE_SWITCH_TIMEOUT', '在途操作尚未结束，已取消本次切换'))
+      }, this.drainTimeoutMs)
+      timer.unref?.()
+      void Promise.allSettled(pending).then(() => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+  }
+
+  private publish(): void {
+    const state = this.getState()
+    for (const listener of this.listeners) {
+      try {
+        listener(state)
+      } catch (error) {
+        console.error('Data source listener failed:', error)
+      }
+    }
+  }
+}
