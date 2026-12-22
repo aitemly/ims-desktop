@@ -5,6 +5,7 @@
 // 复用应用自身的校验、入库与图片保存逻辑（通过 vite SSR 加载 src/main 模块，electron 模块打桩）。
 import { createServer } from 'vite'
 import { deflateSync } from 'node:zlib'
+import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -192,8 +193,10 @@ try {
   console.log(`数据库：${info.filePath} (schema v${info.schemaVersion})`)
 
   const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
-  goodsModule.registerGoodsHandlers()
-  const create = (input) => handlers.get('goods:create')(null, input)
+  const localGoods = goodsModule.createLocalGoodsDataAccess()
+  mkdirSync(join(USER_DATA, 'goods-images'), { recursive: true })
+  const context = { source: 'local', generation: 0, undoContextId: 'seed-script' }
+  const create = (input) => localGoods.create(context, input)
 
   let created = 0
   let skipped = 0

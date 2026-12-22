@@ -233,8 +233,11 @@ button, input, select, a {
   display: flex;
   align-items: center;
   gap: 14px;
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-muted);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .breadcrumb > :last-child {
@@ -247,7 +250,17 @@ button, input, select, a {
   opacity: .6;
 }
 
-.local-badge {
+/* 数据源状态与选择 */
+
+.data-source {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+}
+
+.data-source-current {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -255,7 +268,60 @@ button, input, select, a {
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.data-source-options {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+}
+
+.data-source-option {
+  min-height: 22px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
   font-size: 10px;
+  white-space: nowrap;
+}
+
+.data-source-option:not(:disabled):hover {
+  color: var(--text);
+}
+
+.data-source-option[aria-pressed="true"] {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.data-source-label-short {
+  display: none;
+}
+
+.data-source-option:disabled {
+  cursor: not-allowed;
+  opacity: .6;
+}
+
+.data-source-option[aria-pressed="true"]:disabled {
+  opacity: 1;
+}
+
+.data-source-hint,
+.data-source-error {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.data-source-error {
+  color: var(--danger);
 }
 
 .content {
@@ -2474,9 +2540,27 @@ input::placeholder {
 }
 
 @media (max-width: 440px) {
-  .local-badge {
-    padding: 5px 7px;
+  .data-source {
+    gap: 5px;
     font-size: 9px;
+  }
+
+  .data-source-current {
+    gap: 5px;
+    padding: 5px 7px;
+  }
+
+  .data-source-option {
+    padding: 0 6px;
+    font-size: 9px;
+  }
+
+  .data-source-label-long {
+    display: none;
+  }
+
+  .data-source-label-short {
+    display: inline;
   }
 
   .breadcrumb {
@@ -3063,6 +3147,7 @@ input::placeholder {
 /* 认证 */
 .topbar-actions {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 10px;
 }
@@ -3222,6 +3307,8 @@ input::placeholder {
 
 @media (max-width: 640px) {
   .topbar-actions { gap: 6px; }
+  .data-source { gap: 6px; }
+  .data-source-current { padding: 5px 8px; }
   .topbar-logout { padding: 4px 8px; }
   .auth-page { padding: 20px 14px; }
   .auth-card { padding: 25px 22px; border-radius: 13px; }
@@ -3229,7 +3316,7 @@ input::placeholder {
 }
 
 @media (max-width: 440px) {
-  .topbar-actions .local-badge { display: none; }
+  .data-source-hint, .data-source-error { display: none; }
 }
 
 /* UX 走查补充：窄屏表单与矮窗口弹窗压缩 */

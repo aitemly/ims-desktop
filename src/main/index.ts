@@ -6,7 +6,10 @@ import { closeDatabase, initializeDatabase } from './database'
 import { registerAuthHandlers } from './auth'
 import { registerSettingsHandlers } from './settings'
 import { handleGoodsImageProtocol, emptyGoodsImageTrash, registerGoodsImageScheme } from './goods-images'
-import { registerGoodsHandlers } from './goods'
+import { createLocalGoodsDataAccess, registerGoodsHandlers } from './goods'
+import { DataSourceManager } from './data-source/manager'
+import { createAppMetadataDataSourcePersistence } from './data-source/store'
+import { registerDataSourceHandlers } from './data-source/ipc'
 import { registerGoodsTransferHandlers } from './goods-transfer'
 
 configureAppDisplay()
@@ -74,7 +77,14 @@ async function startApplication(): Promise<void> {
   registerSettingsHandlers()
   handleGoodsImageProtocol()
   emptyGoodsImageTrash()
-  registerGoodsHandlers()
+  // 远端数据访问尚未提供：remote 保持未注入，生产环境只能停留在本地，
+  // 远端切换会以 REMOTE_DATA_UNAVAILABLE 失败且不改动已保存的值。
+  const dataSourceManager = await DataSourceManager.create({
+    local: createLocalGoodsDataAccess(),
+    persistence: createAppMetadataDataSourcePersistence()
+  })
+  registerGoodsHandlers(dataSourceManager)
+  registerDataSourceHandlers(dataSourceManager)
   registerGoodsTransferHandlers()
   createWindow()
 

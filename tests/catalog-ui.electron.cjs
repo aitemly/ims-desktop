@@ -335,7 +335,16 @@ async function main() {
   const settingsModule = await server.ssrLoadModule('/src/main/settings/index.ts')
   settingsModule.registerSettingsHandlers(new settingsModule.SettingsService(databaseModule.getDatabase(), authService))
   const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
-  goodsModule.registerGoodsHandlers()
+  const { DataSourceManager } = await server.ssrLoadModule('/src/main/data-source/manager.ts')
+  const { createAppMetadataDataSourcePersistence } = await server.ssrLoadModule('/src/main/data-source/store.ts')
+  const { registerDataSourceHandlers } = await server.ssrLoadModule('/src/main/data-source/ipc.ts')
+  // 与生产一致：只注入本地数据访问
+  const dataSourceManager = await DataSourceManager.create({
+    local: goodsModule.createLocalGoodsDataAccess(),
+    persistence: createAppMetadataDataSourcePersistence()
+  })
+  goodsModule.registerGoodsHandlers(dataSourceManager)
+  registerDataSourceHandlers(dataSourceManager)
   const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
   transferModule.registerGoodsTransferHandlers()
   const imageModule = await server.ssrLoadModule('/src/main/goods-images.ts')

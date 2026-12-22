@@ -3,6 +3,7 @@ import { APP_DISPLAY_NAME } from '../../shared/app-info'
 import type { Goods, GoodsPage, GoodsSort } from '../../shared/goods'
 import { importSummaryText } from '../../shared/goods-transfer'
 import { ConfirmDialog } from './components/ConfirmDialog'
+import { DataSourceSwitcher } from './components/DataSourceSwitcher'
 import { GoodsForm } from './components/GoodsForm'
 import { formatPriceCents, renderDecimal } from './components/GoodsAttributes'
 import { GoodsGrid } from './components/GoodsGrid'
@@ -393,7 +394,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
             <span>货品管理</span>
           </div>
           <div className="topbar-actions">
-            <span className="local-badge"><i className="status-dot" /> 本地模式</span>
+            <DataSourceSwitcher />
             {auth.loginEnabled && (
               <button type="button" className="button topbar-logout" disabled={loggingOut} onClick={() => void handleLogout()}>
                 {loggingOut ? '正在退出…' : '退出登录'}
