@@ -11,6 +11,10 @@ import { DataSourceManager } from './data-source/manager'
 import { createAppMetadataDataSourcePersistence } from './data-source/store'
 import { registerDataSourceHandlers } from './data-source/ipc'
 import { registerGoodsTransferHandlers } from './goods-transfer'
+import { createRemoteConnectionConfigStore } from './remote/config-store'
+import { createElectronRemoteSessionStore } from './remote/electron-session-store'
+import { registerRemoteHandlers } from './remote/ipc'
+import { RemoteConnectionService } from './remote/service'
 
 configureAppDisplay()
 registerGoodsImageScheme()
@@ -77,14 +81,22 @@ async function startApplication(): Promise<void> {
   registerSettingsHandlers()
   handleGoodsImageProtocol()
   emptyGoodsImageTrash()
-  // 远端数据访问尚未提供：remote 保持未注入，生产环境只能停留在本地，
-  // 远端切换会以 REMOTE_DATA_UNAVAILABLE 失败且不改动已保存的值。
+  // 远端数据访问尚未提供：remote 保持未注入。持久化为 remote 时管理器仍保持
+  // remote，Renderer 显示远端未连接页并要求显式切回本地，不会展示本地数据。
   const dataSourceManager = await DataSourceManager.create({
     local: createLocalGoodsDataAccess(),
     persistence: createAppMetadataDataSourcePersistence()
   })
   registerGoodsHandlers(dataSourceManager)
   registerDataSourceHandlers(dataSourceManager)
+
+  const remoteService = new RemoteConnectionService({
+    config: createRemoteConnectionConfigStore(),
+    sessions: createElectronRemoteSessionStore()
+  })
+  registerRemoteHandlers(remoteService)
+  // 只恢复本地配置与加密会话；远端网络校验在后台进行，不阻塞窗口创建。
+  void remoteService.start()
   registerGoodsTransferHandlers()
   createWindow()
 

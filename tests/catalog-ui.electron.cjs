@@ -263,8 +263,17 @@ async function main() {
   artifacts = await mkdtemp(join(tmpdir(), 'ims-catalog-screenshots-'))
   await app.whenReady()
 
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'gnome_libpassword',
+    encryptString: (value) => Buffer.concat([Buffer.from('IMS-UI'), Buffer.from(value).map((byte) => byte ^ 0x5a)]),
+    decryptString: (value) => {
+      if (!value.subarray(0, 6).equals(Buffer.from('IMS-UI'))) throw new Error('not encrypted')
+      return Buffer.from(value.subarray(6)).map((byte) => byte ^ 0x5a).toString('utf8')
+    }
+  }
   globalThis.__imsCatalogUiTest = {
-    app, net, BrowserWindow, nativeImage,
+    app, net, BrowserWindow, nativeImage, safeStorage,
     protocol: {
       handle(scheme, handler) {
         protocol.handle(scheme, handler)
@@ -323,7 +332,7 @@ async function main() {
       resolveId(id) { return id === 'electron' ? '\0catalog-ui-electron' : null },
       load(id) {
         if (id !== '\0catalog-ui-electron') return null
-        return 'export const { app, ipcMain, net, protocol, BrowserWindow, nativeImage, dialog } = globalThis.__imsCatalogUiTest;'
+        return 'export const { app, ipcMain, net, protocol, BrowserWindow, nativeImage, dialog, safeStorage } = globalThis.__imsCatalogUiTest;'
       }
     }]
   })
@@ -345,6 +354,16 @@ async function main() {
   })
   goodsModule.registerGoodsHandlers(dataSourceManager)
   registerDataSourceHandlers(dataSourceManager)
+  const { createRemoteConnectionConfigStore } = await server.ssrLoadModule('/src/main/remote/config-store.ts')
+  const { createElectronRemoteSessionStore } = await server.ssrLoadModule('/src/main/remote/electron-session-store.ts')
+  const { RemoteConnectionService } = await server.ssrLoadModule('/src/main/remote/service.ts')
+  const { registerRemoteHandlers } = await server.ssrLoadModule('/src/main/remote/ipc.ts')
+  const remoteService = new RemoteConnectionService({
+    config: createRemoteConnectionConfigStore(),
+    sessions: createElectronRemoteSessionStore()
+  })
+  registerRemoteHandlers(remoteService)
+  void remoteService.start()
   const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
   transferModule.registerGoodsTransferHandlers()
   const imageModule = await server.ssrLoadModule('/src/main/goods-images.ts')
@@ -2689,6 +2708,33 @@ await check('login switch confirms disabling with a password and requires new cr
 
   
 
+
+  await check('a persisted remote workspace never shows local data and requires an explicit switch back', async () => {
+    const persistence = createAppMetadataDataSourcePersistence()
+    persistence.saveActive('remote')
+    ipcMain.removeHandler('dataSource:get-state')
+    ipcMain.removeHandler('dataSource:switch')
+    const restarted = await DataSourceManager.create({
+      local: goodsModule.createLocalGoodsDataAccess(),
+      persistence
+    })
+    registerDataSourceHandlers(restarted)
+    const requestsBefore = requests.length
+
+    await window.loadFile(resolve(__dirname, '../out/renderer/index.html'))
+    await waitFor(() => !!document.querySelector('.remote-workspace-page'), 'remote workspace status page')
+    await waitFor(() => document.querySelector('#remote-workspace-title')?.textContent === '远端服务尚未配置', 'remote state loaded')
+    assert.equal(await evaluate(() => document.querySelector('#remote-workspace-title').textContent), '远端服务尚未配置')
+    assert.equal(await evaluate(() => !!document.querySelector('.catalog, .goods-table, .goods-grid')), false)
+    assert.equal(await evaluate(() => !!document.querySelector('.remote-config-form')), true)
+    assert.equal(await evaluate(() => document.body.textContent.includes('当前不会显示本地数据')), true)
+    assert.equal(requests.length, requestsBefore, 'the remote status page must not read local goods')
+
+    await click('切换到本地数据')
+    await waitFor(() => !!document.querySelector('.catalog-content'), 'explicit switch back to local')
+    assert.equal(persistence.loadActive(), 'local')
+    assert.equal(await evaluate(() => window.dataSourceApi.getState().then((state) => state.active)), 'local')
+  })
 
   assert.deepEqual(rendererErrors, [])
   console.log(`PASS ${results.length} UI scenarios; screenshots: ${artifacts}`)

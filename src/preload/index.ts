@@ -5,6 +5,7 @@ import type { RuntimeBridge } from '../shared/runtime'
 import { TRANSFER_CHANNELS, type GoodsTransferBridge } from '../shared/goods-transfer'
 import { SETTINGS_CHANNELS, type AppSettings, type SettingsBridge } from '../shared/settings'
 import { DATA_SOURCE_CHANNELS, type DataSourceBridge, type DataSourceState } from '../shared/data-source'
+import { REMOTE_CHANNELS, type RemoteBridge, type RemoteConnectionState } from '../shared/remote'
 
 const runtime: RuntimeBridge = {
   versions: {
@@ -75,3 +76,19 @@ const dataSourceApi: DataSourceBridge = {
   }
 }
 contextBridge.exposeInMainWorld('dataSourceApi', dataSourceApi)
+
+// 追加在现有 6 个 key 之后；远端 Token 只在主进程使用，不经此 Bridge 暴露。
+const remoteApi: RemoteBridge = {
+  getState: () => ipcRenderer.invoke(REMOTE_CHANNELS.getState),
+  configure: (input) => ipcRenderer.invoke(REMOTE_CHANNELS.configure, input),
+  check: () => ipcRenderer.invoke(REMOTE_CHANNELS.check),
+  login: (input) => ipcRenderer.invoke(REMOTE_CHANNELS.login, input),
+  logout: () => ipcRenderer.invoke(REMOTE_CHANNELS.logout),
+  updateCredentials: (input) => ipcRenderer.invoke(REMOTE_CHANNELS.updateCredentials, input),
+  onChanged: (listener) => {
+    const wrapped = (_event: unknown, state: RemoteConnectionState) => listener(state)
+    ipcRenderer.on(REMOTE_CHANNELS.stateChanged, wrapped)
+    return () => ipcRenderer.removeListener(REMOTE_CHANNELS.stateChanged, wrapped)
+  }
+}
+contextBridge.exposeInMainWorld('remoteApi', remoteApi)

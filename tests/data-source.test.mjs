@@ -109,7 +109,7 @@ async function createManager({ remote = false, persisted = null, drainTimeoutMs 
 
 const tick = () => new Promise((done) => setImmediate(done))
 
-test('missing, invalid or unusable persisted values start in local mode without rewriting storage', async () => {
+test('missing or invalid persisted values start local while a persisted remote never falls back', async () => {
   for (const persisted of [null, undefined, '', 'cloud', 42, {}, 'LOCAL']) {
     const { manager, persistence } = await createManager({ persisted })
     const state = manager.getState()
@@ -123,11 +123,13 @@ test('missing, invalid or unusable persisted values start in local mode without 
     assert.deepEqual(persistence.state.saves, [])
   }
 
-  // 持久化为远端但没有远端后端：本次以本地运行，存储值保持不变
-  const { manager, persistence } = await createManager({ persisted: 'remote' })
-  assert.equal(manager.getState().active, 'local')
+  // 持久化为远端但没有远端后端：仍保持远端，存储值不变；业务请求不得落到本地
+  const { manager, persistence, local } = await createManager({ persisted: 'remote' })
+  assert.equal(manager.getState().active, 'remote')
   assert.equal(persistence.state.value, 'remote')
   assert.deepEqual(persistence.state.saves, [])
+  assert.throws(() => manager.list(), { code: 'REMOTE_DATA_UNAVAILABLE' })
+  assert.deepEqual(local.calls, [])
 
   // 有远端后端时按持久化值恢复
   const restored = await createManager({ remote: true, persisted: 'remote' })
@@ -452,10 +454,19 @@ test('the production adapter persists through app_metadata without a migration',
     assert.equal(database.prepare('SELECT value FROM app_metadata WHERE key = ?').get('active_data_source').value, 'remote')
     assert.equal(database.prepare('SELECT MAX(version) AS version FROM schema_migrations').get().version, 14)
 
-    // 重启后没有远端后端：以本地运行，但已保存的值不被改写
-    const restarted = await DataSourceManager.create({ local: createFakeAccess('local'), persistence })
-    assert.equal(restarted.getState().active, 'local')
+    // 重启后没有远端后端：保持远端且不访问本地，只有显式切换才回到本地
+    const restartedLocal = createFakeAccess('local')
+    const restarted = await DataSourceManager.create({ local: restartedLocal, persistence })
+    assert.equal(restarted.getState().active, 'remote')
+    assert.throws(() => restarted.list(), { code: 'REMOTE_DATA_UNAVAILABLE' })
+    assert.deepEqual(restartedLocal.calls, [])
     assert.equal(persistence.loadActive(), 'remote')
+
+    const switched = await restarted.switchSource('local')
+    assert.equal(switched.active, 'local')
+    assert.equal(switched.generation, 1)
+    assert.equal(persistence.loadActive(), 'local')
+    assert.deepEqual(await restarted.list(), { source: 'local', method: 'list' })
     databaseModule.closeDatabase()
   } finally {
     await rm(directory, { recursive: true, force: true })

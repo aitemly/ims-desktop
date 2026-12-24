@@ -67,9 +67,10 @@ export class DataSourceManager implements GoodsDataDispatcher {
     } catch (error) {
       console.warn('Failed to read the persisted data source; starting with local:', error)
     }
-    // 持久化为远端但没有远端后端：本次以本地运行，但不改写存储值，
-    // 远端接入后仍能按用户上次的选择恢复。
-    if (isDataSource(persisted) && manager.backends[persisted]) manager.activeSource = persisted
+    // 持久化为远端时始终保持远端，即使当前没有远端后端：业务请求会以
+    // REMOTE_DATA_UNAVAILABLE 失败，由界面显示远端未连接并提供显式切回本地，
+    // 绝不静默改用本地数据。存储值也不被改写。
+    if (isDataSource(persisted)) manager.activeSource = persisted
     return manager
   }
 

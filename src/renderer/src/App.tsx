@@ -17,6 +17,8 @@ import { useOverlayScrollbar } from './components/useOverlayScrollbar'
 import { AuthGate, useAuthState } from './components/AuthGate'
 import { SettingsProvider, useSettingsPanel } from './components/settings/SettingsProvider'
 import { SettingsDrawer } from './components/settings/SettingsDrawer'
+import { RemoteProvider } from './components/remote/RemoteProvider'
+import { WorkspaceGate } from './components/remote/WorkspaceGate'
 
 type ViewMode = 'table' | 'grid'
 type Editing = { goods: Goods | null } | null
@@ -625,7 +627,17 @@ function GoodsWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
 }
 
 function App() {
-  return <AuthGate>{(onLogout) => <GoodsWorkspace onLogout={onLogout} />}</AuthGate>
+  return (
+    <AuthGate>
+      {(onLogout) => (
+        <RemoteProvider>
+          <WorkspaceGate onLogout={onLogout}>
+            <GoodsWorkspace onLogout={onLogout} />
+          </WorkspaceGate>
+        </RemoteProvider>
+      )}
+    </AuthGate>
+  )
 }
 
 export default App
