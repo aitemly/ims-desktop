@@ -11,6 +11,7 @@
     "dev": "electron-vite dev",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
+    "test:contract": "node --test tests/remote-goods.integration.mjs",
     "test:ui": "pnpm run build && electron tests/catalog-ui.electron.cjs",
     "test:pdf": "electron tests/pdf-layout.electron.cjs",
     "build": "pnpm run typecheck && electron-vite build",

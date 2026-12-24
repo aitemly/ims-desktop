@@ -26,6 +26,8 @@ export interface Color extends ColorAttributes {
 
 export interface Goods extends GoodsAttributes {
   readonly id: number
+  /** 远端货品版本；本地模型保持可选兼容 */
+  readonly version?: string
   readonly stock: number
   readonly name: string
   readonly articleNumber: string

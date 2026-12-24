@@ -5,6 +5,7 @@ export type RemoteHttpErrorCode =
   | 'TIMEOUT'
   | 'TLS_ERROR'
   | 'OUTCOME_UNKNOWN'
+  | 'CONFLICT'
   | 'UNAUTHENTICATED'
   | 'API_VERSION_UNSUPPORTED'
   | 'INVALID_SERVER_RESPONSE'

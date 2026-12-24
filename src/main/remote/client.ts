@@ -31,6 +31,8 @@ export interface RemoteRequestOptions {
   readonly method?: RemoteHttpMethod
   readonly query?: Readonly<Record<string, string | number | boolean | null | undefined>>
   readonly body?: unknown
+  /** multipart 请求体；不能与 JSON body 同时提供，Content-Type 由 fetch 自动生成边界 */
+  readonly form?: FormData
   /** 默认 true；登录和 meta 等公开端点显式传 false */
   readonly authenticated?: boolean
   readonly ifMatch?: string
@@ -158,8 +160,14 @@ export class RemoteHttpClient {
       'X-Client-Contract-Version': String(REMOTE_CLIENT_CONTRACT_VERSION),
       'X-Request-ID': requestId
     })
-    let body: string | undefined
-    if (options.body !== undefined) {
+    let body: BodyInit | undefined
+    if (options.form !== undefined && options.body !== undefined) {
+      throw new TypeError('form and JSON body cannot be combined')
+    }
+    if (options.form !== undefined) {
+      if (method === 'GET') throw new TypeError('GET requests cannot have a body')
+      body = options.form
+    } else if (options.body !== undefined) {
       if (method === 'GET') throw new TypeError('GET requests cannot have a body')
       const serialized = JSON.stringify(options.body)
       if (serialized === undefined) throw new TypeError('request body must be JSON serializable')
