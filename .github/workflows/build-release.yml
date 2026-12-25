@@ -1,0 +1,256 @@
+name: Build & Release
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # PR 新推送时取消旧的测试包构建；正式发版绝不取消
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # 当前发布暂不配置代码签名与 Apple 公证，禁止 electron-builder 自动探测本机证书
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+jobs:
+  prepare:
+    name: 计算版本号与校验标签
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      kind: ${{ steps.version.outputs.kind }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: version
+        name: 确定构建版本并校验 SemVer
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TAG_NAME: ${{ github.ref_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          base_version="$(node -p "require('./package.json').version")"
+
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::标签 '$TAG_NAME' 不符合正式版格式 vX.Y.Z（例如 v0.10.1）。"
+              exit 1
+            fi
+            version="${TAG_NAME#v}"
+            if [[ "$version" != "$base_version" ]]; then
+              echo "::error::标签版本 $version 与 package.json 版本 $base_version 不一致，请先合并版本号更新提交再推送标签。"
+              exit 1
+            fi
+            kind="release"
+          elif [[ "$EVENT_NAME" == "pull_request" ]]; then
+            version="${base_version}-pr.${PR_NUMBER}.${RUN_NUMBER}"
+            kind="pr"
+          else
+            version="${base_version}-dev.${RUN_NUMBER}"
+            kind="manual"
+          fi
+
+          node -e '
+            const v = process.argv[1];
+            const re = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?$/;
+            if (!re.test(v)) { console.error(`非法 SemVer 版本号: ${v}`); process.exit(1); }
+          ' "$version"
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "构建类型: $kind，构建版本: $version"
+
+  test:
+    name: 类型检查与单元测试
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.19.0'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm test
+
+  build:
+    name: 构建 ${{ matrix.platform }}
+    needs: [prepare, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: mac-arm64
+            os: macos-latest
+            target: mac
+            arch: arm64
+          - platform: mac-x64
+            os: macos-15-intel
+            target: mac
+            arch: x64
+          - platform: win-x64
+            os: windows-latest
+            target: win
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.19.0'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: 构建应用与安装包
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          pnpm run build
+          # 通过 extraMetadata 注入版本号，不改动工作区中的 package.json
+          pnpm exec electron-builder --${{ matrix.target }} --${{ matrix.arch }} \
+            --publish never \
+            -c.extraMetadata.version="$APP_VERSION"
+
+      - name: 上传安装包产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.platform }}-${{ needs.prepare.outputs.version }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  comment-pr:
+    name: 在 PR 中评论测试包链接
+    if: github.event_name == 'pull_request'
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: write
+      actions: read
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const runId = context.runId;
+            const version = '${{ needs.prepare.outputs.version }}';
+            const sha = context.sha.slice(0, 7);
+            const marker = '<!-- ims-local-test-build -->';
+            const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
+
+            const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+              owner,
+              repo,
+              run_id: runId,
+              per_page: 100,
+            });
+            const artifacts = data.artifacts
+              .filter((a) => a.name.startsWith('packages-'))
+              .sort((a, b) => a.name.localeCompare(b.name));
+
+            const rows = artifacts.map((a) => {
+              const sizeMb = (a.size_in_bytes / 1024 / 1024).toFixed(1);
+              const label = a.name.replace(/^packages-/, '');
+              const url = `${runUrl}/artifacts/${a.id}`;
+              return `| \`${label}\` | ${sizeMb} MB | [下载](${url}) |`;
+            });
+
+            const body = [
+              marker,
+              `### 测试包构建完成：\`${version}\``,
+              '',
+              `- 提交：\`${sha}\``,
+              `- 构建记录：[GitHub Actions Run #${context.runNumber}](${runUrl})`,
+              `- 产物保留 7 天，下载后解压即可获取安装包（当前未签名/未公证）`,
+              '',
+              '| 平台产物 | 大小 | 链接 |',
+              '| --- | --- | --- |',
+              ...rows,
+              '',
+              '> macOS 首次打开如遇 Gatekeeper 拦截，可右键选择「打开」，或执行 `xattr -cr /Applications/货品管理.app`。',
+            ].join('\n');
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find(
+              (c) => c.user && c.user.type === 'Bot' && c.body && c.body.includes(marker),
+            );
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+  release:
+    name: 发布 GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: packages-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: 创建/更新 Release 并上传安装包
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(release-assets/*.dmg release-assets/*.zip release-assets/*.exe)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::未找到可上传的安装包文件（.dmg/.zip/.exe）。"
+            exit 1
+          fi
+          printf '上传文件: %s\n' "${files[@]}"
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "${files[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$TAG" \
+              --generate-notes
+          fi
