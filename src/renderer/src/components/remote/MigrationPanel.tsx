@@ -104,12 +104,12 @@ export function MigrationPanel() {
   return (
     <div className="migration-panel" data-testid="migration-panel">
       <h3>首次数据迁移（本地 → 远端）</h3>
-      <p className="settings-section-hint">
+      <p className="settings-hint">
         将当前本地货品、颜色与图片一次性复制到远端空库。迁移是复制而不是移动：不会删除或修改本地数据，完成后两端独立、不做自动同步。
       </p>
 
-      {!isLocalActive && <p className="settings-status">当前活动数据源不是本地，请先切回本地数据后再执行首次迁移。</p>}
-      {isLocalActive && !remoteReady && <p className="settings-status">请先完成上方远端服务地址配置并登录远端账号，再执行首次迁移。</p>}
+      {!isLocalActive && <p className="settings-hint">当前活动数据源不是本地，请先切回本地数据后再执行首次迁移。</p>}
+      {isLocalActive && !remoteReady && <p className="settings-hint">请先完成上方远端服务地址配置并登录远端账号，再执行首次迁移。</p>}
 
       <div className="migration-actions">
         <button
@@ -148,7 +148,7 @@ export function MigrationPanel() {
           <p>远端目标：{precheckInfo.targetEmpty
             ? '空库，可以接收首次迁移。'
             : `非空（已有 ${precheckInfo.targetGoodsCount} 件货品、${precheckInfo.targetColorCount} 种颜色），默认拒绝覆盖或合并。`}</p>
-          {precheckInfo.message && <p className="settings-status">{precheckInfo.message}</p>}
+          {precheckInfo.message && <p className="settings-hint">{precheckInfo.message}</p>}
           {precheckInfo.activeBatchId && !precheckInfo.resumable && (
             <button
               type="button"
@@ -164,7 +164,7 @@ export function MigrationPanel() {
 
       {migration && (migration.phase === 'failed' || migration.phase === 'cancelled' || migration.phase === 'completed') && !running && (
         <div className="migration-result" data-testid="migration-result" data-phase={migration.phase}>
-          <p className="settings-status">当前状态：{PHASE_LABELS[migration.phase]}</p>
+          <p className="settings-hint">当前状态：{PHASE_LABELS[migration.phase]}</p>
           {migration.phase === 'completed' && migration.result && (
             <p role="status">
               已核对远端结果：{migration.result.goodsCount} 件货品、{migration.result.colorCount} 种颜色、{migration.result.imageCount} 个图片已入库。
@@ -190,13 +190,13 @@ export function MigrationPanel() {
 
       {showProgress && migration && (
         <div className="migration-progress" aria-live="polite">
-          <p className="settings-status">{PHASE_LABELS[migration.phase]}（{migration.percent}%）</p>
+          <p className="settings-hint">{PHASE_LABELS[migration.phase]}（{migration.percent}%）</p>
           <progress value={migration.percent} max={100} aria-label="迁移进度" />
-          <p className="settings-status">分片 {migration.uploadedChunks}/{migration.totalChunks} · 图片 {migration.uploadedImages}/{migration.expectedImageCount}</p>
+          <p className="settings-hint">分片 {migration.uploadedChunks}/{migration.totalChunks} · 图片 {migration.uploadedImages}/{migration.expectedImageCount}</p>
         </div>
       )}
 
-      {running && <p className="settings-status" role="status">迁移进行中，请保持网络连接。未完成期间数据源切换已锁定；关闭本设置抽屉不会中断迁移。</p>}
+      {running && <p className="settings-hint" role="status">迁移进行中，请保持网络连接。未完成期间数据源切换已锁定；关闭设置页面不会中断迁移。</p>}
 
       {migration?.batchId && !running && (
         <div className="migration-actions">

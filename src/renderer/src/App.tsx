@@ -17,7 +17,7 @@ import { GoodsImportDialog } from './components/GoodsImportDialog'
 import { useOverlayScrollbar } from './components/useOverlayScrollbar'
 import { AuthGate, useAuthState } from './components/AuthGate'
 import { SettingsProvider, useSettingsPanel } from './components/settings/SettingsProvider'
-import { SettingsDrawer } from './components/settings/SettingsDrawer'
+import { SettingsPage } from './components/settings/SettingsPage'
 import { RemoteProvider } from './components/remote/RemoteProvider'
 import { WorkspaceGate } from './components/remote/WorkspaceGate'
 import { SwitchGuardProvider, useSwitchGuard } from './components/switch-guard'
@@ -228,8 +228,9 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
   useEffect(() => {
     function handleKeydown(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || event.shiftKey) return
-      // Block undo while any modal (dialogs or the aria-modal ImageViewer overlay) is open.
-      if (editing || stockEditing || transfer || pendingDelete) return
+      // Block undo while any modal (dialogs or the aria-modal ImageViewer overlay) is open
+      // or the standalone settings page covers the workspace.
+      if (settingsPanel.isOpen || editing || stockEditing || transfer || pendingDelete) return
       if (document.querySelector('dialog[open], [aria-modal="true"]')) return
       const target = event.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
@@ -238,7 +239,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
     }
     document.addEventListener('keydown', handleKeydown)
     return () => document.removeEventListener('keydown', handleKeydown)
-  }, [editing, stockEditing, transfer, pendingDelete, handleUndo])
+  }, [settingsPanel.isOpen, editing, stockEditing, transfer, pendingDelete, handleUndo])
 
   // Remember the element that opened an overlay so focus can go back to it.
   function rememberFocus() {
@@ -409,7 +410,8 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
       : ''
 
   return (
-    <div className="app-shell">
+    <>
+      <div className="app-shell" hidden={settingsPanel.isOpen}>
       <div className="main-layout">
         <header className="topbar">
           <div className="breadcrumb">
@@ -427,10 +429,9 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
             <button
               type="button"
               className="icon-button settings-trigger"
-              aria-label={settingsPanel.isOpen ? '关闭全局设置' : '打开全局设置'}
-              aria-expanded={settingsPanel.isOpen}
-              aria-controls="settings-drawer"
-              onClick={settingsPanel.isOpen ? settingsPanel.close : settingsPanel.open}
+              aria-label="打开全局设置"
+              title="全局设置 (⌘,)"
+              onClick={settingsPanel.open}
             >
               <Icon name="settings" />
             </button>
@@ -640,8 +641,9 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
         </div>
       )}
       <ImageViewerHost />
-      <SettingsDrawer open={settingsPanel.isOpen} onClose={settingsPanel.close} />
-    </div>
+      </div>
+      {settingsPanel.isOpen && <SettingsPage onClose={settingsPanel.close} />}
+    </>
   )
 }
 

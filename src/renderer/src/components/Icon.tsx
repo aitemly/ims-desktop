@@ -21,6 +21,7 @@ export type IconName =
   | 'sort'
   | 'arrowUp'
   | 'arrowDown'
+  | 'arrowLeft'
   | 'eye'
   | 'eyeOff'
 
@@ -47,6 +48,7 @@ const paths: Record<IconName, string> = {
   sort: 'M8 9l4-4 4 4M8 15l4 4 4-4',
   arrowUp: 'M12 20V5M5 12l7-7 7 7',
   arrowDown: 'M12 4v15M5 12l7 7 7-7',
+  arrowLeft: 'M19 12H5m7-7-7 7 7 7',
   eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
   eyeOff: 'M3 3l18 18M10.6 5.2A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17.7 17.7 0 0 1-3.2 4.1M6.6 6.6A17.4 17.4 0 0 0 2 12s3.6 7 10 7a10.3 10.3 0 0 0 4.4-.9M9.9 9.9a3 3 0 0 0 4.2 4.2'
 }

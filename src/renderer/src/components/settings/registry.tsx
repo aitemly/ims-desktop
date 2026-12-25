@@ -30,7 +30,7 @@ function RemoteSettingsSection() {
   )
 }
 
-/** 前端扩展点：新增区块只需在此数组注册，抽屉与导航无需修改。 */
+/** 前端扩展点：新增区块只需在此数组注册，设置页与导航无需修改。 */
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
     id: 'account',

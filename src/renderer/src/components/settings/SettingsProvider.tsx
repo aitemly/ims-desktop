@@ -77,6 +77,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   const open = useCallback(() => setIsOpen(true), [])
   const close = useCallback(() => setIsOpen(false), [])
+
+  // Cmd/Ctrl + , 打开独立设置页；模态框打开时不抢占其键盘交互
+  useEffect(() => {
+    function handleKeydown(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.key !== ',') return
+      if (document.querySelector('dialog[open], [aria-modal="true"]')) return
+      event.preventDefault()
+      setIsOpen(true)
+    }
+    window.addEventListener('keydown', handleKeydown)
+    return () => window.removeEventListener('keydown', handleKeydown)
+  }, [])
   const { applyState } = useAuthState()
   const update = useCallback(async (patch: SettingsPatch) => {
     const result = await window.settingsApi.update(patch)

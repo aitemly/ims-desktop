@@ -130,7 +130,7 @@ export function AccountLoginSection() {
     closeConfirmForm()
   }
 
-  /** 表单内的 Esc 只关闭当前内联表单，不连带关闭整个抽屉 */
+  /** 表单内的 Esc 只关闭当前内联表单，不连带关闭整个设置页 */
   function handleInlineKeyDown(event: KeyboardEvent<HTMLFormElement>) {
     if (event.key !== 'Escape') return
     event.preventDefault()
@@ -290,16 +290,6 @@ export function AccountLoginSection() {
 
   return (
     <>
-      {credentialEntryVisible && (
-        <button
-          type="button"
-          ref={inlineActionRef}
-          className="link-button settings-inline-action"
-          onClick={() => openForm('edit', 'inline')}
-        >
-          {auth.loginEnabled ? '修改密码' : '修改登录账户'}
-        </button>
-      )}
       <div
         className={`settings-row${switchBusy ? '' : ' is-interactive'}`}
         ref={rowRef}
@@ -318,7 +308,21 @@ export function AccountLoginSection() {
         />
       </div>
       {actionError && <p className="settings-form-error" role="alert">{actionError}</p>}
-      {auth.credentialConfigured && <p className="settings-account">当前账户：<strong>{auth.username}</strong></p>}
+      {auth.credentialConfigured && (
+        <p className="settings-account">
+          当前账户：<strong>{auth.username}</strong>
+          {credentialEntryVisible && (
+            <button
+              type="button"
+              ref={inlineActionRef}
+              className="link-button settings-inline-action"
+              onClick={() => openForm('edit', 'inline')}
+            >
+              {auth.loginEnabled ? '修改密码' : '修改登录账户'}
+            </button>
+          )}
+        </p>
+      )}
       {notice && <p className="settings-success" role="status">{notice}</p>}
       {confirmingDisable && (
         <form
