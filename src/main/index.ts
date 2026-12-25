@@ -1,18 +1,25 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, net } from 'electron'
 import { join } from 'node:path'
 import { APP_DISPLAY_NAME } from '../shared/app-info'
 import { configureAboutPanel, configureAppDisplay } from './app-display'
 import { closeDatabase, initializeDatabase } from './database'
 import { registerAuthHandlers } from './auth'
 import { registerSettingsHandlers } from './settings'
-import { handleGoodsImageProtocol, emptyGoodsImageTrash, registerGoodsImageScheme } from './goods-images'
+import {
+  handleGoodsImageProtocol, emptyGoodsImageTrash, goodsImageFileName,
+  readLocalGoodsImage, registerGoodsImageScheme
+} from './goods-images'
 import { createLocalGoodsDataAccess, registerGoodsHandlers } from './goods'
 import { DataSourceManager } from './data-source/manager'
 import { createAppMetadataDataSourcePersistence } from './data-source/store'
 import { registerDataSourceHandlers } from './data-source/ipc'
-import { registerGoodsTransferHandlers } from './goods-transfer'
+import {
+  createLocalGoodsImportTransfer, registerGoodsTransferHandlers,
+  type ExportImageLoader
+} from './goods-transfer'
 import { createRemoteConnectionConfigStore } from './remote/config-store'
 import { createElectronRemoteSessionStore } from './remote/electron-session-store'
+import { RemoteImageResolver, parseRemoteImageId } from './remote/image-resolver'
 import { registerRemoteHandlers } from './remote/ipc'
 import { RemoteConnectionService } from './remote/service'
 
@@ -79,25 +86,62 @@ async function startApplication(): Promise<void> {
   console.log(`SQLite initialized at ${databaseInfo.filePath} (schema v${databaseInfo.schemaVersion})`)
   registerAuthHandlers()
   registerSettingsHandlers()
-  handleGoodsImageProtocol()
-  emptyGoodsImageTrash()
-  // 远端数据访问尚未提供：remote 保持未注入。持久化为 remote 时管理器仍保持
-  // remote，Renderer 显示远端未连接页并要求显式切回本地，不会展示本地数据。
+  // 远端货品后端仍未注入生产切换（多窗口预检查、generation 工作区重置与首次迁移未完成）。
+  // 持久化为 remote 时管理器保持 remote，Renderer 显示远端状态页并要求显式切回本地。
   const dataSourceManager = await DataSourceManager.create({
     local: createLocalGoodsDataAccess(),
+    transfer: { local: createLocalGoodsImportTransfer() },
     persistence: createAppMetadataDataSourcePersistence()
   })
-  registerGoodsHandlers(dataSourceManager)
-  registerDataSourceHandlers(dataSourceManager)
-
   const remoteService = new RemoteConnectionService({
     config: createRemoteConnectionConfigStore(),
     sessions: createElectronRemoteSessionStore()
   })
+  const remoteImages = new RemoteImageResolver({
+    getContext: () => {
+      const state = dataSourceManager.getState()
+      if (state.active !== 'remote' || state.transitioning) return null
+      const session = remoteService.getImageSession()
+      return session ? { origin: session.serviceUrl, token: session.token, generation: state.generation } : null
+    },
+    subscribe: (listener) => {
+      const unsubscribeDataSource = dataSourceManager.subscribe(() => listener())
+      const unsubscribeRemote = remoteService.subscribe(() => listener())
+      return () => {
+        unsubscribeDataSource()
+        unsubscribeRemote()
+      }
+    },
+    fetch: (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init),
+    onUnauthorized: (token) => remoteService.invalidateSessionToken(token)
+  })
+  handleGoodsImageProtocol({ resolveRemoteImage: (imageId) => remoteImages.load(imageId) })
+  emptyGoodsImageTrash()
+
+  const loadExportImage: ExportImageLoader = async (url) => {
+    if (url.startsWith('ims-image://local/')) {
+      try {
+        return await readLocalGoodsImage(goodsImageFileName(url))
+      } catch {
+        return null
+      }
+    }
+    const imageId = parseRemoteImageId(url)
+    if (!imageId) return null
+    const response = await remoteImages.load(imageId)
+    if (!response.ok) return null
+    return {
+      bytes: new Uint8Array(await response.arrayBuffer()),
+      contentType: response.headers.get('content-type') ?? 'image/png'
+    }
+  }
+
+  registerGoodsHandlers(dataSourceManager)
+  registerDataSourceHandlers(dataSourceManager)
   registerRemoteHandlers(remoteService)
+  registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: loadExportImage })
   // 只恢复本地配置与加密会话；远端网络校验在后台进行，不阻塞窗口创建。
   void remoteService.start()
-  registerGoodsTransferHandlers()
   createWindow()
 
   app.on('activate', () => {

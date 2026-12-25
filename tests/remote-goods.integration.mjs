@@ -36,6 +36,7 @@ let serverLogs = ''
 let viteServer
 let RemoteHttpClient
 let RemoteGoodsDataAccess
+let RemoteImageResolver
 let access
 
 function runDocker(args) {
@@ -122,6 +123,7 @@ before(async () => {
   })
   ;({ RemoteHttpClient } = await viteServer.ssrLoadModule('/src/main/remote/client.ts'))
   ;({ RemoteGoodsDataAccess } = await viteServer.ssrLoadModule('/src/main/data-access/remote-goods.ts'))
+  ;({ RemoteImageResolver } = await viteServer.ssrLoadModule('/src/main/remote/image-resolver.ts'))
   const client = new RemoteHttpClient({
     serviceUrl: serverUrl,
     session: { getAccessToken: () => token, clear: async () => {} },
@@ -201,6 +203,51 @@ test('real service handles two-adapter optimistic conflicts and real image uploa
 
   const page = await first.listPage(context, { page: 1, pageSize: 10 })
   assert.equal(page.items[0].name, 'First')
+})
+
+test('RemoteImageResolver reads private images with session auth and rejects stale or missing sessions', async () => {
+  resetRemoteData()
+  const url = globalThis.__imsRealContract.serverUrl
+  const token = globalThis.__imsRealContract.token
+  const client = new RemoteHttpClient({
+    serviceUrl: url,
+    session: { getAccessToken: () => token, clear: async () => {} },
+    fetch: globalThis.fetch
+  })
+  const adapter = new RemoteGoodsDataAccess(client)
+  const context = { source: 'remote', generation: 4, undoContextId: '11111111-1111-4111-8111-111111111111' }
+  const bytes = makePng(3, 2)
+  const created = await adapter.create(context, {
+    articleNumber: 'IMG-PROTO',
+    name: 'Image protocol goods',
+    image: { kind: 'replace', extension: 'png', data: bytes },
+    unitPrice: 8,
+    cartonSize: '',
+    capacity: 4,
+    weight: 0.1,
+    colors: [{ code: 'IMG-PROTO-A', colorName: '', colorHex: '#00FF00', stock: 1, unitPrice: 8, weight: 0.1 }]
+  })
+  assert.equal(created.ok, true, created.message)
+  const imageId = created.goods.imageUrl.slice('ims-image://remote/'.length)
+
+  let activeContext = { origin: url, token, generation: 4 }
+  const resolver = new RemoteImageResolver({
+    getContext: () => activeContext,
+    fetch: globalThis.fetch
+  })
+  const response = await resolver.load(imageId)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-type'), 'image/png')
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes)
+
+  // 退出/切走后拒绝读取，不回退本地；generation 改变后旧世代上下文也不可用
+  activeContext = { ...activeContext, generation: 5 }
+  assert.equal((await resolver.load(imageId)).status, 200)
+  activeContext = null
+  assert.equal((await resolver.load(imageId)).status, 401)
+  activeContext = { origin: url, token: 'invalid-' + token.slice(0, 20), generation: 6 }
+  assert.equal((await resolver.load(imageId)).status, 401)
+  resolver.dispose()
 })
 
 function makePng(width, height) {

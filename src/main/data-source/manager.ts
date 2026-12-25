@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { isDataSource, type DataSource, type DataSourceState } from '../../shared/data-source'
+import type { GoodsInput } from '../../shared/goods'
+import type { ImportResult } from '../../shared/goods-transfer'
 import type { DataAccessContext, GoodsDataAccess, GoodsDataDispatcher, MaybePromise } from '../data-access/types'
+import type { GoodsImportParseResult } from '../goods-import'
 import { DataSourceError } from './errors'
+
+/** 活动数据源的导入能力；未实现导入的数据源绝不回退到本地导入 */
+export interface GoodsImportTransfer {
+  previewImport(bytes: Uint8Array): Promise<GoodsImportParseResult>
+  confirmImport(inputs: readonly GoodsInput[], baseline: string): Promise<ImportResult>
+}
 
 function isThenable<T>(value: MaybePromise<T>): value is Promise<T> {
   return typeof (value as { then?: unknown } | null)?.then === 'function'
@@ -20,6 +29,8 @@ export interface DataSourceManagerOptions {
   local: GoodsDataAccess
   /** 未提供时远端不可切换；生产环境在真实远端数据访问就绪前保持未提供 */
   remote?: GoodsDataAccess
+  /** 导入预览/确认按活动源分发；未提供的目标源导入显式失败，不写本地 */
+  transfer?: Partial<Record<DataSource, GoodsImportTransfer>>
   persistence: DataSourcePersistence
   /** 每个新工作区生成新的撤销上下文 ID */
   createUndoContextId?: () => string
@@ -45,6 +56,7 @@ export class DataSourceManager implements GoodsDataDispatcher {
   private transitioning = false
   private undoContextId: string
   private readonly backends: Record<DataSource, GoodsDataAccess | undefined>
+  private readonly transfers: Partial<Record<DataSource, GoodsImportTransfer>>
   private readonly inFlightWrites = new Set<Promise<unknown>>()
   private readonly listeners = new Set<DataSourceListener>()
   private readonly persistence: DataSourcePersistence
@@ -53,6 +65,7 @@ export class DataSourceManager implements GoodsDataDispatcher {
 
   private constructor(options: DataSourceManagerOptions) {
     this.backends = { local: options.local, remote: options.remote }
+    this.transfers = { ...options.transfer }
     this.persistence = options.persistence
     this.createUndoContextId = options.createUndoContextId ?? randomUUID
     this.drainTimeoutMs = options.drainTimeoutMs ?? 30_000
@@ -133,6 +146,27 @@ export class DataSourceManager implements GoodsDataDispatcher {
   remove(id: unknown) { return this.write((access, context) => access.remove(context, id)) }
   removeMany(ids: unknown) { return this.write((access, context) => access.removeMany(context, ids)) }
   undo() { return this.write((access, context) => access.undo(context)) }
+
+  /** 当前活动源是否具备可用的导入能力；切换期间返回 false */
+  supportsImport(): boolean {
+    return !this.transitioning && this.transfers[this.activeSource] !== undefined
+  }
+
+  previewImport(bytes: Uint8Array) {
+    return this.read((_access, context) => {
+      const transfer = this.transfers[context.source]
+      if (!transfer) throw new DataSourceError('REMOTE_IMPORT_UNAVAILABLE', '远端 Excel 导入尚未开放，不会写入本地目录')
+      return transfer.previewImport(bytes)
+    })
+  }
+
+  confirmImport(inputs: readonly GoodsInput[], baseline: string) {
+    return this.write((_access, context) => {
+      const transfer = this.transfers[context.source]
+      if (!transfer) throw new DataSourceError('REMOTE_IMPORT_UNAVAILABLE', '远端 Excel 导入尚未开放，不会写入本地目录')
+      return transfer.confirmImport(inputs, baseline)
+    })
+  }
 
   private read<T>(run: (access: GoodsDataAccess, context: DataAccessContext) => MaybePromise<T>): MaybePromise<T> {
     const { access, context } = this.capture()

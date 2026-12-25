@@ -192,6 +192,27 @@ export class RemoteConnectionService {
     return this.state
   }
 
+  /** 仅供主进程内部（如远端图片解析）同步读取当前有效会话；Token 不跨 IPC */
+  getImageSession(): { serviceUrl: string; token: string } | null {
+    this.synchronizeExpiredSession()
+    const session = this.options.sessions.get()
+    if (!session || session.serviceUrl !== this.config.serviceUrl || !session.token) return null
+    return { serviceUrl: session.serviceUrl, token: session.token }
+  }
+
+  /** 二进制请求收到 401 时按 Token 匹配清理会话，避免旧请求误清新登录的会话 */
+  async invalidateSessionToken(token: string): Promise<void> {
+    if (!token || this.options.sessions.getAccessToken() !== token) return
+    try {
+      await this.clearSession()
+    } catch {
+      console.warn('Failed to clear the rejected remote session')
+    }
+    if (this.options.sessions.getAccessToken() === null) {
+      this.handleSessionInvalidated()
+    }
+  }
+
   configure(input: unknown): Promise<RemoteResult<RemoteConnectionState>> {
     return this.operation(() => this.configureInternal(input))
   }

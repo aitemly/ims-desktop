@@ -348,8 +348,10 @@ async function main() {
   const { createAppMetadataDataSourcePersistence } = await server.ssrLoadModule('/src/main/data-source/store.ts')
   const { registerDataSourceHandlers } = await server.ssrLoadModule('/src/main/data-source/ipc.ts')
   // 与生产一致：只注入本地数据访问
+  const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
   const dataSourceManager = await DataSourceManager.create({
     local: goodsModule.createLocalGoodsDataAccess(),
+    transfer: { local: transferModule.createLocalGoodsImportTransfer() },
     persistence: createAppMetadataDataSourcePersistence()
   })
   goodsModule.registerGoodsHandlers(dataSourceManager)
@@ -364,8 +366,7 @@ async function main() {
   })
   registerRemoteHandlers(remoteService)
   void remoteService.start()
-  const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
-  transferModule.registerGoodsTransferHandlers()
+  transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager })
   const imageModule = await server.ssrLoadModule('/src/main/goods-images.ts')
   imageModule.handleGoodsImageProtocol()
   const sampleImage = nativeImage.createFromBitmap(Buffer.from([0, 0, 255, 255]), { width: 1, height: 1 }).toPNG()

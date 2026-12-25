@@ -21,6 +21,7 @@ export type DataSourceErrorCode =
   | 'STALE_DATA_SOURCE' // 结果来自切换前的世代
   | 'DATA_SOURCE_SWITCH_FAILED' // 切换结果未能持久化，保持原状态
   | 'DATA_SOURCE_SWITCH_TIMEOUT' // 在途写入在限定时间内未结束，放弃本次切换但保留原源写入
+  | 'REMOTE_IMPORT_UNAVAILABLE' // 当前数据源暂不支持远端 Excel 导入确认，拒绝而非写入本地
 
 export function isDataSource(value: unknown): value is DataSource {
   return value === 'local' || value === 'remote'

@@ -1,17 +1,32 @@
 import ExcelJS from 'exceljs'
-import { GOODS_IMAGE_EXTENSIONS, GOODS_IMAGE_MAX_BYTES, DEFAULT_COLOR_HEX, type GoodsInput, type GoodsImageChange } from '../shared/goods'
+import { GOODS_IMAGE_EXTENSIONS, GOODS_IMAGE_MAX_BYTES, DEFAULT_COLOR_HEX, type Goods, type GoodsInput, type GoodsImageChange } from '../shared/goods'
 import { IMPORT_FIELDS, IMPORT_WRITABLE_FIELDS, IMPORT_IMAGE_MAX_TOTAL_BYTES, isImportImageField, isMeasurementField, exportValue, type ImportIssue, type ImportPreview, type ImportRow } from '../shared/goods-transfer'
 import { colorNameFromHex } from '../shared/color-names'
 import { createImportImageInspector, validateImportArchive, type ImportImageInspector, type ImportImageInspection } from './goods-import-images'
 import { getDatabase } from './database'
-import { listGoods, previewGoodsBatch, validateGoodsBatch } from './goods'
+import { listGoods, validateGoodsBatch } from './goods'
+import { planGoodsImport } from './goods-import-plan'
 
 export const IMPORT_HEADERS = IMPORT_WRITABLE_FIELDS.map((field) => field.label)
 const NUMERIC_FIELDS = new Set(['unitPrice', 'capacity', 'weight', 'colorStock', 'colorUnitPrice', 'colorWeight'])
 const ARTICLE_INDEX = IMPORT_FIELDS.findIndex((field) => field.key === 'articleNumber')
 const CODE_INDEX = IMPORT_FIELDS.findIndex((field) => field.key === 'code')
 
-export async function parseImport(buffer: Buffer, inspectorFactory: () => ImportImageInspector = createImportImageInspector): Promise<{ inputs: GoodsInput[]; baseline: string; preview: Omit<ImportPreview, 'token' | 'fileName'> }> {
+export interface GoodsImportParseResult {
+  inputs: GoodsInput[]
+  baseline: string
+  preview: Omit<ImportPreview, 'token' | 'fileName'>
+}
+
+/**
+ * 解析导入工作簿并基于给定目录快照生成预览。
+ * 传入 `current` 时绝不读取本地 SQLite，供活动源路由或纯规划复用。
+ */
+export async function parseImport(
+  buffer: Buffer,
+  inspectorFactory: () => ImportImageInspector = createImportImageInspector,
+  current?: readonly Goods[]
+): Promise<GoodsImportParseResult> {
   validateImportArchive(buffer)
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.load(Uint8Array.from(buffer).buffer)
@@ -63,9 +78,9 @@ export async function parseImport(buffer: Buffer, inspectorFactory: () => Import
     }
   } finally { inspector.close() }
   let rows: ImportRow[] = []
-  const current = listGoods(getDatabase())
-  const byArticle = new Map(current.map((goods) => [goods.articleNumber, goods]))
-  const codeOwners = new Map(current.flatMap((goods) => goods.colors.map((color) => [color.code, goods.articleNumber] as const)))
+  const baselineGoods = current ? [...current] : listGoods(getDatabase())
+  const byArticle = new Map(baselineGoods.map((goods) => [goods.articleNumber, goods]))
+  const codeOwners = new Map(baselineGoods.flatMap((goods) => goods.colors.map((color) => [color.code, goods.articleNumber] as const)))
   const groups = new Map<string, { input: GoodsInput; row: number; imageRow?: number; thumbnail?: string }>()
   const codes = new Set<string>()
   const rowNumbers = new Map<string, number>()
@@ -152,7 +167,7 @@ export async function parseImport(buffer: Buffer, inspectorFactory: () => Import
   let summary = { createdGoodsCount: 0, updatedGoodsCount: 0, createdColorCount: 0, updatedColorCount: 0, unchangedRowCount: 0 }
   if (inputs.length > 0) {
     try {
-      const plan = previewGoodsBatch(inputs)
+      const plan = planGoodsImport(validateGoodsBatch(inputs, baselineGoods), baselineGoods)
       let previewBytes = 0
       rows = plan.rows.map((row) => {
         const number = rowNumbers.get(JSON.stringify([row.values[ARTICLE_INDEX], row.values[CODE_INDEX]]))!

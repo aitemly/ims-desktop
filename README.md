@@ -38,9 +38,9 @@
 
 ## 数据源切换（内部基础，暂仅本地）
 
-主进程内置一个与 Electron 无关的 `DataSourceManager`（`src/main/data-source/`），统一裁决货品请求的路由：`goods:*` 通道只注册一次并始终委托给它，业务请求不接受调用方自报的数据源；本地实现由 `createLocalGoodsDataAccess()` 提供，行为与原有通道一致。切换时会等待在途写入结束（默认最长 30 秒，超时只取消本次切换、不取消已发出的写入）、拒绝新操作（`DATA_SOURCE_BUSY`）、先持久化再提交状态，并使切换前世代的读取结果以 `STALE_DATA_SOURCE` 作废；切换失败时活动数据源、世代和已保存的值都保持不变。活动数据源保存在 `app_metadata` 的 `active_data_source` 键，缺失或非法值按本地启动。
+主进程内置一个与 Electron 无关的 `DataSourceManager`（`src/main/data-source/`），统一裁决货品请求的路由：`goods:*` 通道只注册一次并始终委托给它，业务请求不接受调用方自报的数据源；本地实现由 `createLocalGoodsDataAccess()` 提供，行为与原有通道一致。切换时会等待在途写入结束（默认最长 30 秒，超时只取消本次切换、不取消已发出的写入）、拒绝新操作（`DATA_SOURCE_BUSY`）、先持久化再提交状态，并使切换前世代的读取结果以 `STALE_DATA_SOURCE` 作废；切换失败时活动数据源、世代和已保存的值都保持不变。活动数据源保存在 `app_metadata` 的 `active_data_source` 键；持久化为 `remote` 时即使远端未连接或后端未注入也保持远端状态页，要求显式切回本地，绝不静默回退本地。
 
-**当前只有本地数据可用。** 生产环境没有注入远端数据访问，界面顶栏显示「本地数据」，远端选项标注「暂未开放」并保持禁用；远端模式尚不可用，也不存在自动回退。批量导入导出仍直接读写本地数据库。远端设计见 `ims-project/changes/feature/ims-local-remote-service/CLIENT_DATA_ACCESS.md`，尚未实现。
+**当前生产切换目标仍只有本地数据可用。** 远端连接配置、登录/退出、加密会话与 `RemoteGoodsDataAccess` 已在主进程实现，但生产环境尚未把远端 `GoodsDataAccess` 注入 `DataSourceManager`（多窗口脏状态预检查、Renderer generation 工作区处理与首次迁移未完成），远端切换选项保持禁用，也不存在自动回退。导出和本地导入预览/确认已经 `DataSourceManager` 路由：导出读取活动源目录与对应来源的图片，导出/导入预览 token 绑定 generation，切换后不可再保存或确认；本地导入确认计入写入租约，远端 Excel 导入在服务端导入接口完成前显式返回“尚未开放”，绝不读取或写入本地目录。图片协议 `ims-image://` 按 host 分流：`local` 读本地文件，`remote/<uuid>` 由 `RemoteImageResolver` 以当前远端会话 Bearer Token 读取，内存有界 LRU 缓存并绑定 origin/Token 摘要，generation、Token 或会话变化时中止在途请求；失败绝不回退本地图片。远端设计见 `ims-project/changes/feature/ims-local-remote-service/CLIENT_DATA_ACCESS.md`。
 
 ## 技术栈
 
@@ -78,7 +78,7 @@ pnpm run start
 
 `test:ui` 构建后使用 Electron 隔离窗口验证分页、滚动加载、拖动多选、当前页全选、右键批量删除与撤销、不同窗口尺寸、字段选择、导出预览、取消保存、Excel/PDF 文件生成及导入校验和确认。测试使用临时数据库，截图、生成文件和结果保存在命令输出的临时目录中。
 
-`test:contract` 是显式的跨仓库集成测试：需要 Rust 工具链和项目 Compose 的 `ims-infra-postgres`（`127.0.0.1:55432`），会临时构建 `ims-service`、创建独立测试数据库和临时账号并启动服务，验证 `RemoteGoodsDataAccess`、图片上传读取和乐观锁冲突。结束后会停止进程并删除临时数据库与目录。常规 `pnpm test` 不启动外部服务，只运行本地/远端共享契约和适配器单元测试。
+`test:contract` 是显式的跨仓库集成测试：需要 Rust 工具链和项目 Compose 的 `ims-infra-postgres`（`127.0.0.1:55432`），会临时构建 `ims-service`、创建独立测试数据库和临时账号并启动服务，验证 `RemoteGoodsDataAccess`、图片上传读取、`RemoteImageResolver` 鉴权图片下载和乐观锁冲突。结束后会停止进程并删除临时数据库与目录。常规 `pnpm test` 不启动外部服务，只运行本地/远端共享契约和适配器单元测试。
 
 应用仅允许一个实例运行。再次启动时，次要进程会退出，主实例会恢复并聚焦已有窗口；渲染页面加载失败时，应用会销毁不可用窗口并以失败状态退出。
 
@@ -115,7 +115,7 @@ macOS 默认路径为：
 
 数据库初始化失败会阻止应用启动。
 
-货品主图保存在 `app.getPath('userData')/goods-images/`，文件名由应用生成，界面通过自定义 `ims-image://` 协议读取；替换或移除主图、删除货品时会删除旧图片文件。
+货品主图保存在 `app.getPath('userData')/goods-images/`，文件名由应用生成，界面通过自定义 `ims-image://` 协议读取（`ims-image://local/` 读本地文件，`ims-image://remote/<image-uuid>` 按远端会话鉴权读取）；替换或移除主图、删除货品时会删除旧图片文件。
 
 每种颜色可上传缩略图作为颜色值，支持 PNG、JPG、WebP、GIF，单张不超过 10 MB；列表和卡片优先显示图片色样，无图片或图片加载失败时显示备用色值。颜色缩略图与货品主图存放于同一图片目录。替换、移除缩略图，删除颜色或货品时会清理对应文件；取消编辑不写入图片，保存失败会回收新上传文件并保留原图片。
 
