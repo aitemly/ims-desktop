@@ -8,6 +8,7 @@ import {
   type GoodsImageChange,
   type GoodsInput
 } from '../../../shared/goods'
+import { OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } from '../../../shared/goods'
 import { GoodsThumb } from './GoodsVisuals'
 import { Icon } from './Icon'
 import { ColorImagePicker } from './ColorImagePicker'
@@ -16,6 +17,7 @@ import { CartonSizeInput } from './CartonSizeInput'
 import { ConfirmDialog } from './ConfirmDialog'
 import { attributeDraft, createColorDraft, withCartonSize, withColorHex, type AttributeDraft, type ColorDraft } from './goods-drafts'
 import { extractCenterColor } from './dominant-color'
+import { useSwitchGuard } from './switch-guard'
 
 interface GoodsFormProps {
   goods: Goods | null
@@ -77,6 +79,29 @@ function nextColorCode(articleNumber: string, colors: Array<Pick<ColorDraft, 'co
   return code
 }
 
+function draftFingerprint(value: {
+  name: string
+  articleNumber: string
+  attributes: AttributeDraft
+  colors: ColorDraft[]
+  newImage: File | null
+  imageRemoved: boolean
+}): string {
+  const fileInfo = (file: File | null) => (file ? [file.name, file.size, file.lastModified] : null)
+  return JSON.stringify([
+    value.name,
+    value.articleNumber,
+    value.attributes,
+    value.imageRemoved,
+    fileInfo(value.newImage),
+    value.colors.map((color) => [
+      color.id ?? null, color.code, color.colorName, color.colorNameSource,
+      color.colorHex, color.colorHexSource, color.stock, color.unitPrice, color.weight,
+      color.imageRemoved, fileInfo(color.newImage)
+    ])
+  ])
+}
+
 export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -98,6 +123,13 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
   const [restoreColorKey, setRestoreColorKey] = useState<number | null>(null)
   const colorImageJobs = useRef(new Map<number, symbol>())
   const [extractingKeys, setExtractingKeys] = useState<ReadonlySet<number>>(new Set())
+  const initialDraftRef = useRef<string | null>(null)
+  const currentDraft = draftFingerprint({ name, articleNumber, attributes, colors, newImage, imageRemoved })
+  if (initialDraftRef.current === null) initialDraftRef.current = currentDraft
+  const dirty = initialDraftRef.current !== currentDraft
+  useSwitchGuard(dirty
+    ? (goods ? `货品「${goods.articleNumber}」的编辑表单有未保存的修改` : '新增货品表单有尚未保存的输入')
+    : null)
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -378,8 +410,13 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
         else if (result.message.includes('颜色编码')) focusField('[data-color-key] input[aria-label="颜色编码"]')
       }
     } catch (cause) {
-      console.error('Failed to save goods:', cause)
-      setError('保存失败，请重试')
+      if (isOutcomeUnknownError(cause)) {
+        console.warn('Remote save outcome is unknown; keeping draft for review')
+        setError(OUTCOME_UNKNOWN_MESSAGE)
+      } else {
+        console.error('Failed to save goods:', cause)
+        setError('保存失败，请重试')
+      }
     } finally {
       setSaving(false)
     }

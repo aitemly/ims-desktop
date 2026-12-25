@@ -3,6 +3,7 @@ import type { Goods } from '../../../shared/goods'
 import { EXPORT_FIELDS, type ExportDimension, type ExportField, type ExportPreview } from '../../../shared/goods-transfer'
 import { decoratePdfHtml, DEFAULT_PDF_OPTIONS } from '../../../shared/pdf-export'
 import { Icon } from './Icon'
+import { useSwitchGuard } from './switch-guard'
 
 interface Props {
   viewMode: 'table' | 'grid'
@@ -23,6 +24,7 @@ function matches(goods: Goods, keyword: string): boolean {
 }
 
 export function GoodsExportDialog({ viewMode, keyword, onClose, onExported }: Props) {
+  useSwitchGuard('批量导出窗口尚未关闭，请先完成导出或关闭窗口')
   const ref = useRef<HTMLDialogElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const [goods, setGoods] = useState<Goods[] | null>(null)

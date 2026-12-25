@@ -4,7 +4,10 @@ import { GOODS_CHANNELS, type GoodsBridge } from '../shared/goods'
 import type { RuntimeBridge } from '../shared/runtime'
 import { TRANSFER_CHANNELS, type GoodsTransferBridge } from '../shared/goods-transfer'
 import { SETTINGS_CHANNELS, type AppSettings, type SettingsBridge } from '../shared/settings'
-import { DATA_SOURCE_CHANNELS, type DataSourceBridge, type DataSourceState } from '../shared/data-source'
+import {
+  DATA_SOURCE_CHANNELS, type DataSourceBridge, type DataSourceState,
+  type SwitchPrecheckReply, type SwitchPrecheckRequest
+} from '../shared/data-source'
 import { REMOTE_CHANNELS, type RemoteBridge, type RemoteConnectionState } from '../shared/remote'
 
 const runtime: RuntimeBridge = {
@@ -73,7 +76,14 @@ const dataSourceApi: DataSourceBridge = {
     const wrapped = (_event: unknown, state: DataSourceState) => listener(state)
     ipcRenderer.on(DATA_SOURCE_CHANNELS.changed, wrapped)
     return () => ipcRenderer.removeListener(DATA_SOURCE_CHANNELS.changed, wrapped)
-  }
+  },
+  acknowledgeUnknownOutcomes: () => ipcRenderer.invoke(DATA_SOURCE_CHANNELS.acknowledgeUnknown),
+  onSwitchPrecheck: (listener) => {
+    const wrapped = (_event: unknown, request: SwitchPrecheckRequest) => listener(request)
+    ipcRenderer.on(DATA_SOURCE_CHANNELS.precheck, wrapped)
+    return () => ipcRenderer.removeListener(DATA_SOURCE_CHANNELS.precheck, wrapped)
+  },
+  replySwitchPrecheck: (reply: SwitchPrecheckReply) => ipcRenderer.invoke(DATA_SOURCE_CHANNELS.precheckReply, reply)
 }
 contextBridge.exposeInMainWorld('dataSourceApi', dataSourceApi)
 

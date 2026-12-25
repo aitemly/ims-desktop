@@ -5,6 +5,7 @@ import { useAuthState } from '../AuthGate'
 import { SETTINGS_SECTIONS } from './registry'
 import { useSettings } from './SettingsProvider'
 import { UnsavedChangesContext, type UnsavedChangesGuard } from './unsaved-changes'
+import { useSwitchGuard } from '../switch-guard'
 
 interface SettingsDrawerProps {
   open: boolean
@@ -18,6 +19,9 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
   const [activeSection, setActiveSection] = useState('account')
   const [confirmingDiscard, setConfirmingDiscard] = useState(false)
   const guardsRef = useRef(new Set<UnsavedChangesGuard>())
+  const openRef = useRef(open)
+  openRef.current = open
+  useSwitchGuard(() => (openRef.current && [...guardsRef.current].some((guard) => guard.hasUnsavedChanges()) ? '全局设置中有未保存的输入' : null))
   const registerGuard = useCallback<RegisterGuard>((guard) => {
     guardsRef.current.add(guard)
     return () => { guardsRef.current.delete(guard) }

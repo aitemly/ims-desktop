@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { DataSourceState } from '../../../../shared/data-source'
 import { Icon } from '../Icon'
 import { RemoteWorkspacePage } from './RemoteWorkspacePage'
@@ -75,5 +75,6 @@ export function WorkspaceGate({ onLogout, children }: WorkspaceGateProps) {
     return <RemoteWorkspacePage onLogout={onLogout} />
   }
 
-  return <>{children}</>
+  // generation 变化时重挂载整个业务工作区（查询、弹窗、选择、toast、设置与预览快照一并重置）
+  return <Fragment key={state.generation}>{children}</Fragment>
 }

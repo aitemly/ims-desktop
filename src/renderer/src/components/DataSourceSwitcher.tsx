@@ -36,6 +36,16 @@ export function describeDataSource(state: DataSourceState | null): DataSourceVie
  * 顶栏的数据源状态与选择：始终显示当前模式；
  * 远端后端未提供时远端选项保持禁用并说明原因，而不是一个会失败的切换。
  */
+/** Electron IPC 异常只保留 message，去掉包装前缀以展示具体阻塞项或超时原因 */
+export function extractSwitchErrorMessage(cause: unknown, fallback: string): string {
+  if (!cause || typeof cause !== 'object' || typeof (cause as { message?: unknown }).message !== 'string') return fallback
+  const message = ((cause as { message: string }).message).replace(
+    /^Error invoking remote method '[^']+':\s*(?:[A-Za-z]*Error:\s*)?/,
+    ''
+  ).trim()
+  return message || fallback
+}
+
 export function DataSourceSwitcher() {
   const [state, setState] = useState<DataSourceState | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -76,7 +86,7 @@ export function DataSourceSwitcher() {
       if (revisionRef.current === revision) setState(next)
     } catch (cause) {
       console.error('Failed to switch the data source:', cause)
-      setError('切换数据源失败，请重试')
+      setError(extractSwitchErrorMessage(cause, '切换数据源失败，请重试'))
     }
   }
 
@@ -112,9 +122,14 @@ export function DataSourceSwitcher() {
           <span className="data-source-label-short" aria-hidden="true">{view.remoteShortLabel}</span>
         </button>
       </div>
-      {state?.transitioning && <span className="data-source-hint" role="status">正在切换…</span>}
+      {state?.transitioning && <span className="data-source-hint" role="status">{state.phase === 'checking' || state.phase === 'draining' ? '正在准备切换…' : '正在切换…'}</span>}
       {view.remoteDisabledReason && <span className="sr-only">{view.remoteDisabledReason}</span>}
-      {error && <span className="data-source-error" role="alert" title={error}>{error}</span>}
+      {error && (
+        <div className="data-source-error-popover" role="alert">
+          <p>{error}</p>
+          <button type="button" className="link-button" onClick={() => setError(null)}>关闭</button>
+        </div>
+      )}
     </div>
   )
 }

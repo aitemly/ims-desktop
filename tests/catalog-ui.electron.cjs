@@ -346,7 +346,7 @@ async function main() {
   const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
   const { DataSourceManager } = await server.ssrLoadModule('/src/main/data-source/manager.ts')
   const { createAppMetadataDataSourcePersistence } = await server.ssrLoadModule('/src/main/data-source/store.ts')
-  const { registerDataSourceHandlers } = await server.ssrLoadModule('/src/main/data-source/ipc.ts')
+  const { registerDataSourceHandlers, createWindowPrecheckBroker } = await server.ssrLoadModule('/src/main/data-source/ipc.ts')
   // 与生产一致：只注入本地数据访问
   const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
   const dataSourceManager = await DataSourceManager.create({
@@ -2715,6 +2715,7 @@ await check('login switch confirms disabling with a password and requires new cr
     persistence.saveActive('remote')
     ipcMain.removeHandler('dataSource:get-state')
     ipcMain.removeHandler('dataSource:switch')
+    ipcMain.removeHandler('dataSource:acknowledge-unknown')
     const restarted = await DataSourceManager.create({
       local: goodsModule.createLocalGoodsDataAccess(),
       persistence
@@ -2735,6 +2736,148 @@ await check('login switch confirms disabling with a password and requires new cr
     await waitFor(() => !!document.querySelector('.catalog-content'), 'explicit switch back to local')
     assert.equal(persistence.loadActive(), 'local')
     assert.equal(await evaluate(() => window.dataSourceApi.getState().then((state) => state.active)), 'local')
+  })
+
+  await check('switch precheck blocks dirty windows without discarding drafts and remounts generation workspaces', async () => {
+    const auxiliary = auxiliaryWindow && !auxiliaryWindow.isDestroyed() ? auxiliaryWindow : null
+    assert.ok(auxiliary, 'auxiliary window available')
+
+    const remoteGoods = [{
+      id: 9001, version: '1', articleNumber: 'REMOTE-UI-ONLY', name: '远端专属货品', imageUrl: null,
+      unitPrice: 12, cartonSize: '', volume: 0, capacity: 0, weight: 1, stock: 4,
+      colors: [{ id: 1, code: 'R-1', colorName: '蓝', colorHex: '#0000FF', colorNameSource: 'input', colorHexSource: 'input', imageUrl: null, stock: 4, unitPrice: 12, weight: 1 }],
+      createdAt: '2026-12-25T00:00:00Z', updatedAt: '2026-12-25T00:00:00Z'
+    }]
+    const fakeRemote = {
+      list: async () => remoteGoods,
+      listPage: async (_context, query) => ({
+        items: remoteGoods, total: 1, page: 1, pageSize: query.pageSize,
+        overview: { total: 1, stock: 4, colors: 1, stockVolume: null, stockCartons: null, totalValueCents: '4800' }
+      }),
+      listCartonSizes: async () => [],
+      create: async () => ({ ok: false, message: 'test only' }),
+      update: async () => ({ ok: false, message: 'test only' }),
+      updateStock: async () => ({ ok: false, message: 'test only' }),
+      remove: async () => {},
+      removeMany: async () => {},
+      undo: async () => ({ ok: false, message: 'test only' })
+    }
+    let outcomeUnknownRemovals = 0
+    fakeRemote.remove = async () => { outcomeUnknownRemovals += 1; throw Object.assign(new Error('远端写入结果未确认，请恢复连接后核对'), { code: 'OUTCOME_UNKNOWN' }) }
+    const memoryPersistence = { value: 'local', loadActive() { return this.value }, saveActive(next) { this.value = next } }
+    const precheckBroker = createWindowPrecheckBroker(700)
+    const { DataSourceManager: TestDSManager } = await server.ssrLoadModule('/src/main/data-source/manager.ts')
+    const switchManager = await TestDSManager.create({
+      local: goodsModule.createLocalGoodsDataAccess(),
+      remote: fakeRemote,
+      transfer: { local: transferModule.createLocalGoodsImportTransfer() },
+      persistence: memoryPersistence,
+      precheck: (request) => precheckBroker.collect(request.target)
+    })
+    const { GOODS_CHANNELS } = await server.ssrLoadModule('/src/shared/goods.ts')
+    for (const channel of [...Object.values(GOODS_CHANNELS), 'dataSource:get-state', 'dataSource:switch', 'dataSource:acknowledge-unknown']) {
+      ipcMain.removeHandler(channel)
+    }
+    goodsModule.registerGoodsHandlers(switchManager)
+    registerDataSourceHandlers(switchManager, { precheckBroker })
+    // WorkspaceGate 同时要求远端会话处于 authenticated：测试期间提供仅本会话有效的远端连接快照
+    const { REMOTE_CHANNELS } = await server.ssrLoadModule('/src/shared/remote.ts')
+    const fakeRemoteState = {
+      status: 'authenticated', serviceUrl: 'http://127.0.0.1:59999', username: 'ui-remote-tester',
+      sessionExpiresAt: new Date(Date.now() + 3600_000).toISOString(), sessionPersistence: 'memory-only', warning: null, error: null
+    }
+    ipcMain.removeHandler(REMOTE_CHANNELS.getState)
+    ipcMain.handle(REMOTE_CHANNELS.getState, () => ({ ok: true, value: fakeRemoteState }))
+    for (const target of [window, auxiliary]) target.webContents.send(REMOTE_CHANNELS.stateChanged, fakeRemoteState)
+    // 换入新的测试管理器后同时重挂载两个窗口，保证从同一世代快照开始且无旧管理器迟到广播
+    await window.loadFile(resolve(__dirname, '../out/renderer/index.html'))
+    await auxiliary.loadFile(resolve(__dirname, '../out/renderer/index.html'))
+    await waitFor(() => !!document.querySelector('.catalog-content'), 'main window local catalog')
+    await waitForOn(auxiliary, () => !!document.querySelector('.catalog-content'), 'auxiliary window local catalog')
+    const switchAttempt = () => window.dataSourceApi.switch({ target: 'remote' }).then(
+      (state) => ({ ok: true, generation: state.generation, active: state.active }),
+      (error) => ({ ok: false, message: String(error?.message || error) })
+    )
+
+    // 1. 辅助窗口打开有脏输入的新增表单；主窗口输入搜索关键词
+    await evaluateOn(auxiliary, () => {
+      const button = [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === '新增货品')
+      button.click()
+    })
+    await waitForOn(auxiliary, () => !!document.querySelector('#goods-article-number'), 'auxiliary form open')
+    await evaluateOn(auxiliary, () => {
+      const input = document.querySelector('#goods-article-number')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'DIRTY-AUX-1')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await evaluate(() => {
+      const input = document.querySelector('input[aria-label="搜索货品"]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'local-filter')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    const generationBefore = switchManager.getState().generation
+    const blocked = await evaluate(switchAttempt)
+    assert.equal(blocked.ok, false)
+    assert.match(blocked.message, /未保存/)
+    assert.equal(switchManager.getState().active, 'local')
+    assert.equal(switchManager.getState().generation, generationBefore)
+    assert.equal(memoryPersistence.value, 'local')
+    // 草稿未被强制丢弃
+    assert.equal(await evaluateOn(auxiliary, () => document.querySelector('#goods-article-number')?.value), 'DIRTY-AUX-1')
+
+    // 2. 关闭脏表单后切换成功：两窗口按新 generation 重挂载并只显示远端货品，搜索条件被重置
+    await evaluateOn(auxiliary, () => {
+      [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === '取消').click()
+    })
+    await waitForOn(auxiliary, () => !document.querySelector('#goods-article-number'), 'auxiliary form closed')
+    const committed = await evaluate(switchAttempt)
+    assert.equal(committed.ok, true)
+    assert.equal(committed.active, 'remote')
+    await waitFor(() => document.querySelector('.catalog-content')?.textContent.includes('REMOTE-UI-ONLY'), 'main window remote goods')
+    await waitForOn(auxiliary, () => document.querySelector('.catalog-content')?.textContent.includes('REMOTE-UI-ONLY'), 'auxiliary window remote goods')
+    assert.equal(await evaluate(() => document.querySelector('input[aria-label="搜索货品"]').value), '')
+    assert.equal(await evaluate(() => document.querySelector('.catalog-content')?.textContent.includes('LOCAL-') || document.body.textContent.includes('DIRTY-AUX-1')), false)
+
+    // 2b. 写入结果未知（OUTCOME_UNKNOWN）：提示核对与手动刷新，绝不自动重试删除或把未知写成未发生
+    await evaluate(() => {
+      const row = [...document.querySelectorAll('.goods-table tbody tr')].find((item) => item.textContent.includes('REMOTE-UI-ONLY'))
+      ;[...row.querySelectorAll('button')].find((button) => button.textContent.trim() === '删除').click()
+    })
+    await waitFor(() => !!document.querySelector('.confirm-dialog'), 'delete confirm dialog open')
+    await evaluate(() => {
+      [...document.querySelectorAll('.confirm-dialog button')].filter((button) => button.textContent.trim() === '删除').at(-1).click()
+    })
+    await waitFor(() => !!document.querySelector('.outcome-unknown-banner'), 'persistent outcome unknown banner shown')
+    await waitFor(() => document.querySelector('.banner-error:not(.outcome-unknown-banner)')?.textContent.includes('确认前请勿重复提交'), 'specific outcome unknown message shown')
+    assert.equal(outcomeUnknownRemovals, 1, 'must not automatically retry an outcome-unknown write')
+    assert.equal(await evaluate(() => window.dataSourceApi.getState().then((state) => state.unknownOutcomeCount)), 1)
+
+    // 点击刷新核对：只重查列表不重发写入；随后确认已知悉清除警告计数
+    await click('刷新核对')
+    await waitFor(() => !document.querySelector('.banner-error:not(.outcome-unknown-banner)'), 'refresh review dismisses write banner')
+    assert.equal(outcomeUnknownRemovals, 1)
+    await click('已核对')
+    await waitFor(() => !document.querySelector('.outcome-unknown-banner'), 'acknowledging clears persistent warning')
+    assert.equal(await evaluate(() => window.dataSourceApi.getState().then((state) => state.unknownOutcomeCount)), 0)
+
+    // 切回本地恢复本地目录
+    await evaluate(() => window.dataSourceApi.switch({ target: 'local' }))
+    await waitFor(() => !document.querySelector('.catalog-content')?.textContent.includes('REMOTE-UI-ONLY'), 'back to local catalog')
+    assert.equal(switchManager.getState().active, 'local')
+
+    // 3. 不回复预检查的窗口触发超时取消切换，绝不默认视为无脏数据
+    await auxiliary.loadURL('about:blank')
+    const generationAtTimeout = switchManager.getState().generation
+    const timedOut = await evaluate(switchAttempt)
+    assert.equal(timedOut.ok, false)
+    assert.match(timedOut.message, /窗口状态检查超时/)
+    assert.equal(switchManager.getState().active, 'local')
+    assert.equal(switchManager.getState().generation, generationAtTimeout)
+    assert.equal(switchManager.getState().transitioning, false)
+
+    if (auxiliary && !auxiliary.isDestroyed()) auxiliary.destroy()
+    auxiliaryWindow = undefined
   })
 
   assert.deepEqual(rendererErrors, [])

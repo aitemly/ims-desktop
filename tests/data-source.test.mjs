@@ -172,8 +172,8 @@ test('a missing remote target cannot be switched to and leaves persistence, acti
   assert.equal(persistence.state.value, 'local')
   assert.deepEqual(persistence.state.saves, [])
   // 切换尝试会广播 transitioning 翻转，但不会提交新状态
-  assert.deepEqual(events.map((state) => [state.active, state.generation, state.transitioning]), [
-    ['local', 0, true], ['local', 0, false]
+  assert.deepEqual(events.map((state) => [state.phase, state.active, state.generation, state.transitioning]), [
+    ['checking', 'local', 0, true], ['draining', 'local', 0, true], ['idle', 'local', 0, false]
   ])
   assert.deepEqual((await manager.list()), { source: 'local', method: 'list' })
   assert.equal(local.calls.length, 1)
@@ -193,9 +193,11 @@ test('switching with an injected remote updates generation, undo context, persis
   assert.deepEqual(manager.getState(), committed)
   assert.deepEqual(persistence.state.saves, ['remote'])
   assert.equal(persistence.state.value, 'remote')
-  assert.deepEqual(events.map((state) => [state.active, state.generation, state.transitioning, state.undoContextId]), [
-    ['local', 0, true, initial.undoContextId],
-    ['remote', 1, false, committed.undoContextId]
+  assert.deepEqual(events.map((state) => [state.phase, state.active, state.generation, state.transitioning, state.undoContextId]), [
+    ['checking', 'local', 0, true, initial.undoContextId],
+    ['draining', 'local', 0, true, initial.undoContextId],
+    ['committing', 'local', 0, true, initial.undoContextId],
+    ['idle', 'remote', 1, false, committed.undoContextId]
   ])
 
   // 业务请求只路由到活动后端，且携带当前世代与撤销上下文
@@ -404,8 +406,8 @@ test('a persistence failure keeps the previous active source, generation and und
   assert.deepEqual(manager.getState(), before)
   assert.deepEqual(persistence.state.saves, [])
   assert.equal(persistence.state.value, null)
-  assert.deepEqual(events.map((state) => [state.active, state.generation, state.transitioning]), [
-    ['local', 0, true], ['local', 0, false]
+  assert.deepEqual(events.map((state) => [state.phase, state.active, state.generation, state.transitioning]), [
+    ['checking', 'local', 0, true], ['draining', 'local', 0, true], ['committing', 'local', 0, true], ['idle', 'local', 0, false]
   ])
   assert.deepEqual(await manager.list(), { source: 'local', method: 'list' })
   assert.deepEqual(remote.calls, [])

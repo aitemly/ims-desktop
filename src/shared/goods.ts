@@ -69,6 +69,20 @@ export type GoodsMutationResult =
   | { ok: true; goods: Goods }
   | { ok: false; message: string }
 
+export const OUTCOME_UNKNOWN_CODE = 'OUTCOME_UNKNOWN'
+export const OUTCOME_UNKNOWN_MESSAGE = '远端写入结果未确认，请恢复连接并刷新列表核对，确认前请勿重复提交'
+
+/**
+ * 判断跨 IPC 或直连抛出的错误是否为写入结果未知。
+ * Electron IPC 只保留错误 message，因此同时识别错误码和固定提示语前缀。
+ */
+export function isOutcomeUnknownError(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const record = value as { code?: unknown; message?: unknown }
+  if (record.code === OUTCOME_UNKNOWN_CODE) return true
+  return typeof record.message === 'string' && record.message.includes('远端写入结果未确认')
+}
+
 export type GoodsUndoResult =
   | { ok: true; summary: string }
   | { ok: false; message: string }

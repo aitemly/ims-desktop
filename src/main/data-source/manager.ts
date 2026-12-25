@@ -1,9 +1,18 @@
 import { randomUUID } from 'node:crypto'
-import { isDataSource, type DataSource, type DataSourceState } from '../../shared/data-source'
-import type { GoodsInput } from '../../shared/goods'
+import {
+  formatPrecheckBlockers,
+  isDataSource,
+  type DataSource,
+  type DataSourcePhase,
+  type DataSourceState,
+  type SwitchPrecheckOutcome,
+  type SwitchPrecheckRequest
+} from '../../shared/data-source'
+import { isOutcomeUnknownError, type GoodsInput } from '../../shared/goods'
 import type { ImportResult } from '../../shared/goods-transfer'
 import type { DataAccessContext, GoodsDataAccess, GoodsDataDispatcher, MaybePromise } from '../data-access/types'
 import type { GoodsImportParseResult } from '../goods-import'
+import { DEFAULT_PRECHECK_TIMEOUT_MS } from './precheck'
 import { DataSourceError } from './errors'
 
 /** 活动数据源的导入能力；未实现导入的数据源绝不回退到本地导入 */
@@ -36,6 +45,12 @@ export interface DataSourceManagerOptions {
   createUndoContextId?: () => string
   /** 等待在途写入的上限；超时取消本次切换而不取消写本身 */
   drainTimeoutMs?: number
+  /** 多窗口切换预检查；未提供时不等待窗口回复（供纯后端单测或直接后端调用） */
+  precheck?: (request: SwitchPrecheckRequest) => Promise<SwitchPrecheckOutcome>
+  /** 预检查回调自身兜底超时（正常路径由预检查协调器按 precheckTimeoutMs 先超时清理） */
+  precheckTimeoutMs?: number
+  /** draining 后、持久化前的最终目标验证（如 local→remote 再查 /auth/session） */
+  validateTarget?: (target: DataSource) => Promise<void>
 }
 
 type DataSourceListener = (state: DataSourceState) => void
@@ -54,7 +69,10 @@ export class DataSourceManager implements GoodsDataDispatcher {
   private activeSource: DataSource = 'local'
   private generation = 0
   private transitioning = false
+  private phase: DataSourcePhase = 'idle'
   private undoContextId: string
+  private readController = new AbortController()
+  private unknownOutcomeCount = 0
   private readonly backends: Record<DataSource, GoodsDataAccess | undefined>
   private readonly transfers: Partial<Record<DataSource, GoodsImportTransfer>>
   private readonly inFlightWrites = new Set<Promise<unknown>>()
@@ -62,6 +80,9 @@ export class DataSourceManager implements GoodsDataDispatcher {
   private readonly persistence: DataSourcePersistence
   private readonly createUndoContextId: () => string
   private readonly drainTimeoutMs: number
+  private readonly precheck?: (request: SwitchPrecheckRequest) => Promise<SwitchPrecheckOutcome>
+  private readonly precheckTimeoutMs: number
+  private readonly validateTarget?: (target: DataSource) => Promise<void>
 
   private constructor(options: DataSourceManagerOptions) {
     this.backends = { local: options.local, remote: options.remote }
@@ -69,6 +90,9 @@ export class DataSourceManager implements GoodsDataDispatcher {
     this.persistence = options.persistence
     this.createUndoContextId = options.createUndoContextId ?? randomUUID
     this.drainTimeoutMs = options.drainTimeoutMs ?? 30_000
+    this.precheck = options.precheck
+    this.precheckTimeoutMs = options.precheckTimeoutMs ?? DEFAULT_PRECHECK_TIMEOUT_MS + 250
+    this.validateTarget = options.validateTarget
     this.undoContextId = this.createUndoContextId()
   }
 
@@ -92,8 +116,10 @@ export class DataSourceManager implements GoodsDataDispatcher {
       active: this.activeSource,
       generation: this.generation,
       transitioning: this.transitioning,
+      phase: this.phase,
       availableSources: { local: this.backends.local !== undefined, remote: this.backends.remote !== undefined },
-      undoContextId: this.undoContextId
+      undoContextId: this.undoContextId,
+      unknownOutcomeCount: this.unknownOutcomeCount
     }
   }
 
@@ -114,12 +140,36 @@ export class DataSourceManager implements GoodsDataDispatcher {
     if (target === this.activeSource) return this.getState()
 
     this.transitioning = true
+    this.phase = 'checking'
     this.publish()
     try {
+      // 1. 多窗口预检查：未保存表单、库存、导入导出或设置脏输入会阻止切换且不丢弃用户内容
+      if (this.precheck) {
+        const outcome = await this.runPrecheck({ switchRequestId: randomUUID(), target })
+        if (!outcome.ok && outcome.reason === 'timeout') {
+          throw new DataSourceError('DATA_SOURCE_PRECHECK_TIMEOUT', '窗口状态检查超时，已取消切换，请重试')
+        }
+        if (!outcome.ok) {
+          throw new DataSourceError('DATA_SOURCE_BUSY', formatPrecheckBlockers(outcome.blockers))
+        }
+      }
+
+      // 2. 进入 draining：主动取消旧世代读请求，等待在途写租约结束
+      this.phase = 'draining'
+      this.publish()
+      this.readController.abort()
+      this.readController = new AbortController()
       await this.drainWrites()
+
+      // 3. 目标后端可用性与最终验证（例如切换前再次确认远端会话未在预检查期间失效）
       if (!this.backends[target]) {
         throw new DataSourceError('REMOTE_DATA_UNAVAILABLE', '远端数据暂未开放')
       }
+      if (this.validateTarget) await this.validateTarget(target)
+
+      // 4. 持久化目标成功后再提交内存状态
+      this.phase = 'committing'
+      this.publish()
       try {
         // 先落盘再提交内存状态：持久化失败时活动源、世代和撤销上下文都不变。
         await this.persistence.saveActive(target)
@@ -131,9 +181,29 @@ export class DataSourceManager implements GoodsDataDispatcher {
       this.undoContextId = this.createUndoContextId()
     } finally {
       this.transitioning = false
+      this.phase = 'idle'
       this.publish()
     }
     return this.getState()
+  }
+
+  /** 清除用户已核对的“写入结果未知”计数，不重发任何请求 */
+  acknowledgeUnknownOutcomes(): DataSourceState {
+    if (this.unknownOutcomeCount !== 0) {
+      this.unknownOutcomeCount = 0
+      this.publish()
+    }
+    return this.getState()
+  }
+
+  /** 远端会话失效（401）：保持 active 不变，取消远端在途读并推进世代使旧工作区状态作废 */
+  handleRemoteSessionInvalidated(): void {
+    if (this.activeSource !== 'remote') return
+    this.readController.abort()
+    this.readController = new AbortController()
+    this.generation += 1
+    this.undoContextId = this.createUndoContextId()
+    this.publish()
   }
 
   // 业务操作：切换期间同步抛出 DATA_SOURCE_BUSY；同步后端的结果与抛错保持原样，不额外包 Promise。
@@ -176,11 +246,18 @@ export class DataSourceManager implements GoodsDataDispatcher {
   }
 
   private async settleRead<T>(context: DataAccessContext, pending: Promise<T>): Promise<T> {
-    const result = await pending
-    if (context.generation !== this.generation) {
-      throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新加载')
+    try {
+      const result = await pending
+      if (context.generation !== this.generation || context.signal?.aborted) {
+        throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新加载')
+      }
+      return result
+    } catch (error) {
+      if (context.signal?.aborted || context.generation !== this.generation) {
+        throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新加载', { cause: error })
+      }
+      throw error
     }
-    return result
   }
 
   private write<T>(run: (access: GoodsDataAccess, context: DataAccessContext) => MaybePromise<T>): MaybePromise<T> {
@@ -190,7 +267,16 @@ export class DataSourceManager implements GoodsDataDispatcher {
     if (!isThenable(result)) return result
     // 写入租约必须同步登记，切换屏障才不会漏掉它；
     // 后端与上下文在登记前就已捕获，写入因此一定落在原数据源上。
-    const tracked: Promise<T> = result.finally(() => { this.inFlightWrites.delete(tracked) })
+    // 写入绝不主动 abort；仅把 OUTCOME_UNKNOWN 计入警告计数供界面提示核对。
+    const tracked: Promise<T> = result
+      .catch((error: unknown) => {
+        if (isOutcomeUnknownError(error)) {
+          this.unknownOutcomeCount += 1
+          this.publish()
+        }
+        throw error
+      })
+      .finally(() => { this.inFlightWrites.delete(tracked) })
     this.inFlightWrites.add(tracked)
     return tracked
   }
@@ -205,7 +291,24 @@ export class DataSourceManager implements GoodsDataDispatcher {
     if (!access) {
       throw new DataSourceError('REMOTE_DATA_UNAVAILABLE', '远端数据暂未开放')
     }
-    return { access, context: { source, generation: this.generation, undoContextId: this.undoContextId } }
+    return {
+      access,
+      context: { source, generation: this.generation, undoContextId: this.undoContextId, signal: this.readController.signal }
+    }
+  }
+
+  private async runPrecheck(request: SwitchPrecheckRequest): Promise<SwitchPrecheckOutcome> {
+    if (!this.precheck) return { ok: true }
+    let timer: ReturnType<typeof setTimeout> | null = null
+    try {
+      const timeout = new Promise<SwitchPrecheckOutcome>((resolve) => {
+        timer = setTimeout(() => resolve({ ok: false, reason: 'timeout' }), this.precheckTimeoutMs)
+        timer.unref?.()
+      })
+      return await Promise.race([this.precheck(request), timeout])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
   }
 
   private drainWrites(): Promise<void> {

@@ -11,6 +11,7 @@ import type {
   GoodsUndoResult
 } from '../../shared/goods'
 import type { DataAccessContext, GoodsDataAccess } from './types'
+import { OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } from '../../shared/goods'
 import type { RemoteHttpClient } from '../remote/client'
 import type { RemoteRequestOptions } from '../remote/client'
 
@@ -231,8 +232,8 @@ export class RemoteGoodsDataAccess implements GoodsDataAccess {
     return this.fetchPage(context, { page, pageSize, keyword, sortField, sortOrder })
   }
 
-  async listCartonSizes(_context: DataAccessContext): Promise<string[]> {
-    const value = await this.requestValue<unknown>({ path: '/api/v1/goods/carton-sizes' })
+  async listCartonSizes(context: DataAccessContext): Promise<string[]> {
+    const value = await this.requestValue<unknown>({ path: '/api/v1/goods/carton-sizes', signal: context.signal })
     if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
       throw new RemoteGoodsError('INVALID_SERVER_RESPONSE', '箱规列表格式不正确')
     }
@@ -366,6 +367,7 @@ export class RemoteGoodsDataAccess implements GoodsDataAccess {
   ): Promise<GoodsPage> {
     const value = objectValue(await this.requestValue<unknown>({
       path: '/api/v1/goods',
+      signal: context.signal,
       query: {
         page: query.page,
         pageSize: query.pageSize,
@@ -505,6 +507,10 @@ export class RemoteGoodsDataAccess implements GoodsDataAccess {
     try {
       return await run()
     } catch (error) {
+      // OUTCOME_UNKNOWN 绝不改写成普通业务失败诱导重试；单独抛出并保留明确提示
+      if (isOutcomeUnknownError(error)) {
+        throw new RemoteGoodsError('OUTCOME_UNKNOWN', OUTCOME_UNKNOWN_MESSAGE, { cause: error })
+      }
       if (error instanceof RemoteGoodsError && BUSINESS_ERROR_CODES.has(error.code)) {
         return { ok: false, message: error.message }
       }

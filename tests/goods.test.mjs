@@ -342,7 +342,7 @@ test('version 5 color image migration keeps existing colors and defaults the new
 test('every goods, transfer and data source IPC channel rejects unauthenticated callers while login is enabled', async () => {
   const channels = [...handlers.keys()].filter((name) =>
     name.startsWith('goods:') || name.startsWith('goods-transfer:') || name.startsWith('dataSource:'))
-  assert.equal(channels.length, 16)
+  assert.equal(channels.length, 17)
   const sender = new FakeSender(2)
   const event = { sender }
   // 默认免登录：任何窗口都能调用
@@ -869,7 +869,7 @@ test('preload and IPC expose the goods API and mutation results', async () => {
     'auth:get-state', 'auth:login', 'auth:logout', 'auth:set-credentials', 'auth:disable-login',
     'settings:get', 'settings:update',
     'goods:list', 'goods:list-page', 'goods:list-carton-sizes', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:remove-many', 'goods:undo',
-    'dataSource:get-state', 'dataSource:switch',
+    'dataSource:get-state', 'dataSource:switch', 'dataSource:acknowledge-unknown',
     'goods-transfer:prepare-export', 'goods-transfer:save-export', 'goods-transfer:import-template', 'goods-transfer:preview-import', 'goods-transfer:confirm-import'
   ])
   assert.deepEqual([...exposed.keys()], ['runtime', 'authApi', 'goodsApi', 'goodsTransferApi', 'settingsApi', 'dataSourceApi', 'remoteApi'])

@@ -3,6 +3,8 @@ import { MEASUREMENT_DECIMALS } from '../../../shared/goods'
 import { IMPORT_FIELDS, isImportImageField, isMeasurementField, importSummaryText, type ImportPreview, type ImportResult } from '../../../shared/goods-transfer'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
+import { useSwitchGuard } from './switch-guard'
+import { OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } from '../../../shared/goods'
 
 interface Props { onClose: () => void; onImported: (result: ImportResult) => void }
 
@@ -30,6 +32,7 @@ export function GoodsImportDialog({ onClose, onImported }: Props) {
   const [instructionsOpen, setInstructionsOpen] = useState(false)
   const affectedGoods = preview ? preview.summary.createdGoodsCount + preview.summary.updatedGoodsCount : 0
   const busy = templateBusy || fileBusy
+  useSwitchGuard('批量导入窗口尚未关闭，请先完成导入或关闭预览')
 
   useEffect(() => {
     const dialog = ref.current
@@ -66,7 +69,7 @@ export function GoodsImportDialog({ onClose, onImported }: Props) {
       if (!result.ok) {
         setError(result.message.includes('预览已失效') ? '预览已失效，请重新选择文件' : result.message)
       } else onImported(result.value)
-    } catch { setError('导入失败，请重试') } finally { setFileBusy(false) }
+    } catch (cause) { setError(isOutcomeUnknownError(cause) ? OUTCOME_UNKNOWN_MESSAGE : '导入失败，请重试') } finally { setFileBusy(false) }
   }
 
   return <dialog ref={ref} className="goods-dialog transfer-dialog" aria-labelledby="import-title"

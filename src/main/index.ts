@@ -12,7 +12,8 @@ import {
 import { createLocalGoodsDataAccess, registerGoodsHandlers } from './goods'
 import { DataSourceManager } from './data-source/manager'
 import { createAppMetadataDataSourcePersistence } from './data-source/store'
-import { registerDataSourceHandlers } from './data-source/ipc'
+import { createWindowPrecheckBroker, registerDataSourceHandlers } from './data-source/ipc'
+import { DataSourceError } from './data-source/errors'
 import {
   createLocalGoodsImportTransfer, registerGoodsTransferHandlers,
   type ExportImageLoader
@@ -86,16 +87,34 @@ async function startApplication(): Promise<void> {
   console.log(`SQLite initialized at ${databaseInfo.filePath} (schema v${databaseInfo.schemaVersion})`)
   registerAuthHandlers()
   registerSettingsHandlers()
-  // 远端货品后端仍未注入生产切换（多窗口预检查、generation 工作区重置与首次迁移未完成）。
+  // 远端货品后端仍未注入生产切换（首次迁移与远端 Excel 导入/撤销未完成）。
   // 持久化为 remote 时管理器保持 remote，Renderer 显示远端状态页并要求显式切回本地。
-  const dataSourceManager = await DataSourceManager.create({
-    local: createLocalGoodsDataAccess(),
-    transfer: { local: createLocalGoodsImportTransfer() },
-    persistence: createAppMetadataDataSourcePersistence()
-  })
   const remoteService = new RemoteConnectionService({
     config: createRemoteConnectionConfigStore(),
     sessions: createElectronRemoteSessionStore()
+  })
+  const precheckBroker = createWindowPrecheckBroker()
+  const dataSourceManager = await DataSourceManager.create({
+    local: createLocalGoodsDataAccess(),
+    transfer: { local: createLocalGoodsImportTransfer() },
+    persistence: createAppMetadataDataSourcePersistence(),
+    precheck: (request) => precheckBroker.collect(request.target),
+    validateTarget: async (target) => {
+      if (target !== 'remote') return
+      const checked = await remoteService.check()
+      if (!checked.ok || checked.value.status !== 'authenticated') {
+        throw new DataSourceError('REMOTE_DATA_UNAVAILABLE', '远端会话尚未就绪，请先登录远端服务后再切换')
+      }
+    }
+  })
+  // 远端会话 401 失效：保持 active=remote，推进世代并取消旧远端读，界面卸载业务工作区
+  let lastRemoteStatus: string | null = null
+  remoteService.subscribe((state) => {
+    const previous = lastRemoteStatus
+    lastRemoteStatus = state.status
+    if (state.status === 'unauthenticated' && previous !== null && previous !== 'unauthenticated') {
+      dataSourceManager.handleRemoteSessionInvalidated()
+    }
   })
   const remoteImages = new RemoteImageResolver({
     getContext: () => {
@@ -137,7 +156,7 @@ async function startApplication(): Promise<void> {
   }
 
   registerGoodsHandlers(dataSourceManager)
-  registerDataSourceHandlers(dataSourceManager)
+  registerDataSourceHandlers(dataSourceManager, { precheckBroker })
   registerRemoteHandlers(remoteService)
   registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: loadExportImage })
   // 只恢复本地配置与加密会话；远端网络校验在后台进行，不阻塞窗口创建。
