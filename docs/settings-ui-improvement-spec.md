@@ -1,7 +1,7 @@
 # 设置界面改进规格（Settings UI Improvement Spec）
 
 - 任务：t_61630882（只读审查，未改动任何应用代码）
-- 代码基线：ims-local @ 工作树干净，pnpm build 通过（typecheck + electron-vite build）
+- 代码基线：ims-desktop @ 工作树干净，pnpm build 通过（typecheck + electron-vite build）
 - 审查方法：静态走查 + 真实 Electron 探针实测（真实 preload/IPC、隔离 userData，逐步截图并转储 DOM/焦点/ARIA 事实；本机 `sendInputEvent` 键盘事件被系统拒绝，Esc 以内联表单的真实 React `onKeyDown` 路径验证，抽屉级关闭以 X 按钮的同一 `onClose` 回调验证）
 
 ## 1. 现状架构

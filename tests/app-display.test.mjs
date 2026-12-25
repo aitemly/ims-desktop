@@ -113,5 +113,5 @@ test('about panel uses the Chinese name and description while retaining the vers
   assert.equal(state.about.applicationName, metadata.productName)
   assert.equal(state.about.applicationVersion, metadata.version)
   assert.equal(state.about.version, metadata.version)
-  assert.equal(metadata.name, 'ims-local')
+  assert.equal(metadata.name, 'ims-desktop')
 })

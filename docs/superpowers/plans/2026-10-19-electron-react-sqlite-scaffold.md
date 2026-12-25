@@ -93,7 +93,7 @@ dist/
 
 ```json
 {
-  "name": "ims-local",
+  "name": "ims-desktop",
   "version": "0.1.0",
   "private": true,
   "description": "IMS Local desktop application",

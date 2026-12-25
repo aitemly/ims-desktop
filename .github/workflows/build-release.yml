@@ -163,7 +163,7 @@ jobs:
             const runId = context.runId;
             const version = '${{ needs.prepare.outputs.version }}';
             const sha = context.sha.slice(0, 7);
-            const marker = '<!-- ims-local-test-build -->';
+            const marker = '<!-- ims-desktop-test-build -->';
             const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
 
             const { data } = await github.rest.actions.listWorkflowRunArtifacts({

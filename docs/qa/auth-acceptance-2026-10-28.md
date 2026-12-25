@@ -23,7 +23,7 @@
 
 `cea353a`（箱规建议浮层在 800×500 视口与输入框重叠）最初**不在** `ims/auth-integration` 的可达对象中：`wt/t_63eef341` 工作树已被移除，其分支引用随之删除，提交对象在 gc 后不可达。直接从本仓库无法 `git cat-file` 到该提交。
 
-回收方式：在 kanban 工作区仓库 `/Users/alan/.hermes/kanban/boards/ims-local/workspaces/t_63eef341` 中找到了完整提交 `cea353a`（内容为 `CartonSizeInput.tsx` 将 `resize` 监听从 `positionMenu` 改为 `closeMenu`，以及 Electron 焦点测试补充 `window.webContents.focus()`），经 `git fetch` 拉回主仓库并合入集成分支。
+回收方式：在 kanban 工作区仓库 `/Users/alan/.hermes/kanban/boards/ims-desktop/workspaces/t_63eef341` 中找到了完整提交 `cea353a`（内容为 `CartonSizeInput.tsx` 将 `resize` 监听从 `positionMenu` 改为 `closeMenu`，以及 Electron 焦点测试补充 `window.webContents.focus()`），经 `git fetch` 拉回主仓库并合入集成分支。
 
 修复后 `pnpm run test:ui` 的箱规断言（`bounds.top >= bounds.inputBottom + 4 || bounds.bottom <= bounds.inputTop - 4`）通过，验证该缺陷确已闭合。
 
