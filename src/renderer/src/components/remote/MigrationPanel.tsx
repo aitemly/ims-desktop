@@ -196,7 +196,7 @@ export function MigrationPanel() {
         </div>
       )}
 
-      {running && <p className="settings-status" role="status">迁移进行中，请保持网络连接。未完成期间数据源切换已锁定；关闭本设置抽屉不会中断迁移。</p>}
+      {running && <p className="settings-status" role="status">迁移进行中，请保持网络连接。未完成期间数据源切换已锁定；关闭设置页面不会中断迁移。</p>}
 
       {migration?.batchId && !running && (
         <div className="migration-actions">

@@ -130,7 +130,7 @@ export function AccountLoginSection() {
     closeConfirmForm()
   }
 
-  /** 表单内的 Esc 只关闭当前内联表单，不连带关闭整个抽屉 */
+  /** 表单内的 Esc 只关闭当前内联表单，不连带关闭整个设置页 */
   function handleInlineKeyDown(event: KeyboardEvent<HTMLFormElement>) {
     if (event.key !== 'Escape') return
     event.preventDefault()

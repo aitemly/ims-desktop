@@ -501,7 +501,7 @@ async function main() {
   await check('disabling login requires the current password, supports cancel and deletes credentials', async () => {
     const before = databaseModule.getDatabase().prepare('SELECT * FROM auth_user').get()
     await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
-    await waitFor(() => document.querySelector('.settings-drawer[open]'), 'settings drawer for disabling')
+    await waitFor(() => document.querySelector('.settings-page'), 'settings drawer for disabling')
     const switchSelector = '[role="switch"]#settings-login-toggle'
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
     await waitFor(() => !!document.querySelector('.settings-confirm input[name="currentPassword"]'), 'disable password confirmation')
@@ -2338,7 +2338,7 @@ async function main() {
     await idle()
   })
 
-  await check('settings gear opens an accessible drawer and Escape restores trigger focus', async () => {
+  await check('settings gear opens a standalone full-page settings view and Escape restores trigger focus', async () => {
     window.setContentSize(800, 500)
     await delay(80)
     await evaluate(() => {
@@ -2346,24 +2346,49 @@ async function main() {
       trigger.focus()
       trigger.click()
     })
-    await waitFor(() => document.querySelector('.settings-drawer[open]'), 'settings drawer open')
-    assert.equal(await evaluate(() => document.querySelector('.settings-drawer').getAttribute('aria-labelledby')), 'settings-title')
+    await waitFor(() => document.querySelector('.settings-page'), 'settings page open')
+    assert.equal(await evaluate(() => document.querySelector('.settings-page').tagName), 'DIV')
+    assert.equal(await evaluate(() => document.querySelector('.settings-page').getAttribute('aria-labelledby')), 'settings-title')
     assert.equal(await evaluate(() => document.querySelector('#settings-title').textContent), '全局设置')
-    assert.equal(await evaluate(() => document.querySelector('.settings-drawer').textContent.includes('账户与登录')), true)
+    assert.equal(await evaluate(() => document.querySelector('.settings-page').textContent.includes('账户与登录')), true)
     assert.equal(await evaluate(() => document.querySelector('[role="switch"]#settings-login-toggle').getAttribute('aria-checked')), 'false')
+    assert.equal(await evaluate(() => getComputedStyle(document.querySelector('.app-shell')).display), 'none')
+    assert.equal(await evaluate(() => !!document.querySelector('dialog.settings-drawer')), false)
     const layout = await evaluate(() => {
-      const drawer = document.querySelector('.settings-drawer')
-      const body = document.querySelector('.settings-drawer-body')
-      const bounds = drawer.getBoundingClientRect()
+      const page = document.querySelector('.settings-page')
+      const body = document.querySelector('.settings-page-body')
+      const navLabels = [...document.querySelectorAll('.settings-page-nav button')].map((button) => getComputedStyle(button).whiteSpace)
+      const bounds = page.getBoundingClientRect()
       return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom,
-        viewportWidth: innerWidth, viewportHeight: innerHeight, scrollable: body.scrollHeight >= body.clientHeight }
+        viewportWidth: innerWidth, viewportHeight: innerHeight, scrollable: body.scrollHeight > body.clientHeight, navLabels }
     })
-    assert.ok(layout.left >= 0 && layout.right <= layout.viewportWidth && layout.top === 0 && layout.bottom <= layout.viewportHeight, JSON.stringify(layout))
+    assert.ok(Math.abs(layout.left) <= 1 && Math.abs(layout.right - layout.viewportWidth) <= 1 &&
+      Math.abs(layout.top) <= 1 && Math.abs(layout.bottom - layout.viewportHeight) <= 1, JSON.stringify(layout))
     assert.equal(layout.scrollable, true)
-    await screenshot('settings-drawer-800x500')
+    assert.ok(layout.navLabels.every((value) => value === 'nowrap'), JSON.stringify(layout.navLabels))
+
+    // 导航切换高亮并滚动到对应区块
+    await evaluate(() => [...document.querySelectorAll('.settings-page-nav button')].find((item) => item.textContent.includes('数据与远端服务')).click())
+    await waitFor(() => document.querySelector('.settings-page-nav button[aria-current="true"]')?.textContent.includes('数据与远端服务'), 'remote nav highlighted')
+    await evaluate(() => document.querySelector('.settings-page-nav button')?.click())
+    await waitFor(() => document.querySelector('.settings-page-nav button[aria-current="true"]')?.textContent.includes('账户与登录'), 'account nav highlighted again')
+
+    await screenshot('settings-page-800x500')
+    window.setContentSize(1280, 800)
+    await delay(100)
+    await screenshot('settings-page-1280x800')
+    window.setContentSize(800, 500)
+    await delay(80)
     await shortcut('Escape', [])
-    await waitFor(() => !document.querySelector('.settings-drawer[open]'), 'settings drawer closed')
+    await waitFor(() => !document.querySelector('.settings-page'), 'settings page closed')
+    assert.equal(await evaluate(() => getComputedStyle(document.querySelector('.app-shell')).display !== 'none'), true)
     await waitFor(() => document.activeElement?.getAttribute('aria-label') === '打开全局设置', 'settings trigger focus restored')
+
+    // Cmd/Ctrl + , 快捷键重新打开独立设置页，返回按钮关闭
+    await evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true })))
+    await waitFor(() => document.querySelector('.settings-page'), 'settings page reopened via shortcut')
+    await evaluate(() => document.querySelector('[aria-label="关闭设置"]').click())
+    await waitFor(() => !document.querySelector('.settings-page'), 'settings page closed via back button')
     window.setContentSize(1000, 700)
     await delay(80)
   })
@@ -2376,7 +2401,7 @@ async function main() {
     await reloaded
     await idle()
     await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
-    await waitFor(() => document.querySelector('.settings-drawer[open]'), 'settings ready for first enablement')
+    await waitFor(() => document.querySelector('.settings-page'), 'settings ready for first enablement')
     await waitFor(() => !!document.querySelector('[role="switch"]#settings-login-toggle'), 'settings snapshot loaded')
     const missingCredentials = await evaluate(() => window.settingsApi.update({ auth: { loginEnabled: true } }))
     assert.equal(missingCredentials.ok, false)
@@ -2623,10 +2648,10 @@ await check('login switch confirms disabling with a password and requires new cr
 
   await check('settings controls expose correct ARIA, allow row toggling, aid password entry and protect unsaved input', async () => {
     const switchSelector = '[role="switch"]#settings-login-toggle'
-    if (!(await evaluate(() => !!document.querySelector('.settings-drawer[open]')))) {
+    if (!(await evaluate(() => !!document.querySelector('.settings-page')))) {
       await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
     }
-    await waitFor(() => document.querySelector('.settings-drawer[open]'), 'settings drawer for control checks')
+    await waitFor(() => document.querySelector('.settings-page'), 'settings drawer for control checks')
     await waitFor(() => !!document.querySelector('[role="switch"]#settings-login-toggle'), 'login switch present')
 
     // ★4 switch 角色不再混用 aria-expanded/aria-controls，且只由行标题命名一次
@@ -2686,7 +2711,7 @@ await check('login switch confirms disabling with a password and requires new cr
     await shortcut('Escape', [])
     await waitFor(() => !document.querySelector('.confirm-dialog') && document.querySelector('.settings-form')?.contains(document.activeElement), 'Escape dismisses only the inline confirmation and restores form focus')
     assert.deepEqual(await evaluate(() => ({
-      drawerOpen: !!document.querySelector('.settings-drawer[open]'),
+      drawerOpen: !!document.querySelector('.settings-page'),
       formOpen: !!document.querySelector('.settings-form'),
       drawerConfirmation: document.body.textContent.includes('确定关闭并放弃吗'),
       password: document.querySelector('.settings-form input[name="password"]').value,
@@ -2696,22 +2721,22 @@ await check('login switch confirms disabling with a password and requires new cr
     // ★1 关闭抽屉同样先确认
     await evaluate(() => document.querySelector('[aria-label="关闭设置"]').click())
     await waitFor(() => !!document.querySelector('.confirm-dialog'), 'drawer close confirmation')
-    assert.equal(await evaluate(() => !!document.querySelector('.settings-drawer[open]')), true, 'the drawer stays open while confirming')
+    assert.equal(await evaluate(() => !!document.querySelector('.settings-page')), true, 'the drawer stays open while confirming')
     await evaluate(() => document.querySelector('.confirm-dialog .dialog-footer .button:not(.primary)').click())
     await waitFor(() => !document.querySelector('.confirm-dialog'), 'drawer close confirmation dismissed')
-    assert.equal(await evaluate(() => !!document.querySelector('.settings-drawer[open]')), true)
+    assert.equal(await evaluate(() => !!document.querySelector('.settings-page')), true)
     assert.equal(await evaluate(() => !!document.querySelector('.settings-form')), true)
 
     await evaluate(() => document.querySelector('[aria-label="关闭设置"]').click())
     await waitFor(() => !!document.querySelector('.confirm-dialog'), 'drawer close confirmation again')
     await evaluate(() => document.querySelector('.confirm-dialog .dialog-footer .button.primary').click())
-    await waitFor(() => !document.querySelector('.settings-drawer[open]'), 'drawer closes after confirming the discard')
+    await waitFor(() => !document.querySelector('.settings-page'), 'drawer closes after confirming the discard')
     assert.equal(databaseModule.getDatabase().prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0, 'discarding writes no credentials')
     assert.equal(await evaluate((password) => document.body.textContent.includes(password), 'discard-me-1234'), false)
 
     // 重新打开后表单回到干净初值，密码可见性也复位
     await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
-    await waitFor(() => document.querySelector('.settings-drawer[open]'), 'drawer reopened')
+    await waitFor(() => document.querySelector('.settings-page'), 'drawer reopened')
     await waitFor(() => !!document.querySelector('[role="switch"]#settings-login-toggle'), 'switch present after reopening')
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
     await waitFor(() => !!document.querySelector('.settings-form'), 'fresh credential form')
@@ -2722,19 +2747,19 @@ await check('login switch confirms disabling with a password and requires new cr
     await waitFor(() => !document.querySelector('.settings-form'), 'clean form closes without confirmation')
     assert.equal(await evaluate(() => !!document.querySelector('.confirm-dialog')), false)
     await evaluate(() => document.querySelector('[aria-label="关闭设置"]').click())
-    await waitFor(() => !document.querySelector('.settings-drawer[open]'), 'drawer closed without confirmation')
+    await waitFor(() => !document.querySelector('.settings-page'), 'drawer closed without confirmation')
   })
 
   
 
 
   await check('first migration wizard panel shows copy-only safeguards and gates precheck on remote login', async () => {
-    if (!(await evaluate(() => !!document.querySelector('.settings-drawer[open]')))) {
+    if (!(await evaluate(() => !!document.querySelector('.settings-page')))) {
       await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
-      await waitFor(() => !!document.querySelector('.settings-drawer[open]'), 'settings drawer open for migration panel')
+      await waitFor(() => !!document.querySelector('.settings-page'), 'settings drawer open for migration panel')
     }
     await evaluate(() => {
-      const button = [...document.querySelectorAll('.settings-drawer-nav button')].find((item) => item.textContent.includes('数据与远端服务'))
+      const button = [...document.querySelectorAll('.settings-page-nav button')].find((item) => item.textContent.includes('数据与远端服务'))
       if (!button) throw new Error('remote settings navigation button missing')
       button.click()
     })
@@ -2755,7 +2780,7 @@ await check('login switch confirms disabling with a password and requires new cr
     assert.equal(state.serviceState.switchBlocked, false)
 
     await shortcut('Escape', [])
-    await waitFor(() => !document.querySelector('.settings-drawer[open]'), 'settings drawer closed after migration wizard check')
+    await waitFor(() => !document.querySelector('.settings-page'), 'settings drawer closed after migration wizard check')
   })
 
   await check('a persisted remote workspace never shows local data and requires an explicit switch back', async () => {
