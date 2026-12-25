@@ -85,7 +85,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         <button type="button" className="button settings-back-button" aria-label="关闭设置" onClick={requestClose}>
           <Icon name="arrowLeft" /> 返回货品管理
         </button>
-        <span className="settings-page-shortcut">按 Esc 返回工作区</span>
+        <span className="settings-page-shortcut"><kbd>Esc</kbd>返回工作区</span>
       </header>
       <div className={`settings-page-layout ${withNavigation ? 'with-navigation' : ''}`}>
         {withNavigation ? (

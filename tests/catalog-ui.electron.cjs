@@ -2377,6 +2377,15 @@ async function main() {
     window.setContentSize(1280, 800)
     await delay(100)
     await screenshot('settings-page-1280x800')
+    const theme = nativeTheme.themeSource
+    try {
+      nativeTheme.themeSource = 'dark'
+      await delay(120)
+      await screenshot('settings-page-1280x800-dark')
+    } finally {
+      nativeTheme.themeSource = theme
+      await delay(80)
+    }
     window.setContentSize(800, 500)
     await delay(80)
     await shortcut('Escape', [])
@@ -2465,12 +2474,17 @@ async function main() {
     await waitFor(() => document.querySelector('[role="switch"]#settings-login-toggle')?.getAttribute('aria-checked') === 'true', 'login enabled from settings')
     await waitFor(() => !document.querySelector('.settings-form'), 'credential form closed after save')
     assert.equal(await evaluate(() => document.querySelector('.settings-account').textContent.includes('settings-admin')), true)
-    const firstSetting = await evaluate(() => {
+    const accountLine = await evaluate(() => {
       const section = document.querySelector('#settings-section-account')
       const action = section.querySelector('.settings-inline-action')
-      return { label: action?.textContent.trim(), isFirst: section.children[1] === action }
+      const row = section.querySelector('.settings-row')
+      return {
+        label: action?.textContent.trim(),
+        insideAccountLine: !!action?.closest('.settings-account'),
+        afterRow: !!action && !!row && !!(row.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING)
+      }
     })
-    assert.deepEqual(firstSetting, { label: '修改密码', isFirst: true })
+    assert.deepEqual(accountLine, { label: '修改密码', insideAccountLine: true, afterRow: true })
     assert.equal(await evaluate(() => !!document.querySelector('.catalog-content')), true)
     assert.equal(await evaluate(() => !!document.querySelector('.topbar-logout')), true)
     const saved = await evaluate(() => window.settingsApi.get())
