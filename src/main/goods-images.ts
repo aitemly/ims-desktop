@@ -1,15 +1,24 @@
 import { app, net, protocol } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
-import { rename, rm, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { GOODS_IMAGE_EXTENSIONS } from '../shared/goods'
 import type { GoodsImageChange } from '../shared/goods'
 import { isAccessAllowed } from './auth'
+import { isRemoteImageId } from './remote/image-resolver'
 
 const SCHEME = 'ims-image'
 const FILE_NAME_PATTERN = new RegExp(`^[0-9a-f-]{36}\\.(${GOODS_IMAGE_EXTENSIONS.join('|')})$`)
+
+const EXTENSION_MIMES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif'
+}
 
 function imagesDirectory(): string {
   return join(app.getPath('userData'), 'goods-images')
@@ -25,7 +34,12 @@ export function registerGoodsImageScheme(): void {
   protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true } }])
 }
 
-export function handleGoodsImageProtocol(): void {
+export interface GoodsImageProtocolOptions {
+  /** 处理 ims-image://remote/<uuid>；未提供时远端图片返回 503，绝不回退本地文件 */
+  resolveRemoteImage?: (imageId: string) => Promise<Response>
+}
+
+export function handleGoodsImageProtocol(options: GoodsImageProtocolOptions = {}): void {
   const directory = imagesDirectory()
   const legacyDirectory = legacyImagesDirectory()
   if (existsSync(legacyDirectory) && !existsSync(directory)) {
@@ -33,19 +47,44 @@ export function handleGoodsImageProtocol(): void {
   }
   mkdirSync(directory, { recursive: true })
 
-  protocol.handle(SCHEME, (request) => {
+  protocol.handle(SCHEME, async (request) => {
     if (!isAccessAllowed()) return new Response(null, { status: 401 })
-    // 文件名由应用生成（UUID + 扩展名），无需解码；白名单同时挡住畸形的转义序列
-    const fileName = new URL(request.url).pathname.slice(1)
-
-    // 只允许访问由应用生成的文件名，防止路径穿越
-    if (!FILE_NAME_PATTERN.test(fileName)) {
+    // URL 解析或主机白名单失败一律 404，绝不把远端 URL 解释成路径
+    let url: URL
+    try {
+      url = new URL(request.url)
+    } catch {
       return new Response(null, { status: 404 })
     }
-    const imagePath = join(directory, fileName)
-    // 两个目录同时存在时，继续兼容旧图片；新图片始终写入新目录。
-    const resolvedPath = existsSync(imagePath) ? imagePath : join(legacyDirectory, fileName)
-    return net.fetch(pathToFileURL(resolvedPath).toString())
+    if (url.port || url.username || url.password || url.search || url.hash) {
+      return new Response(null, { status: 404 })
+    }
+
+    if (url.hostname === 'local') {
+      // 文件名由应用生成（UUID + 扩展名），无需解码；白名单同时挡住畸形的转义序列
+      const fileName = url.pathname.slice(1)
+      // 只允许访问由应用生成的文件名，防止路径穿越
+      if (!FILE_NAME_PATTERN.test(fileName)) {
+        return new Response(null, { status: 404 })
+      }
+      const imagePath = join(directory, fileName)
+      // 两个目录同时存在时，继续兼容旧图片；新图片始终写入新目录。
+      const resolvedPath = existsSync(imagePath) ? imagePath : join(legacyDirectory, fileName)
+      return net.fetch(pathToFileURL(resolvedPath).toString())
+    }
+
+    if (url.hostname === 'remote') {
+      const imageId = url.pathname.slice(1)
+      if (!isRemoteImageId(imageId)) return new Response(null, { status: 404 })
+      if (!options.resolveRemoteImage) return new Response(null, { status: 503 })
+      try {
+        return await options.resolveRemoteImage(imageId)
+      } catch {
+        return new Response(null, { status: 502 })
+      }
+    }
+
+    return new Response(null, { status: 404 })
   })
 }
 
@@ -59,11 +98,41 @@ export function goodsImageFileName(url: string): string {
   return fileName
 }
 
+/** 快照阶段同步读取本地图片字节（单次事件循环内完成，避免快照与读文件之间被本地写入穿插） */
+export function readLocalGoodsImageSync(fileName: string): { bytes: Buffer; contentType: string } | null {
+  if (!FILE_NAME_PATTERN.test(fileName)) return null
+  const extension = fileName.split('.').pop() ?? 'png'
+  for (const directory of [imagesDirectory(), legacyImagesDirectory()]) {
+    if (!existsSync(join(directory, fileName))) continue
+    try {
+      return { bytes: readFileSync(join(directory, fileName)), contentType: EXTENSION_MIMES[extension] ?? 'image/png' }
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+/** 主进程内部直接读取本地图片字节（导出嵌入缩略图等用途），不经过远端 */
+export async function readLocalGoodsImage(fileName: string): Promise<{ bytes: Buffer; contentType: string } | null> {
+  if (!FILE_NAME_PATTERN.test(fileName)) return null
+  const extension = fileName.split('.').pop() ?? 'png'
+  for (const directory of [imagesDirectory(), legacyImagesDirectory()]) {
+    try {
+      const bytes = await readFile(join(directory, fileName))
+      return { bytes, contentType: EXTENSION_MIMES[extension] ?? 'image/png' }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  return null
+}
+
 // Compare content, not generated filenames: importing the same image is a no-op.
 export function unchangedGoodsImage(image: GoodsImageChange | undefined, url: string | null | undefined): boolean {
   if (!image || image.kind === 'keep') return true
   if (image.kind === 'remove') return !url
-  if (!url) return false
+  if (!url || !url.startsWith(`${SCHEME}://local/`)) return false
   const file = goodsImageFileName(url)
   for (const directory of [imagesDirectory(), legacyImagesDirectory()]) {
     try { return readFileSync(join(directory, file)).equals(image.data) } catch (error) {

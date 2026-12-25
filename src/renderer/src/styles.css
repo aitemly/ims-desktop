@@ -253,6 +253,7 @@ button, input, select, a {
 /* 数据源状态与选择 */
 
 .data-source {
+  position: relative;
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -322,6 +323,28 @@ button, input, select, a {
 
 .data-source-error {
   color: var(--danger);
+}
+
+.data-source-error-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: max-content;
+  max-width: 360px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  color: var(--danger);
+  white-space: pre-line;
+  line-height: 1.5;
+  font-size: 12px;
+}
+
+.data-source-error-popover p {
+  margin: 0 0 6px;
 }
 
 .content {
@@ -3373,4 +3396,158 @@ input::placeholder {
   padding: 0;
   border: 0;
   min-inline-size: 0;
+}
+
+/* 远端连接与远端未连接工作区 */
+.remote-connection {
+  display: grid;
+  gap: 14px;
+}
+
+.remote-form {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+
+.remote-form h4 {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.remote-connection-page .remote-form {
+  background: var(--surface);
+}
+
+.remote-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.remote-status strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.remote-status .status-dot {
+  background: var(--text-muted);
+}
+
+.remote-status .remote-status-authenticated {
+  background: var(--status-dot);
+}
+
+.remote-status .remote-status-unauthenticated,
+.remote-status .remote-status-checking {
+  background: var(--accent);
+}
+
+.remote-status .remote-status-unavailable {
+  background: var(--danger);
+}
+
+.remote-warning,
+.remote-isolation-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger-border);
+  border-radius: 8px;
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.remote-warning .icon,
+.remote-isolation-note .icon {
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+}
+
+.remote-account-actions,
+.remote-workspace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.remote-workspace-card {
+  width: min(640px, 100%);
+}
+
+.remote-workspace-card .auth-brand {
+  margin-bottom: 24px;
+}
+
+.remote-workspace-card .auth-heading {
+  margin-bottom: 16px;
+}
+
+.remote-workspace-actions {
+  margin-top: 6px;
+}
+
+.remote-workspace-actions .button.primary {
+  flex: 1 1 220px;
+}
+
+@media (max-width: 640px) {
+  .remote-workspace-card {
+    padding: 24px 18px;
+  }
+
+  .remote-account-actions .button,
+  .remote-workspace-actions .button {
+    width: 100%;
+  }
+}
+
+.migration-panel {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.migration-panel h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.migration-panel p {
+  margin: 0;
+}
+
+.migration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.migration-summary,
+.migration-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.migration-progress progress {
+  width: 100%;
+  accent-color: var(--primary, #2f7a5f);
 }

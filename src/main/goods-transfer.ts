@@ -1,42 +1,61 @@
-import { BrowserWindow, dialog, nativeImage, net, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, dialog, nativeImage, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import type { GoodsInput } from '../shared/goods'
+import type { DataSource } from '../shared/data-source'
+import type { Goods, GoodsInput } from '../shared/goods'
 import {
   EXPORT_FIELDS, TRANSFER_CHANNELS, exportValue,
-  type ExportRequest, type TransferResult
+  type ExportRequest, type ImportResult, type TransferResult
 } from '../shared/goods-transfer'
 import { getDatabase } from './database'
 import { protectedHandle } from './auth-guard'
 import { importGoodsBatch, listGoods } from './goods'
-import { importTemplateWorkbook, parseImport } from './goods-import'
+import { parseImport, importTemplateWorkbook, type GoodsImportParseResult } from './goods-import'
+import { goodsImageFileName, readLocalGoodsImage } from './goods-images'
 import { documentHtml, documentWorkbook, exportFileBaseName, isImageField, type ExportDocument } from './goods-transfer-document'
 import { decoratePdfHtml, normalizePdfOptions, pdfExportTime, type PdfExportOptions } from '../shared/pdf-export'
+import { DataSourceError } from './data-source/errors'
+import type { DataSourceManager, GoodsImportTransfer } from './data-source/manager'
 
-type Snapshot = { owner: number; expires: number } & (
+export interface ExportImageData {
+  readonly bytes: Uint8Array
+  readonly contentType: string
+}
+export type ExportImageLoader = (url: string) => Promise<ExportImageData | null>
+
+type Snapshot = { owner: number; expires: number; generation: number; source: DataSource } & (
   | { kind: 'export'; document: ExportDocument; html: string }
   | { kind: 'import'; inputs: GoodsInput[]; baseline: string }
 )
 const snapshots = new Map<string, Snapshot>()
 const pendingImports = new Set<string>()
 
-function remember(owner: number, value: Omit<Extract<Snapshot, { kind: 'export' }>, 'owner' | 'expires'> | Omit<Extract<Snapshot, { kind: 'import' }>, 'owner' | 'expires'>): string {
+function remember(
+  owner: number,
+  generation: number,
+  source: DataSource,
+  value: Omit<Extract<Snapshot, { kind: 'export' }>, 'owner' | 'expires' | 'generation' | 'source'> | Omit<Extract<Snapshot, { kind: 'import' }>, 'owner' | 'expires' | 'generation' | 'source'>
+): string {
   for (const [token, snapshot] of snapshots) {
     if (snapshot.expires < Date.now() || snapshot.owner === owner && snapshot.kind === value.kind) snapshots.delete(token)
   }
   const token = randomUUID()
-  snapshots.set(token, { ...value, owner, expires: Date.now() + 15 * 60 * 1000 })
+  snapshots.set(token, { ...value, owner, generation, source, expires: Date.now() + 15 * 60 * 1000 })
   // Image batches hold binary data; release expired snapshots even if no new preview is opened.
   setTimeout(() => snapshots.delete(token), 15 * 60 * 1000).unref()
   return token
 }
 
-function recall(token: unknown, owner: number, kind: Snapshot['kind']): Snapshot {
+function recall(token: unknown, owner: number, kind: Snapshot['kind'], generation: number): Snapshot {
   const snapshot = typeof token === 'string' ? snapshots.get(token) : undefined
   if (!snapshot || snapshot.owner !== owner || snapshot.kind !== kind || snapshot.expires < Date.now()) {
     throw new Error('预览已失效，请返回重新预览')
+  }
+  if (snapshot.generation !== generation) {
+    snapshots.delete(typeof token === 'string' ? token : '')
+    throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新生成预览')
   }
   return snapshot
 }
@@ -57,15 +76,27 @@ function normalizeRequest(value: ExportRequest): ExportRequest {
   return { ...value, goodsIds: [...new Set(value.goodsIds)] }
 }
 
-async function imageData(url: string, decode: (url: string) => Promise<string>): Promise<string> {
-  if (!/^ims-image:\/\/local\/[0-9a-f-]{36}\.(png|jpg|jpeg|webp|gif)$/.test(url)) return ''
+export const defaultExportImageLoader: ExportImageLoader = async (url) => {
+  if (!url.startsWith('ims-image://local/')) return null
   try {
-    const response = await net.fetch(url)
-    if (!response.ok) return ''
-    const bytes = Buffer.from(await response.arrayBuffer())
+    return await readLocalGoodsImage(goodsImageFileName(url))
+  } catch {
+    return null
+  }
+}
+
+async function imageData(url: string, decode: (url: string) => Promise<string>, loadImage: ExportImageLoader): Promise<string> {
+  if (!/^ims-image:\/\/local\/[0-9a-f-]{36}\.(png|jpg|jpeg|webp|gif)$/.test(url) && !url.startsWith('ims-image://remote/')) return ''
+  try {
+    const loaded = await loadImage(url)
+    if (!loaded || loaded.bytes.byteLength === 0) return ''
+    const bytes = Buffer.from(loaded.bytes)
     const image = nativeImage.createFromBuffer(bytes)
     // NativeImage only guarantees PNG/JPEG across platforms; Chromium also decodes the accepted GIF/WebP uploads.
-    if (image.isEmpty()) return await decode(`data:image/${url.endsWith('.gif') ? 'gif' : url.endsWith('.webp') ? 'webp' : 'png'};base64,${bytes.toString('base64')}`)
+    if (image.isEmpty()) {
+      const mime = loaded.contentType || (url.endsWith('.gif') ? 'image/gif' : url.endsWith('.webp') ? 'image/webp' : 'image/png')
+      return await decode(`data:${mime};base64,${bytes.toString('base64')}`)
+    }
     // Embed a bounded thumbnail: generated files stay portable and do not reference local paths.
     const size = image.getSize()
     const thumbnail = size.width >= size.height ? image.resize({ width: Math.min(size.width, 320) }) : image.resize({ height: Math.min(size.height, 320) })
@@ -73,9 +104,17 @@ async function imageData(url: string, decode: (url: string) => Promise<string>):
   } catch { return '' }
 }
 
-export async function prepareExportDocument(value: ExportRequest): Promise<{ document: ExportDocument; html: string; goodsCount: number }> {
+export interface PrepareExportOptions {
+  /** 调用方已按活动源捕获的货品快照；缺省为本地目录（仅保留给纯本地直接调用） */
+  goods?: readonly Goods[]
+  loadImage?: ExportImageLoader
+}
+
+export async function prepareExportDocument(value: ExportRequest, options: PrepareExportOptions = {}): Promise<{ document: ExportDocument; html: string; goodsCount: number }> {
   const request = normalizeRequest(value)
-  const byId = new Map(listGoods(getDatabase()).map((goods) => [goods.id, goods]))
+  const sourceGoods = options.goods ?? listGoods(getDatabase())
+  const byId = new Map(sourceGoods.map((goods) => [goods.id, goods]))
+  const loadImage = options.loadImage ?? defaultExportImageLoader
   const goods = request.goodsIds.map((id) => {
     const item = byId.get(id)
     if (!item) throw new Error('所选货品已被删除，请关闭弹窗后重新选择')
@@ -106,7 +145,7 @@ export async function prepareExportDocument(value: ExportRequest): Promise<{ doc
     for (const row of rows) {
       for (const [column, value] of row.entries()) {
         if (isImageField(request.fields[column]) && typeof value === 'string' && value) {
-          if (!images.has(value)) images.set(value, await imageData(value, decode))
+          if (!images.has(value)) images.set(value, await imageData(value, decode, loadImage))
           row[column] = images.get(value)!
         }
       }
@@ -166,14 +205,42 @@ async function saveFile(event: IpcMainInvokeEvent, name: string, extension: 'xls
   return { canceled: false, filePath: choice.filePath }
 }
 
-export function registerGoodsTransferHandlers(): void {
+export function createLocalGoodsImportTransfer(): GoodsImportTransfer {
+  return {
+    previewImport: (bytes) => parseImport(Buffer.from(bytes)),
+    confirmImport: (inputs: readonly GoodsInput[], baseline: string): Promise<ImportResult> =>
+      importGoodsBatch(inputs as unknown[], baseline)
+  }
+}
+
+export interface GoodsTransferHandlerOptions {
+  /** 生产环境传入 DataSourceManager；缺省保留纯本地行为供既有直接调用 */
+  manager?: DataSourceManager
+  loadImage?: ExportImageLoader
+}
+
+export function registerGoodsTransferHandlers(options: GoodsTransferHandlerOptions = {}): void {
+  const { manager } = options
+  const generationNow = () => manager?.getState().generation ?? 0
+
   protectedHandle(TRANSFER_CHANNELS.prepareExport, (event, request: ExportRequest) => result(async () => {
-    const prepared = await prepareExportDocument(request)
-    const token = remember(event.sender.id, { kind: 'export', document: prepared.document, html: prepared.html })
+    const state = manager?.getState()
+    const goods = manager ? await manager.list() : undefined
+    if (manager && (manager.getState().generation !== state!.generation || manager.getState().active !== state!.active)) {
+      throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新生成导出预览')
+    }
+    const prepared = await prepareExportDocument(request, {
+      goods,
+      ...(options.loadImage ? { loadImage: options.loadImage } : {})
+    })
+    if (manager && manager.getState().generation !== state!.generation) {
+      throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新生成导出预览')
+    }
+    const token = remember(event.sender.id, generationNow(), state?.active ?? 'local', { kind: 'export', document: prepared.document, html: prepared.html })
     return { token, html: prepared.html, goodsCount: prepared.goodsCount, rowCount: prepared.document.rows.length }
   }))
   protectedHandle(TRANSFER_CHANNELS.saveExport, (event, token: string, pdfOptions?: PdfExportOptions) => result(async () => {
-    const snapshot = recall(token, event.sender.id, 'export')
+    const snapshot = recall(token, event.sender.id, 'export', generationNow())
     if (snapshot.kind !== 'export') throw new Error('预览类型无效')
     const options = snapshot.document.format === 'pdf' ? normalizePdfOptions(pdfOptions) : undefined
     const saved = await saveFile(event, exportFileBaseName(snapshot.document.title), snapshot.document.format,
@@ -184,22 +251,30 @@ export function registerGoodsTransferHandlers(): void {
   }))
   protectedHandle(TRANSFER_CHANNELS.importTemplate, (event) => result(() => saveFile(event, '货品导入模板', 'xlsx', importTemplateWorkbook)))
   protectedHandle(TRANSFER_CHANNELS.previewImport, (event) => result(async () => {
+    if (manager) {
+      const state = manager.getState()
+      if (state.transitioning) throw new DataSourceError('DATA_SOURCE_BUSY', '正在切换数据源，请稍后重试')
+      if (!manager.supportsImport()) throw new DataSourceError('REMOTE_IMPORT_UNAVAILABLE', '远端 Excel 导入尚未开放，不会读取或写入本地目录')
+    }
     const parent = BrowserWindow.fromWebContents(event.sender)
     if (!parent) throw new Error('应用窗口已关闭')
     const choice = await dialog.showOpenDialog(parent, { title: '选择货品 Excel 文件', properties: ['openFile'], filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }] })
     if (choice.canceled || !choice.filePaths[0]) return null
     const path = choice.filePaths[0]
     if ((await stat(path)).size > 20 * 1024 * 1024) throw new Error('Excel 文件不能超过 20 MB')
-    const parsed = await parseImport(await readFile(path))
-    const token = parsed.preview.issues.length === 0 ? remember(event.sender.id, { kind: 'import', inputs: parsed.inputs, baseline: parsed.baseline }) : null
+    const bytes = await readFile(path)
+    const parsed: GoodsImportParseResult = manager ? await manager.previewImport(bytes) : await parseImport(bytes)
+    const token = parsed.preview.issues.length === 0 ? remember(event.sender.id, generationNow(), manager?.getState().active ?? 'local', { kind: 'import', inputs: parsed.inputs, baseline: parsed.baseline }) : null
     return { ...parsed.preview, fileName: basename(path), token }
   }))
   protectedHandle(TRANSFER_CHANNELS.confirmImport, (event, token: string) => result(async () => {
-    const snapshot = recall(token, event.sender.id, 'import')
+    const snapshot = recall(token, event.sender.id, 'import', generationNow())
     if (snapshot.kind !== 'import' || pendingImports.has(token)) throw new Error('该批次正在导入或已完成，请重新预览')
     pendingImports.add(token)
     try {
-      const imported = await importGoodsBatch(snapshot.inputs, snapshot.baseline)
+      const imported = manager
+        ? await manager.confirmImport(snapshot.inputs, snapshot.baseline)
+        : await importGoodsBatch(snapshot.inputs, snapshot.baseline)
       snapshots.delete(token)
       return imported
     } finally { pendingImports.delete(token) }

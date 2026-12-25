@@ -4,6 +4,8 @@ import type { GoodsTransferBridge } from '../../shared/goods-transfer'
 import type { AuthBridge } from '../../shared/auth'
 import type { SettingsBridge } from '../../shared/settings'
 import type { DataSourceBridge } from '../../shared/data-source'
+import type { RemoteBridge } from '../../shared/remote'
+import type { MigrationBridge } from '../../shared/migration'
 
 declare global {
   interface Window {
@@ -13,6 +15,8 @@ declare global {
     readonly authApi: AuthBridge
     readonly settingsApi: SettingsBridge
     readonly dataSourceApi: DataSourceBridge
+    readonly remoteApi: RemoteBridge
+    readonly migrationApi: MigrationBridge
   }
 }
 

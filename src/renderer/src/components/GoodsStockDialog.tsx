@@ -3,6 +3,8 @@ import { cartonsForStock, type Goods } from '../../../shared/goods'
 import { ColorSwatch, GoodsThumb } from './GoodsVisuals'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
+import { OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } from '../../../shared/goods'
+import { useSwitchGuard } from './switch-guard'
 
 interface GoodsStockDialogProps {
   goods: Goods
@@ -36,6 +38,7 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
     const color = goods.colors.find((item) => item.id === draft.id)
     return color === undefined || String(color.stock) !== draft.value
   })
+  useSwitchGuard(dirty ? `货品「${goods.articleNumber}」的库存弹窗有未保存的修改` : null)
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -119,8 +122,13 @@ export function GoodsStockDialog({ goods, onClose, onSaved }: GoodsStockDialogPr
         setError(result.message)
       }
     } catch (cause) {
-      console.error('Failed to update stock:', cause)
-      setError('保存失败，请重试')
+      if (isOutcomeUnknownError(cause)) {
+        console.warn('Remote stock update outcome is unknown; keeping draft for review')
+        setError(OUTCOME_UNKNOWN_MESSAGE)
+      } else {
+        console.error('Failed to save stock:', cause)
+        setError('保存失败，请重试')
+      }
     } finally {
       savingRef.current = false
       setSaving(false)

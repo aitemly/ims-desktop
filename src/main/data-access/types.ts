@@ -11,6 +11,8 @@ export interface DataAccessContext {
   readonly source: DataSource
   readonly generation: number
   readonly undoContextId: string
+  /** 切换进入 draining 时取消旧世代读请求的 AbortSignal；写请求不得使用它中止已发出的 HTTP 写 */
+  readonly signal?: AbortSignal
 }
 
 /**

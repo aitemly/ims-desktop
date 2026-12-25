@@ -4,7 +4,12 @@ import { GOODS_CHANNELS, type GoodsBridge } from '../shared/goods'
 import type { RuntimeBridge } from '../shared/runtime'
 import { TRANSFER_CHANNELS, type GoodsTransferBridge } from '../shared/goods-transfer'
 import { SETTINGS_CHANNELS, type AppSettings, type SettingsBridge } from '../shared/settings'
-import { DATA_SOURCE_CHANNELS, type DataSourceBridge, type DataSourceState } from '../shared/data-source'
+import {
+  DATA_SOURCE_CHANNELS, type DataSourceBridge, type DataSourceState,
+  type SwitchPrecheckReply, type SwitchPrecheckRequest
+} from '../shared/data-source'
+import { REMOTE_CHANNELS, type RemoteBridge, type RemoteConnectionState } from '../shared/remote'
+import { MIGRATION_CHANNELS, type MigrationBridge, type MigrationState } from '../shared/migration'
 
 const runtime: RuntimeBridge = {
   versions: {
@@ -72,6 +77,45 @@ const dataSourceApi: DataSourceBridge = {
     const wrapped = (_event: unknown, state: DataSourceState) => listener(state)
     ipcRenderer.on(DATA_SOURCE_CHANNELS.changed, wrapped)
     return () => ipcRenderer.removeListener(DATA_SOURCE_CHANNELS.changed, wrapped)
-  }
+  },
+  acknowledgeUnknownOutcomes: () => ipcRenderer.invoke(DATA_SOURCE_CHANNELS.acknowledgeUnknown),
+  onSwitchPrecheck: (listener) => {
+    const wrapped = (_event: unknown, request: SwitchPrecheckRequest) => listener(request)
+    ipcRenderer.on(DATA_SOURCE_CHANNELS.precheck, wrapped)
+    return () => ipcRenderer.removeListener(DATA_SOURCE_CHANNELS.precheck, wrapped)
+  },
+  replySwitchPrecheck: (reply: SwitchPrecheckReply) => ipcRenderer.invoke(DATA_SOURCE_CHANNELS.precheckReply, reply)
 }
 contextBridge.exposeInMainWorld('dataSourceApi', dataSourceApi)
+
+// 追加在现有 6 个 key 之后；远端 Token 只在主进程使用，不经此 Bridge 暴露。
+const remoteApi: RemoteBridge = {
+  getState: () => ipcRenderer.invoke(REMOTE_CHANNELS.getState),
+  configure: (input) => ipcRenderer.invoke(REMOTE_CHANNELS.configure, input),
+  check: () => ipcRenderer.invoke(REMOTE_CHANNELS.check),
+  login: (input) => ipcRenderer.invoke(REMOTE_CHANNELS.login, input),
+  logout: () => ipcRenderer.invoke(REMOTE_CHANNELS.logout),
+  updateCredentials: (input) => ipcRenderer.invoke(REMOTE_CHANNELS.updateCredentials, input),
+  onChanged: (listener) => {
+    const wrapped = (_event: unknown, state: RemoteConnectionState) => listener(state)
+    ipcRenderer.on(REMOTE_CHANNELS.stateChanged, wrapped)
+    return () => ipcRenderer.removeListener(REMOTE_CHANNELS.stateChanged, wrapped)
+  }
+}
+contextBridge.exposeInMainWorld('remoteApi', remoteApi)
+
+// 追加在末尾，保持既有 Bridge key 顺序不变；迁移指针与进度不含远端 Token
+const migrationApi: MigrationBridge = {
+  getState: () => ipcRenderer.invoke(MIGRATION_CHANNELS.getState),
+  precheck: () => ipcRenderer.invoke(MIGRATION_CHANNELS.precheck),
+  start: () => ipcRenderer.invoke(MIGRATION_CHANNELS.start),
+  cancel: () => ipcRenderer.invoke(MIGRATION_CHANNELS.cancel),
+  reconcile: () => ipcRenderer.invoke(MIGRATION_CHANNELS.reconcile),
+  abandonBatch: (batchId) => ipcRenderer.invoke(MIGRATION_CHANNELS.abandonBatch, batchId),
+  onChanged: (listener) => {
+    const wrapped = (_event: unknown, state: MigrationState) => listener(state)
+    ipcRenderer.on(MIGRATION_CHANNELS.changed, wrapped)
+    return () => ipcRenderer.removeListener(MIGRATION_CHANNELS.changed, wrapped)
+  }
+}
+contextBridge.exposeInMainWorld('migrationApi', migrationApi)

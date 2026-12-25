@@ -1,7 +1,25 @@
 import { randomUUID } from 'node:crypto'
-import { isDataSource, type DataSource, type DataSourceState } from '../../shared/data-source'
+import {
+  formatPrecheckBlockers,
+  isDataSource,
+  type DataSource,
+  type DataSourcePhase,
+  type DataSourceState,
+  type SwitchPrecheckOutcome,
+  type SwitchPrecheckRequest
+} from '../../shared/data-source'
+import { isOutcomeUnknownError, type GoodsInput } from '../../shared/goods'
+import type { ImportResult } from '../../shared/goods-transfer'
 import type { DataAccessContext, GoodsDataAccess, GoodsDataDispatcher, MaybePromise } from '../data-access/types'
+import type { GoodsImportParseResult } from '../goods-import'
+import { DEFAULT_PRECHECK_TIMEOUT_MS } from './precheck'
 import { DataSourceError } from './errors'
+
+/** 活动数据源的导入能力；未实现导入的数据源绝不回退到本地导入 */
+export interface GoodsImportTransfer {
+  previewImport(bytes: Uint8Array): Promise<GoodsImportParseResult>
+  confirmImport(inputs: readonly GoodsInput[], baseline: string): Promise<ImportResult>
+}
 
 function isThenable<T>(value: MaybePromise<T>): value is Promise<T> {
   return typeof (value as { then?: unknown } | null)?.then === 'function'
@@ -20,11 +38,21 @@ export interface DataSourceManagerOptions {
   local: GoodsDataAccess
   /** 未提供时远端不可切换；生产环境在真实远端数据访问就绪前保持未提供 */
   remote?: GoodsDataAccess
+  /** 导入预览/确认按活动源分发；未提供的目标源导入显式失败，不写本地 */
+  transfer?: Partial<Record<DataSource, GoodsImportTransfer>>
   persistence: DataSourcePersistence
   /** 每个新工作区生成新的撤销上下文 ID */
   createUndoContextId?: () => string
   /** 等待在途写入的上限；超时取消本次切换而不取消写本身 */
   drainTimeoutMs?: number
+  /** 多窗口切换预检查；未提供时不等待窗口回复（供纯后端单测或直接后端调用） */
+  precheck?: (request: SwitchPrecheckRequest) => Promise<SwitchPrecheckOutcome>
+  /** 预检查回调自身兜底超时（正常路径由预检查协调器按 precheckTimeoutMs 先超时清理） */
+  precheckTimeoutMs?: number
+  /** draining 后、持久化前的最终目标验证（如 local→remote 再查 /auth/session） */
+  validateTarget?: (target: DataSource) => Promise<void>
+  /** 外部协调器（如首次迁移）的切换阻塞原因；返回 null 表示允许切换 */
+  switchBlocker?: () => string | null
 }
 
 type DataSourceListener = (state: DataSourceState) => void
@@ -43,19 +71,32 @@ export class DataSourceManager implements GoodsDataDispatcher {
   private activeSource: DataSource = 'local'
   private generation = 0
   private transitioning = false
+  private phase: DataSourcePhase = 'idle'
   private undoContextId: string
+  private readController = new AbortController()
+  private unknownOutcomeCount = 0
   private readonly backends: Record<DataSource, GoodsDataAccess | undefined>
+  private readonly transfers: Partial<Record<DataSource, GoodsImportTransfer>>
   private readonly inFlightWrites = new Set<Promise<unknown>>()
   private readonly listeners = new Set<DataSourceListener>()
   private readonly persistence: DataSourcePersistence
   private readonly createUndoContextId: () => string
   private readonly drainTimeoutMs: number
+  private readonly precheck?: (request: SwitchPrecheckRequest) => Promise<SwitchPrecheckOutcome>
+  private readonly precheckTimeoutMs: number
+  private readonly validateTarget?: (target: DataSource) => Promise<void>
+  private readonly switchBlocker?: () => string | null
 
   private constructor(options: DataSourceManagerOptions) {
     this.backends = { local: options.local, remote: options.remote }
+    this.transfers = { ...options.transfer }
     this.persistence = options.persistence
     this.createUndoContextId = options.createUndoContextId ?? randomUUID
     this.drainTimeoutMs = options.drainTimeoutMs ?? 30_000
+    this.precheck = options.precheck
+    this.precheckTimeoutMs = options.precheckTimeoutMs ?? DEFAULT_PRECHECK_TIMEOUT_MS + 250
+    this.validateTarget = options.validateTarget
+    this.switchBlocker = options.switchBlocker
     this.undoContextId = this.createUndoContextId()
   }
 
@@ -67,9 +108,10 @@ export class DataSourceManager implements GoodsDataDispatcher {
     } catch (error) {
       console.warn('Failed to read the persisted data source; starting with local:', error)
     }
-    // 持久化为远端但没有远端后端：本次以本地运行，但不改写存储值，
-    // 远端接入后仍能按用户上次的选择恢复。
-    if (isDataSource(persisted) && manager.backends[persisted]) manager.activeSource = persisted
+    // 持久化为远端时始终保持远端，即使当前没有远端后端：业务请求会以
+    // REMOTE_DATA_UNAVAILABLE 失败，由界面显示远端未连接并提供显式切回本地，
+    // 绝不静默改用本地数据。存储值也不被改写。
+    if (isDataSource(persisted)) manager.activeSource = persisted
     return manager
   }
 
@@ -78,8 +120,10 @@ export class DataSourceManager implements GoodsDataDispatcher {
       active: this.activeSource,
       generation: this.generation,
       transitioning: this.transitioning,
+      phase: this.phase,
       availableSources: { local: this.backends.local !== undefined, remote: this.backends.remote !== undefined },
-      undoContextId: this.undoContextId
+      undoContextId: this.undoContextId,
+      unknownOutcomeCount: this.unknownOutcomeCount
     }
   }
 
@@ -98,14 +142,42 @@ export class DataSourceManager implements GoodsDataDispatcher {
     }
     // 同值切换是幂等操作：不写持久化、不增加世代、不广播。
     if (target === this.activeSource) return this.getState()
+    const switchBlockReason = this.switchBlocker?.()
+    if (switchBlockReason) {
+      throw new DataSourceError('DATA_SOURCE_BUSY', switchBlockReason)
+    }
 
     this.transitioning = true
+    this.phase = 'checking'
     this.publish()
     try {
+      // 1. 多窗口预检查：未保存表单、库存、导入导出或设置脏输入会阻止切换且不丢弃用户内容
+      if (this.precheck) {
+        const outcome = await this.runPrecheck({ switchRequestId: randomUUID(), target })
+        if (!outcome.ok && outcome.reason === 'timeout') {
+          throw new DataSourceError('DATA_SOURCE_PRECHECK_TIMEOUT', '窗口状态检查超时，已取消切换，请重试')
+        }
+        if (!outcome.ok) {
+          throw new DataSourceError('DATA_SOURCE_BUSY', formatPrecheckBlockers(outcome.blockers))
+        }
+      }
+
+      // 2. 进入 draining：主动取消旧世代读请求，等待在途写租约结束
+      this.phase = 'draining'
+      this.publish()
+      this.readController.abort()
+      this.readController = new AbortController()
       await this.drainWrites()
+
+      // 3. 目标后端可用性与最终验证（例如切换前再次确认远端会话未在预检查期间失效）
       if (!this.backends[target]) {
         throw new DataSourceError('REMOTE_DATA_UNAVAILABLE', '远端数据暂未开放')
       }
+      if (this.validateTarget) await this.validateTarget(target)
+
+      // 4. 持久化目标成功后再提交内存状态
+      this.phase = 'committing'
+      this.publish()
       try {
         // 先落盘再提交内存状态：持久化失败时活动源、世代和撤销上下文都不变。
         await this.persistence.saveActive(target)
@@ -117,9 +189,29 @@ export class DataSourceManager implements GoodsDataDispatcher {
       this.undoContextId = this.createUndoContextId()
     } finally {
       this.transitioning = false
+      this.phase = 'idle'
       this.publish()
     }
     return this.getState()
+  }
+
+  /** 清除用户已核对的“写入结果未知”计数，不重发任何请求 */
+  acknowledgeUnknownOutcomes(): DataSourceState {
+    if (this.unknownOutcomeCount !== 0) {
+      this.unknownOutcomeCount = 0
+      this.publish()
+    }
+    return this.getState()
+  }
+
+  /** 远端会话失效（401）：保持 active 不变，取消远端在途读并推进世代使旧工作区状态作废 */
+  handleRemoteSessionInvalidated(): void {
+    if (this.activeSource !== 'remote') return
+    this.readController.abort()
+    this.readController = new AbortController()
+    this.generation += 1
+    this.undoContextId = this.createUndoContextId()
+    this.publish()
   }
 
   // 业务操作：切换期间同步抛出 DATA_SOURCE_BUSY；同步后端的结果与抛错保持原样，不额外包 Promise。
@@ -133,6 +225,27 @@ export class DataSourceManager implements GoodsDataDispatcher {
   removeMany(ids: unknown) { return this.write((access, context) => access.removeMany(context, ids)) }
   undo() { return this.write((access, context) => access.undo(context)) }
 
+  /** 当前活动源是否具备可用的导入能力；切换期间返回 false */
+  supportsImport(): boolean {
+    return !this.transitioning && this.transfers[this.activeSource] !== undefined
+  }
+
+  previewImport(bytes: Uint8Array) {
+    return this.read((_access, context) => {
+      const transfer = this.transfers[context.source]
+      if (!transfer) throw new DataSourceError('REMOTE_IMPORT_UNAVAILABLE', '远端 Excel 导入尚未开放，不会写入本地目录')
+      return transfer.previewImport(bytes)
+    })
+  }
+
+  confirmImport(inputs: readonly GoodsInput[], baseline: string) {
+    return this.write((_access, context) => {
+      const transfer = this.transfers[context.source]
+      if (!transfer) throw new DataSourceError('REMOTE_IMPORT_UNAVAILABLE', '远端 Excel 导入尚未开放，不会写入本地目录')
+      return transfer.confirmImport(inputs, baseline)
+    })
+  }
+
   private read<T>(run: (access: GoodsDataAccess, context: DataAccessContext) => MaybePromise<T>): MaybePromise<T> {
     const { access, context } = this.capture()
     const result = run(access, context)
@@ -141,11 +254,18 @@ export class DataSourceManager implements GoodsDataDispatcher {
   }
 
   private async settleRead<T>(context: DataAccessContext, pending: Promise<T>): Promise<T> {
-    const result = await pending
-    if (context.generation !== this.generation) {
-      throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新加载')
+    try {
+      const result = await pending
+      if (context.generation !== this.generation || context.signal?.aborted) {
+        throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新加载')
+      }
+      return result
+    } catch (error) {
+      if (context.signal?.aborted || context.generation !== this.generation) {
+        throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新加载', { cause: error })
+      }
+      throw error
     }
-    return result
   }
 
   private write<T>(run: (access: GoodsDataAccess, context: DataAccessContext) => MaybePromise<T>): MaybePromise<T> {
@@ -155,7 +275,16 @@ export class DataSourceManager implements GoodsDataDispatcher {
     if (!isThenable(result)) return result
     // 写入租约必须同步登记，切换屏障才不会漏掉它；
     // 后端与上下文在登记前就已捕获，写入因此一定落在原数据源上。
-    const tracked: Promise<T> = result.finally(() => { this.inFlightWrites.delete(tracked) })
+    // 写入绝不主动 abort；仅把 OUTCOME_UNKNOWN 计入警告计数供界面提示核对。
+    const tracked: Promise<T> = result
+      .catch((error: unknown) => {
+        if (isOutcomeUnknownError(error)) {
+          this.unknownOutcomeCount += 1
+          this.publish()
+        }
+        throw error
+      })
+      .finally(() => { this.inFlightWrites.delete(tracked) })
     this.inFlightWrites.add(tracked)
     return tracked
   }
@@ -170,7 +299,24 @@ export class DataSourceManager implements GoodsDataDispatcher {
     if (!access) {
       throw new DataSourceError('REMOTE_DATA_UNAVAILABLE', '远端数据暂未开放')
     }
-    return { access, context: { source, generation: this.generation, undoContextId: this.undoContextId } }
+    return {
+      access,
+      context: { source, generation: this.generation, undoContextId: this.undoContextId, signal: this.readController.signal }
+    }
+  }
+
+  private async runPrecheck(request: SwitchPrecheckRequest): Promise<SwitchPrecheckOutcome> {
+    if (!this.precheck) return { ok: true }
+    let timer: ReturnType<typeof setTimeout> | null = null
+    try {
+      const timeout = new Promise<SwitchPrecheckOutcome>((resolve) => {
+        timer = setTimeout(() => resolve({ ok: false, reason: 'timeout' }), this.precheckTimeoutMs)
+        timer.unref?.()
+      })
+      return await Promise.race([this.precheck(request), timeout])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
   }
 
   private drainWrites(): Promise<void> {

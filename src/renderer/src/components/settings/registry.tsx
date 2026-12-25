@@ -3,6 +3,8 @@ import type { AuthState } from '../../../../shared/auth'
 import type { AppSettings } from '../../../../shared/settings'
 import type { IconName } from '../Icon'
 import { AccountLoginSection } from './AccountLoginSection'
+import { RemoteConnectionPanel } from '../remote/RemoteConnectionPanel'
+import { MigrationPanel } from '../remote/MigrationPanel'
 
 export interface SettingsSectionContext {
   settings: AppSettings
@@ -19,6 +21,15 @@ export interface SettingsSection {
   Component: ComponentType
 }
 
+function RemoteSettingsSection() {
+  return (
+    <>
+      <RemoteConnectionPanel variant="settings" />
+      <MigrationPanel />
+    </>
+  )
+}
+
 /** 前端扩展点：新增区块只需在此数组注册，抽屉与导航无需修改。 */
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
@@ -28,5 +39,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: 'settings',
     order: 100,
     Component: AccountLoginSection
+  },
+  {
+    id: 'remote',
+    title: '数据与远端服务',
+    description: '配置远端服务、管理远端登录并执行本地到远端的首次迁移；首次迁移后两端数据独立。',
+    icon: 'box',
+    order: 200,
+    Component: RemoteSettingsSection
   }
 ]

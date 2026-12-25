@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_DISPLAY_NAME } from '../../shared/app-info'
-import type { Goods, GoodsPage, GoodsSort } from '../../shared/goods'
+import { isDataSourceTransitionReadError } from '../../shared/data-source'
+import { OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError, type Goods, type GoodsPage, type GoodsSort } from '../../shared/goods'
 import { importSummaryText } from '../../shared/goods-transfer'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { DataSourceSwitcher } from './components/DataSourceSwitcher'
@@ -17,6 +18,10 @@ import { useOverlayScrollbar } from './components/useOverlayScrollbar'
 import { AuthGate, useAuthState } from './components/AuthGate'
 import { SettingsProvider, useSettingsPanel } from './components/settings/SettingsProvider'
 import { SettingsDrawer } from './components/settings/SettingsDrawer'
+import { RemoteProvider } from './components/remote/RemoteProvider'
+import { WorkspaceGate } from './components/remote/WorkspaceGate'
+import { SwitchGuardProvider, useSwitchGuard } from './components/switch-guard'
+import { useDataSourceState } from './components/use-data-source-state'
 
 type ViewMode = 'table' | 'grid'
 type Editing = { goods: Goods | null } | null
@@ -53,6 +58,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
   const [transfer, setTransfer] = useState<'import' | 'export' | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Goods[] | null>(null)
   const [deleting, setDeleting] = useState(false)
+  useSwitchGuard(pendingDelete ? '删除确认窗口尚未关闭，请先确认或取消删除' : null)
   const [selectedCount, setSelectedCount] = useState(0)
   const deletingRef = useRef(false)
   const toastCounterRef = useRef(0)
@@ -97,6 +103,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
 
   useEffect(() => {
     let cancelled = false
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
     void window.goodsApi.listPage({
       page: query.page,
       pageSize: query.viewMode === 'grid' ? GRID_PAGE_SIZE : query.pageSize,
@@ -117,10 +124,17 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
       if (servedQuery !== query) setQuery(servedQuery)
     }).catch((cause: unknown) => {
       if (cancelled) return
+      if (isDataSourceTransitionReadError(cause)) {
+        // 切换屏障/读取消属于预期生命周期：切换落定后自动重取，不闪假错误横幅或错误日志
+        retryTimer = setTimeout(() => {
+          if (!cancelled) setQuery((current) => ({ ...current }))
+        }, 200)
+        return
+      }
       console.error('Failed to load goods:', cause)
       setFailure({ query, message: query.viewMode === 'grid' && query.page > 1 ? '加载更多货品失败' : '加载货品失败' })
     })
-    return () => { cancelled = true }
+    return () => { cancelled = true; if (retryTimer) clearTimeout(retryTimer) }
   }, [query])
 
   useEffect(() => {
@@ -201,8 +215,13 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
         showToast(result.message, false)
       }
     } catch (cause) {
-      console.error('Failed to undo:', cause)
-      showToast('撤销失败，请重试', false)
+      if (isOutcomeUnknownError(cause)) {
+        console.warn('Remote undo outcome is unknown; asking user to review before retry')
+        showToast(OUTCOME_UNKNOWN_MESSAGE, false)
+      } else {
+        console.error('Failed to undo:', cause)
+        showToast('撤销失败，请重试', false)
+      }
     }
   }, [reload])
 
@@ -286,8 +305,13 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
       reload()
       showToast(`已删除${label}`, true)
     } catch (cause) {
-      console.error('Failed to delete goods:', cause)
-      setMutationError('删除货品失败')
+      if (isOutcomeUnknownError(cause)) {
+        console.warn('Remote delete outcome is unknown; asking user to review before retry')
+        setMutationError(OUTCOME_UNKNOWN_MESSAGE)
+      } else {
+        console.error('Failed to delete goods:', cause)
+        setMutationError('删除货品失败')
+      }
     } finally {
       deletingRef.current = false
       setDeleting(false)
@@ -465,10 +489,11 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
             </article>
           </section>
 
+          <UnknownOutcomeBanner />
           {error && (
             <p className="banner-error" role="alert">
               <Icon name="alert" />{error}
-              <button type="button" className="link-button" onClick={retry}>{logoutError ? '重新登录' : '重试'}</button>
+              <button type="button" className="link-button" onClick={retry}>{logoutError ? '重新登录' : isOutcomeUnknownError({ message: error }) ? '刷新核对' : '重试'}</button>
             </p>
           )}
 
@@ -620,12 +645,36 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
   )
 }
 
+function UnknownOutcomeBanner() {
+  const { state } = useDataSourceState()
+  const count = state?.unknownOutcomeCount ?? 0
+  if (count === 0) return null
+  return (
+    <p className="banner-error outcome-unknown-banner" role="status">
+      <Icon name="alert" />有 {count} 笔远端写入结果未确认，请恢复连接并刷新列表核对，确认前请勿重复提交。
+      <button type="button" className="link-button" onClick={() => { void window.dataSourceApi.acknowledgeUnknownOutcomes?.() }}>已核对</button>
+    </p>
+  )
+}
+
 function GoodsWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
   return <SettingsProvider><GoodsWorkspaceContent onLogout={onLogout} /></SettingsProvider>
 }
 
 function App() {
-  return <AuthGate>{(onLogout) => <GoodsWorkspace onLogout={onLogout} />}</AuthGate>
+  return (
+    <SwitchGuardProvider>
+      <AuthGate>
+        {(onLogout) => (
+          <RemoteProvider>
+            <WorkspaceGate onLogout={onLogout}>
+              <GoodsWorkspace onLogout={onLogout} />
+            </WorkspaceGate>
+          </RemoteProvider>
+        )}
+      </AuthGate>
+    </SwitchGuardProvider>
+  )
 }
 
 export default App

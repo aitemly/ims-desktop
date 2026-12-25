@@ -102,14 +102,15 @@ before(async () => {
   const { createAppMetadataDataSourcePersistence } = await server.ssrLoadModule('/src/main/data-source/store.ts')
   const { registerDataSourceHandlers } = await server.ssrLoadModule('/src/main/data-source/ipc.ts')
   // 与生产一致：只注入本地数据访问，远端后端保持未提供
+  const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
   const dataSourceManager = await DataSourceManager.create({
     local: goodsModule.createLocalGoodsDataAccess(),
+    transfer: { local: transferModule.createLocalGoodsImportTransfer() },
     persistence: createAppMetadataDataSourcePersistence()
   })
   goodsModule.registerGoodsHandlers(dataSourceManager)
   registerDataSourceHandlers(dataSourceManager)
-  const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
-  transferModule.registerGoodsTransferHandlers()
+  transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager })
   await server.ssrLoadModule('/src/preload/index.ts')
   ;({ createColorDraft } = await server.ssrLoadModule('/src/renderer/src/components/goods-drafts.ts'))
   ;({ GoodsForm } = await server.ssrLoadModule('/src/renderer/src/components/GoodsForm.tsx'))
@@ -341,7 +342,7 @@ test('version 5 color image migration keeps existing colors and defaults the new
 test('every goods, transfer and data source IPC channel rejects unauthenticated callers while login is enabled', async () => {
   const channels = [...handlers.keys()].filter((name) =>
     name.startsWith('goods:') || name.startsWith('goods-transfer:') || name.startsWith('dataSource:'))
-  assert.equal(channels.length, 16)
+  assert.equal(channels.length, 17)
   const sender = new FakeSender(2)
   const event = { sender }
   // 默认免登录：任何窗口都能调用
@@ -412,6 +413,73 @@ test('image protocol requires a session once password login is enabled', async (
     if (state.loginEnabled && !state.signedIn) {
       await handlers.get('auth:login')(testEvent, { username: 'admin', password: UI_PASSWORD })
     }
+  }
+})
+
+test('image protocol routes by host without cross-source fallback and guards remote URLs', async () => {
+  const images = await server.ssrLoadModule('/src/main/goods-images.ts')
+  const localFile = '00000000-0000-4000-8000-0000000000aa.png'
+  const missingLocal = '00000000-0000-4000-8000-0000000000bb.png'
+  const remoteId = '22222222-2222-4222-8222-222222222222'
+  await mkdir(join(directory, 'goods-images'), { recursive: true })
+  await writeFile(join(directory, 'goods-images', localFile), 'pure-local-bytes')
+
+  const remoteRequests = []
+  images.handleGoodsImageProtocol({
+    resolveRemoteImage: async (imageId) => {
+      remoteRequests.push(imageId)
+      if (imageId !== remoteId) return new Response(null, { status: 404 })
+      return new Response('private-remote-bytes', { status: 200, headers: { 'Content-Type': 'image/png' } })
+    }
+  })
+  const handler = () => imageHandlers.get('ims-image')
+  const originalFetchImage = globalThis.__imsGoodsTest.fetchImage
+  globalThis.__imsGoodsTest.fetchImage = async (url) => {
+    try { return await originalFetchImage(url) } catch { return new Response(null, { status: 404 }) }
+  }
+  try {
+    // local host 只读本地文件；远端解析器已配置也不会被调用
+    assert.equal(await (await handler()({ url: images.goodsImageUrl(localFile) })).text(), 'pure-local-bytes')
+    assert.equal((await handler()({ url: `ims-image://local/${missingLocal}` })).status, 404)
+    assert.equal(remoteRequests.length, 0)
+
+    // remote host 只走远端解析器，绝不回退本地同名文件
+    const remoteResponse = await handler()({ url: `ims-image://remote/${remoteId}` })
+    assert.equal(remoteResponse.status, 200)
+    assert.equal(await remoteResponse.text(), 'private-remote-bytes')
+    assert.deepEqual(remoteRequests, [remoteId])
+
+    // 畸形/越界地址直接 404，不进入远端解析器
+    assert.equal((await handler()({ url: 'ims-image://remote/not-a-uuid' })).status, 404)
+    assert.equal((await handler()({ url: `ims-image://remote/${remoteId}.png` })).status, 404)
+    assert.equal((await handler()({ url: `ims-image://remote/${remoteId}?download=1` })).status, 404)
+    assert.equal((await handler()({ url: `ims-image://other/${remoteId}` })).status, 404)
+    assert.equal((await handler()({ url: `ims-image://local:8080/${localFile}` })).status, 404)
+    assert.equal(remoteRequests.length, 1)
+
+    // 未配置远端解析器时返回 503，绝不读本地文件
+    images.handleGoodsImageProtocol()
+    assert.equal((await handler()({ url: `ims-image://remote/${remoteId}` })).status, 503)
+
+    // 本地登录锁同样保护远端图片
+    images.handleGoodsImageProtocol({ resolveRemoteImage: async () => new Response('ok') })
+    await setLoginEnabled(true)
+    handlers.get('auth:logout')(testEvent)
+    assert.equal((await handler()({ url: `ims-image://remote/${remoteId}` })).status, 401)
+    await handlers.get('auth:login')(testEvent, { username: 'admin', password: UI_PASSWORD })
+    assert.equal((await handler()({ url: `ims-image://remote/${remoteId}` })).status, 200)
+
+    // 本地文件名与内容比较函数拒绝解释远端 URL
+    assert.throws(() => images.goodsImageFileName(`ims-image://remote/${remoteId}`), /图片地址无效/)
+    assert.equal(images.unchangedGoodsImage({ kind: 'replace', extension: 'png', data: new TextEncoder().encode('x') }, `ims-image://remote/${remoteId}`), false)
+  } finally {
+    globalThis.__imsGoodsTest.fetchImage = originalFetchImage
+    await setLoginEnabled(false)
+    const state = handlers.get('auth:get-state')(testEvent)
+    if (state.loginEnabled && !state.signedIn) {
+      await handlers.get('auth:login')(testEvent, { username: 'admin', password: UI_PASSWORD })
+    }
+    images.handleGoodsImageProtocol()
   }
 })
 
@@ -801,10 +869,10 @@ test('preload and IPC expose the goods API and mutation results', async () => {
     'auth:get-state', 'auth:login', 'auth:logout', 'auth:set-credentials', 'auth:disable-login',
     'settings:get', 'settings:update',
     'goods:list', 'goods:list-page', 'goods:list-carton-sizes', 'goods:create', 'goods:update', 'goods:update-stock', 'goods:remove', 'goods:remove-many', 'goods:undo',
-    'dataSource:get-state', 'dataSource:switch',
+    'dataSource:get-state', 'dataSource:switch', 'dataSource:acknowledge-unknown',
     'goods-transfer:prepare-export', 'goods-transfer:save-export', 'goods-transfer:import-template', 'goods-transfer:preview-import', 'goods-transfer:confirm-import'
   ])
-  assert.deepEqual([...exposed.keys()], ['runtime', 'authApi', 'goodsApi', 'goodsTransferApi', 'settingsApi', 'dataSourceApi'])
+  assert.deepEqual([...exposed.keys()], ['runtime', 'authApi', 'goodsApi', 'goodsTransferApi', 'settingsApi', 'dataSourceApi', 'remoteApi', 'migrationApi'])
   const api = exposed.get('goodsApi')
   const created = await api.create(input('BRIDGE'))
   assert.equal(created.ok, true)
