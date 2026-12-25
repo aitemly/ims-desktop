@@ -4,6 +4,7 @@ import type { AppSettings } from '../../../../shared/settings'
 import type { IconName } from '../Icon'
 import { AccountLoginSection } from './AccountLoginSection'
 import { RemoteConnectionPanel } from '../remote/RemoteConnectionPanel'
+import { MigrationPanel } from '../remote/MigrationPanel'
 
 export interface SettingsSectionContext {
   settings: AppSettings
@@ -21,7 +22,12 @@ export interface SettingsSection {
 }
 
 function RemoteSettingsSection() {
-  return <RemoteConnectionPanel variant="settings" />
+  return (
+    <>
+      <RemoteConnectionPanel variant="settings" />
+      <MigrationPanel />
+    </>
+  )
 }
 
 /** 前端扩展点：新增区块只需在此数组注册，抽屉与导航无需修改。 */
@@ -37,7 +43,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
     id: 'remote',
     title: '数据与远端服务',
-    description: '配置远端服务并管理远端登录。远端业务数据能力开放前不会启用远端切换。',
+    description: '配置远端服务、管理远端登录并执行本地到远端的首次迁移；首次迁移后两端数据独立。',
     icon: 'box',
     order: 200,
     Component: RemoteSettingsSection

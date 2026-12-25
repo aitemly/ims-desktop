@@ -9,6 +9,7 @@ import {
   type SwitchPrecheckReply, type SwitchPrecheckRequest
 } from '../shared/data-source'
 import { REMOTE_CHANNELS, type RemoteBridge, type RemoteConnectionState } from '../shared/remote'
+import { MIGRATION_CHANNELS, type MigrationBridge, type MigrationState } from '../shared/migration'
 
 const runtime: RuntimeBridge = {
   versions: {
@@ -102,3 +103,19 @@ const remoteApi: RemoteBridge = {
   }
 }
 contextBridge.exposeInMainWorld('remoteApi', remoteApi)
+
+// 追加在末尾，保持既有 Bridge key 顺序不变；迁移指针与进度不含远端 Token
+const migrationApi: MigrationBridge = {
+  getState: () => ipcRenderer.invoke(MIGRATION_CHANNELS.getState),
+  precheck: () => ipcRenderer.invoke(MIGRATION_CHANNELS.precheck),
+  start: () => ipcRenderer.invoke(MIGRATION_CHANNELS.start),
+  cancel: () => ipcRenderer.invoke(MIGRATION_CHANNELS.cancel),
+  reconcile: () => ipcRenderer.invoke(MIGRATION_CHANNELS.reconcile),
+  abandonBatch: (batchId) => ipcRenderer.invoke(MIGRATION_CHANNELS.abandonBatch, batchId),
+  onChanged: (listener) => {
+    const wrapped = (_event: unknown, state: MigrationState) => listener(state)
+    ipcRenderer.on(MIGRATION_CHANNELS.changed, wrapped)
+    return () => ipcRenderer.removeListener(MIGRATION_CHANNELS.changed, wrapped)
+  }
+}
+contextBridge.exposeInMainWorld('migrationApi', migrationApi)

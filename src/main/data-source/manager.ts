@@ -51,6 +51,8 @@ export interface DataSourceManagerOptions {
   precheckTimeoutMs?: number
   /** draining 后、持久化前的最终目标验证（如 local→remote 再查 /auth/session） */
   validateTarget?: (target: DataSource) => Promise<void>
+  /** 外部协调器（如首次迁移）的切换阻塞原因；返回 null 表示允许切换 */
+  switchBlocker?: () => string | null
 }
 
 type DataSourceListener = (state: DataSourceState) => void
@@ -83,6 +85,7 @@ export class DataSourceManager implements GoodsDataDispatcher {
   private readonly precheck?: (request: SwitchPrecheckRequest) => Promise<SwitchPrecheckOutcome>
   private readonly precheckTimeoutMs: number
   private readonly validateTarget?: (target: DataSource) => Promise<void>
+  private readonly switchBlocker?: () => string | null
 
   private constructor(options: DataSourceManagerOptions) {
     this.backends = { local: options.local, remote: options.remote }
@@ -93,6 +96,7 @@ export class DataSourceManager implements GoodsDataDispatcher {
     this.precheck = options.precheck
     this.precheckTimeoutMs = options.precheckTimeoutMs ?? DEFAULT_PRECHECK_TIMEOUT_MS + 250
     this.validateTarget = options.validateTarget
+    this.switchBlocker = options.switchBlocker
     this.undoContextId = this.createUndoContextId()
   }
 
@@ -138,6 +142,10 @@ export class DataSourceManager implements GoodsDataDispatcher {
     }
     // 同值切换是幂等操作：不写持久化、不增加世代、不广播。
     if (target === this.activeSource) return this.getState()
+    const switchBlockReason = this.switchBlocker?.()
+    if (switchBlockReason) {
+      throw new DataSourceError('DATA_SOURCE_BUSY', switchBlockReason)
+    }
 
     this.transitioning = true
     this.phase = 'checking'

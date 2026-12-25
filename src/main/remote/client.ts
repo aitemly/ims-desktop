@@ -33,10 +33,16 @@ export interface RemoteRequestOptions {
   readonly body?: unknown
   /** multipart 请求体；不能与 JSON body 同时提供，Content-Type 由 fetch 自动生成边界 */
   readonly form?: FormData
+  /** 原始二进制/NDJSON 请求体（迁移端点专用）；不能与 body 或 form 同时提供 */
+  readonly rawBody?: Uint8Array
+  /** rawBody 的 Content-Type；与 rawBody 一起提供 */
+  readonly contentType?: string
   /** 默认 true；登录和 meta 等公开端点显式传 false */
   readonly authenticated?: boolean
   readonly ifMatch?: string
   readonly undoContext?: string
+  /** 迁移分片/图片完整性头 X-Content-SHA256（小写 64 hex） */
+  readonly contentSha256?: string
   readonly signal?: AbortSignal
   readonly timeoutMs?: number
 }
@@ -161,10 +167,20 @@ export class RemoteHttpClient {
       'X-Request-ID': requestId
     })
     let body: BodyInit | undefined
-    if (options.form !== undefined && options.body !== undefined) {
-      throw new TypeError('form and JSON body cannot be combined')
+    const bodyKinds = [options.form !== undefined, options.body !== undefined, options.rawBody !== undefined]
+      .filter(Boolean).length
+    if (bodyKinds > 1) {
+      throw new TypeError('only one of form, JSON body or rawBody can be provided')
     }
-    if (options.form !== undefined) {
+    if (options.contentType !== undefined && options.rawBody === undefined) {
+      throw new TypeError('contentType is only valid with rawBody')
+    }
+    if (options.rawBody !== undefined) {
+      if (method === 'GET') throw new TypeError('GET requests cannot have a body')
+      if (options.rawBody.byteLength === 0) throw new TypeError('rawBody must not be empty')
+      body = new Blob([options.rawBody as Uint8Array<ArrayBuffer>])
+      headers.set('Content-Type', options.contentType ?? 'application/octet-stream')
+    } else if (options.form !== undefined) {
       if (method === 'GET') throw new TypeError('GET requests cannot have a body')
       body = options.form
     } else if (options.body !== undefined) {
@@ -176,6 +192,10 @@ export class RemoteHttpClient {
     }
     if (options.ifMatch !== undefined) headers.set('If-Match', options.ifMatch)
     if (options.undoContext !== undefined) headers.set('X-Undo-Context', options.undoContext)
+    if (options.contentSha256 !== undefined) {
+      if (!/^[0-9a-f]{64}$/.test(options.contentSha256)) throw new TypeError('contentSha256 must be 64 lowercase hex characters')
+      headers.set('X-Content-SHA256', options.contentSha256)
+    }
     let requestToken: string | null = null
     if (authenticated) {
       requestToken = this.session?.getAccessToken() ?? null

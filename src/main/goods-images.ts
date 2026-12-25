@@ -98,6 +98,21 @@ export function goodsImageFileName(url: string): string {
   return fileName
 }
 
+/** 快照阶段同步读取本地图片字节（单次事件循环内完成，避免快照与读文件之间被本地写入穿插） */
+export function readLocalGoodsImageSync(fileName: string): { bytes: Buffer; contentType: string } | null {
+  if (!FILE_NAME_PATTERN.test(fileName)) return null
+  const extension = fileName.split('.').pop() ?? 'png'
+  for (const directory of [imagesDirectory(), legacyImagesDirectory()]) {
+    if (!existsSync(join(directory, fileName))) continue
+    try {
+      return { bytes: readFileSync(join(directory, fileName)), contentType: EXTENSION_MIMES[extension] ?? 'image/png' }
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
 /** 主进程内部直接读取本地图片字节（导出嵌入缩略图等用途），不经过远端 */
 export async function readLocalGoodsImage(fileName: string): Promise<{ bytes: Buffer; contentType: string } | null> {
   if (!FILE_NAME_PATTERN.test(fileName)) return null

@@ -1,15 +1,16 @@
 import { app, BrowserWindow, net } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { APP_DISPLAY_NAME } from '../shared/app-info'
 import { configureAboutPanel, configureAppDisplay } from './app-display'
-import { closeDatabase, initializeDatabase } from './database'
+import { closeDatabase, getDatabase, initializeDatabase } from './database'
 import { registerAuthHandlers } from './auth'
 import { registerSettingsHandlers } from './settings'
 import {
   handleGoodsImageProtocol, emptyGoodsImageTrash, goodsImageFileName,
-  readLocalGoodsImage, registerGoodsImageScheme
+  readLocalGoodsImage, readLocalGoodsImageSync, registerGoodsImageScheme
 } from './goods-images'
-import { createLocalGoodsDataAccess, registerGoodsHandlers } from './goods'
+import { createLocalGoodsDataAccess, listGoods, registerGoodsHandlers } from './goods'
 import { DataSourceManager } from './data-source/manager'
 import { createAppMetadataDataSourcePersistence } from './data-source/store'
 import { createWindowPrecheckBroker, registerDataSourceHandlers } from './data-source/ipc'
@@ -23,6 +24,9 @@ import { createElectronRemoteSessionStore } from './remote/electron-session-stor
 import { RemoteImageResolver, parseRemoteImageId } from './remote/image-resolver'
 import { registerRemoteHandlers } from './remote/ipc'
 import { RemoteConnectionService } from './remote/service'
+import { MigrationService } from './migration/service'
+import { registerMigrationHandlers } from './migration/ipc'
+import { LOCAL_SOURCE_INSTANCE_METADATA_KEY, MIGRATION_CHANNELS, MIGRATION_POINTER_METADATA_KEY } from '../shared/migration'
 
 configureAppDisplay()
 registerGoodsImageScheme()
@@ -80,6 +84,18 @@ function createWindow(): void {
   })
 }
 
+function loadOrCreateSourceInstanceId(): string {
+  const row = getDatabase()
+    .prepare('SELECT value FROM app_metadata WHERE key = ?')
+    .get(LOCAL_SOURCE_INSTANCE_METADATA_KEY) as { value: string } | undefined
+  if (row?.value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.value)) return row.value
+  const id = randomUUID()
+  getDatabase()
+    .prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(LOCAL_SOURCE_INSTANCE_METADATA_KEY, id)
+  return id
+}
+
 async function startApplication(): Promise<void> {
   await app.whenReady()
   configureAboutPanel()
@@ -94,11 +110,13 @@ async function startApplication(): Promise<void> {
     sessions: createElectronRemoteSessionStore()
   })
   const precheckBroker = createWindowPrecheckBroker()
+  let migrationService: MigrationService | null = null
   const dataSourceManager = await DataSourceManager.create({
     local: createLocalGoodsDataAccess(),
     transfer: { local: createLocalGoodsImportTransfer() },
     persistence: createAppMetadataDataSourcePersistence(),
     precheck: (request) => precheckBroker.collect(request.target),
+    switchBlocker: () => migrationService?.switchBlockReason() ?? null,
     validateTarget: async (target) => {
       if (target !== 'remote') return
       const checked = await remoteService.check()
@@ -116,6 +134,52 @@ async function startApplication(): Promise<void> {
       dataSourceManager.handleRemoteSessionInvalidated()
     }
   })
+  migrationService = new MigrationService(
+    {
+      getGoodsSnapshot: () => listGoods(getDatabase()),
+      readImageSync: (imageUrl) => {
+        try {
+          return readLocalGoodsImageSync(goodsImageFileName(imageUrl))
+        } catch {
+          return null
+        }
+      },
+      getActiveSource: () => dataSourceManager.getState().active,
+      getSourceInstanceId: () => loadOrCreateSourceInstanceId(),
+      getRemoteClient: async () => {
+        await remoteService.start()
+        const state = await remoteService.getState()
+        return state.status === 'authenticated' ? remoteService.authenticatedClient() : null
+      },
+      stagingRootDir: join(app.getPath('userData'), 'migration-staging'),
+      metadataStore: {
+        load: () => {
+          const row = getDatabase()
+            .prepare('SELECT value FROM app_metadata WHERE key = ?')
+            .get(MIGRATION_POINTER_METADATA_KEY) as { value: string } | undefined
+          return row?.value ?? null
+        },
+        save: (value) => {
+          if (value === null) {
+            getDatabase().prepare('DELETE FROM app_metadata WHERE key = ?').run(MIGRATION_POINTER_METADATA_KEY)
+          } else {
+            getDatabase()
+              .prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+              .run(MIGRATION_POINTER_METADATA_KEY, value)
+          }
+        }
+      }
+    },
+    (state) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+          window.webContents.send(MIGRATION_CHANNELS.changed, state)
+        }
+      }
+    }
+  )
+  registerMigrationHandlers(migrationService)
+
   const remoteImages = new RemoteImageResolver({
     getContext: () => {
       const state = dataSourceManager.getState()

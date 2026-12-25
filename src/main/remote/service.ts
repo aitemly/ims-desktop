@@ -251,6 +251,11 @@ export class RemoteConnectionService {
     return pending
   }
 
+  /** 仅供主进程内部（如首次迁移编排）获取绑定当前会话的鉴权请求器；不跨 IPC */
+  authenticatedClient(): RemoteRequester {
+    return this.client()
+  }
+
   private client(): RemoteRequester {
     return this.createClient({
       serviceUrl: this.config.serviceUrl,

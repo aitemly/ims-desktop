@@ -365,6 +365,24 @@ async function main() {
     sessions: createElectronRemoteSessionStore()
   })
   registerRemoteHandlers(remoteService)
+  const { registerMigrationHandlers } = await server.ssrLoadModule('/src/main/migration/ipc.ts')
+  const { MigrationService } = await server.ssrLoadModule('/src/main/migration/service.ts')
+  const migrationService = new MigrationService({
+    getGoodsSnapshot: () => goodsModule.listGoods(databaseModule.getDatabase()),
+    readImageSync: () => null,
+    getActiveSource: () => dataSourceManager.getState().active,
+    getSourceInstanceId: () => '11111111-2222-4333-8444-555555555555',
+    getRemoteClient: async () => null,
+    stagingRootDir: join(directory, 'migration-staging'),
+    metadataStore: {
+      load: () => databaseModule.getDatabase().prepare('SELECT value FROM app_metadata WHERE key = ?').get('first_migration_pointer')?.value ?? null,
+      save: (value) => {
+        if (value === null) databaseModule.getDatabase().prepare('DELETE FROM app_metadata WHERE key = ?').run('first_migration_pointer')
+        else databaseModule.getDatabase().prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('first_migration_pointer', value)
+      }
+    }
+  })
+  registerMigrationHandlers(migrationService)
   void remoteService.start()
   transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager })
   const imageModule = await server.ssrLoadModule('/src/main/goods-images.ts')
@@ -2709,6 +2727,36 @@ await check('login switch confirms disabling with a password and requires new cr
 
   
 
+
+  await check('first migration wizard panel shows copy-only safeguards and gates precheck on remote login', async () => {
+    if (!(await evaluate(() => !!document.querySelector('.settings-drawer[open]')))) {
+      await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
+      await waitFor(() => !!document.querySelector('.settings-drawer[open]'), 'settings drawer open for migration panel')
+    }
+    await evaluate(() => {
+      const button = [...document.querySelectorAll('.settings-drawer-nav button')].find((item) => item.textContent.includes('数据与远端服务'))
+      if (!button) throw new Error('remote settings navigation button missing')
+      button.click()
+    })
+    await waitFor(() => !!document.querySelector('[data-testid="migration-panel"]'), 'migration wizard panel rendered')
+    const state = await evaluate(async () => {
+      const panel = document.querySelector('[data-testid="migration-panel"]')
+      const precheck = [...panel.querySelectorAll('button')].find((item) => item.textContent.includes('预检查迁移目标'))
+      return {
+        copyNotice: panel.textContent.includes('不会删除或修改本地数据') && panel.textContent.includes('不做自动同步'),
+        nonEmptyProtection: panel.textContent.includes('首次数据迁移'),
+        precheckDisabled: precheck?.disabled ?? false,
+        serviceState: await window.migrationApi.getState()
+      }
+    })
+    assert.equal(state.copyNotice, true)
+    assert.equal(state.nonEmptyProtection, true)
+    assert.equal(state.precheckDisabled, true)
+    assert.equal(state.serviceState.switchBlocked, false)
+
+    await shortcut('Escape', [])
+    await waitFor(() => !document.querySelector('.settings-drawer[open]'), 'settings drawer closed after migration wizard check')
+  })
 
   await check('a persisted remote workspace never shows local data and requires an explicit switch back', async () => {
     const persistence = createAppMetadataDataSourcePersistence()

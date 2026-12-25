@@ -37,6 +37,7 @@ let viteServer
 let RemoteHttpClient
 let RemoteGoodsDataAccess
 let RemoteImageResolver
+let MigrationService
 let access
 
 function runDocker(args) {
@@ -124,6 +125,7 @@ before(async () => {
   ;({ RemoteHttpClient } = await viteServer.ssrLoadModule('/src/main/remote/client.ts'))
   ;({ RemoteGoodsDataAccess } = await viteServer.ssrLoadModule('/src/main/data-access/remote-goods.ts'))
   ;({ RemoteImageResolver } = await viteServer.ssrLoadModule('/src/main/remote/image-resolver.ts'))
+  ;({ MigrationService } = await viteServer.ssrLoadModule('/src/main/migration/service.ts'))
   const client = new RemoteHttpClient({
     serviceUrl: serverUrl,
     session: { getAccessToken: () => token, clear: async () => {} },
@@ -156,7 +158,7 @@ after(async () => {
 function resetRemoteData() {
   runDocker([
     'exec', container, 'psql', '-U', 'ims', '-d', databaseName, '-v', 'ON_ERROR_STOP=1',
-    '-c', 'TRUNCATE goods_colors, goods, image_objects RESTART IDENTITY CASCADE'
+    '-c', 'TRUNCATE migration_images, migration_chunks, migration_batches, goods_colors, goods, image_objects RESTART IDENTITY CASCADE'
   ])
 }
 
@@ -291,3 +293,112 @@ function pngCrc32(bytes) {
   }
   return (crc ^ 0xffffffff) >>> 0
 }
+
+test('real service completes first migration end-to-end with image mapping, verification, and non-empty protection', async () => {
+  resetRemoteData()
+  const url = globalThis.__imsRealContract.serverUrl
+  const token = globalThis.__imsRealContract.token
+  const httpClient = new RemoteHttpClient({
+    serviceUrl: url,
+    session: { getAccessToken: () => token, clear: async () => {} },
+    fetch: globalThis.fetch
+  })
+
+  const mainPng = makePng(6, 4)
+  // 第二张颜色图不同像素，另一处引用同一主图文件路径（内容去重为 2 张图片）
+  const colorPng = makePng(5, 4)
+  const sharedFile = '11111111-1111-4111-8111-111111111111.png'
+  const colorFile = '22222222-2222-4222-8222-222222222222.png'
+  const files = new Map([
+    [sharedFile, { bytes: mainPng, contentType: 'image/png' }],
+    [colorFile, { bytes: colorPng, contentType: 'image/png' }]
+  ])
+  const localSnapshot = [
+    {
+      id: 1, articleNumber: 'MIG-REAL-1', name: '迁移货品一',
+      imageUrl: `ims-image://local/${sharedFile}`,
+      unitPrice: 25.5, cartonSize: '10*20*30', volume: 0.006, capacity: 12, weight: 1.25, stock: 30,
+      createdAt: '2026-12-20T08:00:00.000Z', updatedAt: '2026-12-21T10:00:00.000Z',
+      colors: [
+        { id: 11, code: 'MIG-REAL-1-R', colorName: '正红', colorNameSource: 'input', colorHex: '#CC1122', colorHexSource: 'picker', imageUrl: `ims-image://local/${colorFile}`, stock: 10, unitPrice: 25.5, weight: 0.2 },
+        { id: 12, code: 'MIG-REAL-1-B', colorName: '深蓝', colorNameSource: 'input', colorHex: '#112233', colorHexSource: 'input', imageUrl: null, stock: 20, unitPrice: 26, weight: 0.21 }
+      ]
+    },
+    {
+      id: 2, articleNumber: 'MIG-REAL-2', name: '迁移货品二',
+      imageUrl: `ims-image://local/${sharedFile}`,
+      unitPrice: 8, cartonSize: '', volume: 0.02, capacity: 0, weight: 0.5, stock: 5,
+      createdAt: '2026-12-19T08:00:00.000Z', updatedAt: '2026-12-19T08:00:00.000Z',
+      colors: [
+        { id: 21, code: 'MIG-REAL-2-G', colorName: '绿', colorNameSource: 'auto', colorHex: '#33AA55', colorHexSource: 'auto', imageUrl: `ims-image://local/${sharedFile}`, stock: 5, unitPrice: 8, weight: 0.5 }
+      ]
+    }
+  ]
+  const snapshotCopy = JSON.stringify(localSnapshot)
+  const stagingRoot = join(temporaryDirectory, 'real-migration-staging')
+  let metadataPointer = null
+  const service = new MigrationService({
+    getGoodsSnapshot: () => localSnapshot,
+    readImageSync: (imageUrl) => files.get(imageUrl.slice('ims-image://local/'.length)) ?? null,
+    getActiveSource: () => 'local',
+    getSourceInstanceId: () => 'aaaaaaaa-1111-4222-8333-444444444444',
+    getRemoteClient: async () => httpClient,
+    stagingRootDir: stagingRoot,
+    metadataStore: {
+      load: () => metadataPointer,
+      save: (value) => { metadataPointer = value }
+    }
+  })
+
+  const pre = await service.precheck()
+  assert.equal(pre.ok, true, pre.message)
+  assert.equal(pre.value.targetEmpty, true)
+
+  const started = await service.start()
+  assert.equal(started.ok, true, JSON.stringify(started))
+  assert.equal(started.value.phase, 'completed')
+  assert.deepEqual(started.value.result, { goodsCount: 2, colorCount: 3, imageCount: 2 })
+  assert.equal(metadataPointer, null)
+  assert.equal(service.switchBlockReason(), null)
+  assert.equal(JSON.stringify(localSnapshot), snapshotCopy, 'local snapshot input objects unchanged')
+
+  // 查询真实远端目录核对字段、来源与图片可读性
+  const list = await httpClient.request({ method: 'GET', path: '/api/v1/goods', query: { page: 1, pageSize: 10 } })
+  assert.equal(list.ok, true)
+  assert.equal(list.value.total, 2)
+  assert.equal(list.value.overview.total, 2)
+  const items = list.value.items
+  const g1 = items.find((item) => item.articleNumber === 'MIG-REAL-1')
+  const g2 = items.find((item) => item.articleNumber === 'MIG-REAL-2')
+  assert.equal(g1.name, '迁移货品一')
+  assert.equal(g1.unitPrice, '25.5')
+  assert.equal(g1.cartonSize, '10*20*30')
+  assert.equal(g1.colors[0].colorNameSource, 'input')
+  assert.equal(g1.colors[0].colorHexSource, 'picker')
+  assert.equal(g1.colors[0].colorHex, '#CC1122')
+  assert.equal(g1.colors[0].stock, 10)
+  assert.equal(g2.volume, '0.02')
+
+  const imageUrl = g1.image.url
+  const imageId = imageUrl.split('/').pop()
+  const download = await fetch(`${url}${imageUrl}`, { headers: { authorization: `Bearer ${token}` } })
+  assert.equal(download.status, 200)
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), mainPng)
+
+  // 协议解析器在远端活动上下文下能读取迁移后的图片 URL
+  const resolver = new RemoteImageResolver({ getContext: () => ({ origin: url, token, generation: 1 }), fetch: globalThis.fetch })
+  const protocolResponse = await resolver.load(imageId)
+  assert.equal(protocolResponse.status, 200)
+  assert.deepEqual(Buffer.from(await protocolResponse.arrayBuffer()), mainPng)
+  resolver.dispose()
+
+  // AC-05：目标已有业务数据后再次预检查与迁移均被拒绝，不覆盖不合并
+  const afterPre = await service.precheck()
+  assert.equal(afterPre.ok, true)
+  assert.equal(afterPre.value.targetEmpty, false)
+  const again = await service.start()
+  assert.equal(again.ok, false)
+  assert.equal(again.code, 'MIGRATION_TARGET_NOT_EMPTY')
+  const finalList = await httpClient.request({ method: 'GET', path: '/api/v1/goods', query: { page: 1, pageSize: 10 } })
+  assert.equal(finalList.value.total, 2)
+})

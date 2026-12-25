@@ -1027,3 +1027,36 @@ test('remote IPC returns the bridge result envelope and forwards request argumen
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('RemoteHttpClient rawBody sends exact bytes with explicit Content-Type and validates body exclusivity', async () => {
+  const requests = []
+  globalThis.__imsRemoteTest.fetch = async (url, init) => {
+    requests.push({ url, init })
+    return new Response(JSON.stringify({ ok: true, value: { accepted: true } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    })
+  }
+  const client = new RemoteHttpClient({
+    serviceUrl: 'https://ims.example.test/ims',
+    session: { getAccessToken: () => 'opaque-token-raw', clear: () => {} }
+  })
+  const body = new Uint8Array(Buffer.from('{"articleNumber":"A"}\n'))
+  const result = await client.request({
+    method: 'PUT',
+    path: '/api/v1/migrations/11111111-1111-4111-8111-111111111111/chunks/0',
+    rawBody: body,
+    contentType: 'application/x-ndjson',
+    timeoutMs: 120_000
+  })
+  assert.equal(result.ok, true)
+  assert.equal(requests[0].url, 'https://ims.example.test/ims/api/v1/migrations/11111111-1111-4111-8111-111111111111/chunks/0')
+  assert.equal(requests[0].init.headers.get('Content-Type'), 'application/x-ndjson')
+  assert.equal(requests[0].init.headers.get('Authorization'), 'Bearer opaque-token-raw')
+  assert.deepEqual(Buffer.from(await requests[0].init.body.arrayBuffer()), Buffer.from(body))
+
+  await assert.rejects(() => client.request({ method: 'POST', path: '/api/v1/migrations', body: {}, rawBody: body }), TypeError)
+  await assert.rejects(() => client.request({ method: 'POST', path: '/api/v1/migrations', body: {} , contentType: 'text/plain' }), TypeError)
+  await assert.rejects(() => client.request({ method: 'GET', path: '/api/v1/meta', rawBody: body }), TypeError)
+  assert.equal(requests.length, 1, 'invalid combinations fail before any network fetch')
+})

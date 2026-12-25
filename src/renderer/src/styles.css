@@ -3511,3 +3511,43 @@ input::placeholder {
     width: 100%;
   }
 }
+
+.migration-panel {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.migration-panel h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.migration-panel p {
+  margin: 0;
+}
+
+.migration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.migration-summary,
+.migration-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.migration-progress progress {
+  width: 100%;
+  accent-color: var(--primary, #2f7a5f);
+}
