@@ -1,0 +1,40 @@
+# 版本号规则与 CI 发布
+
+## 版本号更新规则（SemVer）
+
+正式版本号的唯一来源是 `package.json` 的 `version` 字段，采用语义化版本 `MAJOR.MINOR.PATCH`：
+
+- **PATCH（补丁号）**：向后兼容的缺陷修复、文案/样式微调、测试补充等，使用 `pnpm version patch`。
+- **MINOR（次版本号）**：向后兼容的新功能或较大功能迭代，使用 `pnpm version minor`；PATCH 归零。
+- **MAJOR（主版本号）**：不兼容的架构调整或数据格式变更（例如旧版本无法读取升级后的数据库、升级后不能回退旧构建等），使用 `pnpm version major`；MINOR 和 PATCH 归零。
+- 每次正式发版必须递增版本号，不允许复用或移动已推送的 `vX.Y.Z` 标签；历史发布提交使用 `chore(release): X.Y.Z` 格式。
+- CI 中的测试包不修改仓库内的 `package.json`，而是通过 electron-builder 的 `-c.extraMetadata.version` 临时注入版本号。
+
+## GitHub Actions 自动打包与发布（`.github/workflows/build-release.yml`）
+
+构建平台矩阵：macOS ARM64（`dmg` + `zip`）、macOS x64（`dmg` + `zip`）、Windows x64（`nsis`）。所有构建前先在 `ubuntu-24.04` 上执行 `pnpm run typecheck` 和 `pnpm test` 质量门禁。所有运行环境均为 Node `24.19.0`、pnpm `12.14.0`（由 `packageManager` 字段声明）。
+
+1. **PR（合并请求）→ 测试包**
+   - 触发时机：PR 创建、更新（新提交推送）、重新打开，以及在 Actions 页面手动触发（`workflow_dispatch`）。
+   - 版本号：`<package.json version>-pr.<PR号>.<run_number>`（合法 SemVer 预发布版本，例如 `0.10.0-pr.12.34`；手动触发为 `-dev.<run_number>`）。同一 PR 再次推送会自动取消上一次未完成的测试包构建。
+   - 产出：每个平台的安装包作为 GitHub Actions Artifact 上传（保留 **7 天**），workflow 自动在 PR 下创建或更新一条评论，列出各平台产物下载链接和构建记录。
+
+2. **Release（正式版）→ 正式包**
+   - 触发时机：推送符合 `v*` 的 Git 标签。正式版标签严格为 `vX.Y.Z`（如 `v0.10.1`），且 CI 会强制校验标签版本与 `package.json` 的 `version` 完全一致，不一致直接失败。
+   - 标准发布步骤（在干净的 main 或发布分支上）：
+
+     ```bash
+     # 1. 递增版本号（patch 可替换为 minor / major），不自动打 tag
+     pnpm version patch --no-git-tag-version
+
+     # 2. 提交版本更新（获取新的版本号，例如 0.10.1）
+     VERSION=$(node -p "require('./package.json').version")
+     git add package.json
+     git commit -m "chore(release): ${VERSION}"
+
+     # 3. 合并到 main 后，在 main 的最新提交上打标签并推送
+     git tag "v${VERSION}"
+     git push origin main "v${VERSION}"
+     ```
+
+   - 产出：构建全部平台正式安装包（无预发布后缀），自动创建 GitHub Release（标题为标签名），通过 `--generate-notes` 自动生成发布说明并上传 `.dmg`、`.zip`、`.exe` 安装包；若该标签的 Release 已存在（如重跑 workflow），则覆盖上传同名安装包，不重复创建 Release。
