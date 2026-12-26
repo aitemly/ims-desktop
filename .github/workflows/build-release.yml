@@ -20,9 +20,6 @@ concurrency:
   # PR 新推送时取消旧的测试包构建；正式发版绝不取消
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # 当前发布暂不配置代码签名与 Apple 公证，禁止 electron-builder 自动探测本机证书
-  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
 jobs:
   prepare:
@@ -127,8 +124,14 @@ jobs:
       - name: 构建应用与安装包
         env:
           APP_VERSION: ${{ needs.prepare.outputs.version }}
+          # 配置自签证书 secrets（CSC_LINK / CSC_KEY_PASSWORD）后自动签名；未配置时仍出未签名包（mac 自动更新需签名）
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          if [ -z "${CSC_LINK:-}" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
           pnpm run build
           # 通过 extraMetadata 注入版本号，不改动工作区中的 package.json
           pnpm exec electron-builder --${{ matrix.target }} --${{ matrix.arch }} \
@@ -143,6 +146,8 @@ jobs:
             release/*.dmg
             release/*.zip
             release/*.exe
+            release/*.yml
+            release/*.blockmap
           if-no-files-found: error
           retention-days: 7
 
@@ -226,31 +231,50 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.19.0'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: 下载构建产物（按目录分开，避免同名 yml 覆盖）
+        uses: actions/download-artifact@v8
         with:
           pattern: packages-*
           path: release-assets
-          merge-multiple: true
+          merge-multiple: false
 
-      - name: 创建/更新 Release 并上传安装包
+      - name: 汇总安装包并合并多架构 latest*.yml
+        run: node scripts/merge-update-manifests.mjs release-assets release-upload
+
+      - name: 创建/更新 Release 并上传安装包与更新元数据
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           shopt -s nullglob
-          files=(release-assets/*.dmg release-assets/*.zip release-assets/*.exe)
+          files=(release-upload/*.dmg release-upload/*.zip release-upload/*.exe release-upload/*.yml release-upload/*.blockmap)
           if [ "${#files[@]}" -eq 0 ]; then
-            echo "::error::未找到可上传的安装包文件（.dmg/.zip/.exe）。"
+            echo "::error::未找到可上传的安装包或更新清单文件。"
             exit 1
           fi
           printf '上传文件: %s\n' "${files[@]}"
 
+          # 先以草稿上传全部资产（含 latest*.yml / blockmap），再公开，避免客户端拉到半成品的 yml 或 404 安装包
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+            is_draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')"
+            if [ "$is_draft" = "true" ]; then
+              gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+            fi
           else
-            gh release create "$TAG" "${files[@]}" \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "$TAG" \
-              --generate-notes
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --draft
+            gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
           fi

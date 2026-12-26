@@ -63,6 +63,9 @@ export const SETTINGS_REGISTRY: SettingsRegistry = {
     loginEnabled: booleanField(false),
     username: { source: 'derived', read: ({ account }) => account?.username ?? null },
     credentialConfigured: { source: 'derived', read: ({ account }) => account !== undefined }
+  },
+  update: {
+    autoCheck: booleanField(true)
   }
 }
 

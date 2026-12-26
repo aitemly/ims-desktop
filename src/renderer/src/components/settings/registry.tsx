@@ -5,6 +5,7 @@ import type { IconName } from '../Icon'
 import { AccountLoginSection } from './AccountLoginSection'
 import { RemoteConnectionPanel } from '../remote/RemoteConnectionPanel'
 import { MigrationPanel } from '../remote/MigrationPanel'
+import { AboutUpdateSection } from './AboutUpdateSection'
 
 export interface SettingsSectionContext {
   settings: AppSettings
@@ -47,5 +48,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: 'box',
     order: 200,
     Component: RemoteSettingsSection
+  },
+  {
+    id: 'about',
+    title: '版本与更新',
+    description: '查看当前版本、检查新版本并手动下载安装更新。',
+    icon: 'help',
+    order: 300,
+    Component: AboutUpdateSection
   }
 ]

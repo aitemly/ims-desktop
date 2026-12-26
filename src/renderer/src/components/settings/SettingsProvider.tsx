@@ -16,7 +16,8 @@ interface SettingsContextValue {
 
 interface SettingsPanelContextValue {
   isOpen: boolean
-  open(): void
+  requestedSection: string | null
+  open(sectionId?: string | unknown): void
   close(): void
 }
 
@@ -40,6 +41,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [isOpen, setIsOpen] = useState(false)
+  const [requestedSection, setRequestedSection] = useState<string | null>(null)
   const queryRevision = useRef(0)
 
   const refresh = useCallback(async () => {
@@ -75,8 +77,15 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     }
   }, [refresh])
 
-  const open = useCallback(() => setIsOpen(true), [])
-  const close = useCallback(() => setIsOpen(false), [])
+  const open = useCallback((sectionId?: string | unknown) => {
+    // 直接作为 onClick 处理器传入时会收到 MouseEvent，需忽略非字符串参数
+    setRequestedSection(typeof sectionId === 'string' ? sectionId : null)
+    setIsOpen(true)
+  }, [])
+  const close = useCallback(() => {
+    setRequestedSection(null)
+    setIsOpen(false)
+  }, [])
 
   // Cmd/Ctrl + , 打开独立设置页；模态框打开时不抢占其键盘交互
   useEffect(() => {
@@ -123,7 +132,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const contextValue = useMemo<SettingsContextValue>(() => ({
     settings, loading, loadError, refresh, update, setCredentials, disableLogin
   }), [settings, loading, loadError, refresh, update, setCredentials, disableLogin])
-  const panelContextValue = useMemo<SettingsPanelContextValue>(() => ({ isOpen, open, close }), [isOpen, open, close])
+  const panelContextValue = useMemo<SettingsPanelContextValue>(
+    () => ({ isOpen, requestedSection, open, close }),
+    [isOpen, requestedSection, open, close]
+  )
   return (
     <SettingsContext.Provider value={contextValue}>
       <SettingsPanelContext.Provider value={panelContextValue}>

@@ -18,6 +18,8 @@ import { useOverlayScrollbar } from './components/useOverlayScrollbar'
 import { AuthGate, useAuthState } from './components/AuthGate'
 import { SettingsProvider, useSettingsPanel } from './components/settings/SettingsProvider'
 import { SettingsPage } from './components/settings/SettingsPage'
+import { UpdateProvider, useUpdate } from './components/update/UpdateProvider'
+import { UpdateBanner } from './components/update/UpdateBanner'
 import { RemoteProvider } from './components/remote/RemoteProvider'
 import { WorkspaceGate } from './components/remote/WorkspaceGate'
 import { SwitchGuardProvider, useSwitchGuard } from './components/switch-guard'
@@ -45,6 +47,7 @@ function sameSort(a: GoodsSort | null, b: GoodsSort | null): boolean {
 function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) {
   const { auth } = useAuthState()
   const settingsPanel = useSettingsPanel()
+  const { state: updateState } = useUpdate()
   const [query, setQuery] = useState<CatalogQuery>({ keyword: '', viewMode: 'table', page: 1, pageSize: 10, revision: 0, sort: null })
   // The input updates immediately, the query follows once typing settles.
   const [keywordInput, setKeywordInput] = useState('')
@@ -420,6 +423,18 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
             <span>货品管理</span>
           </div>
           <div className="topbar-actions">
+            <button
+              type="button"
+              className={`version-trigger${updateState?.status === 'available' || updateState?.status === 'downloaded' ? ' has-update' : ''}`}
+              aria-label="查看版本信息与检查更新"
+              title={updateState?.status === 'available' ? `发现新版本 v${updateState.availableVersion}，点击查看` : `当前版本 v${updateState?.currentVersion ?? ''}，点击检查更新`}
+              onClick={() => settingsPanel.open('about')}
+            >
+              v{updateState?.currentVersion ?? '…'}
+              {(updateState?.status === 'available' || updateState?.status === 'downloaded') && (
+                <span className="version-trigger-dot" aria-hidden="true" />
+              )}
+            </button>
             <DataSourceSwitcher />
             {auth.loginEnabled && (
               <button type="button" className="button topbar-logout" disabled={loggingOut} onClick={() => void handleLogout()}>
@@ -438,6 +453,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
           </div>
         </header>
 
+        <UpdateBanner />
         <a href="#catalog-content" className="skip-link">跳到货品列表</a>
 
         <main className="content" id="main-content">
@@ -642,7 +658,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
       )}
       <ImageViewerHost />
       </div>
-      {settingsPanel.isOpen && <SettingsPage onClose={settingsPanel.close} />}
+      {settingsPanel.isOpen && <SettingsPage onClose={settingsPanel.close} initialSection={settingsPanel.requestedSection} />}
     </>
   )
 }
@@ -660,7 +676,13 @@ function UnknownOutcomeBanner() {
 }
 
 function GoodsWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
-  return <SettingsProvider><GoodsWorkspaceContent onLogout={onLogout} /></SettingsProvider>
+  return (
+    <SettingsProvider>
+      <UpdateProvider>
+        <GoodsWorkspaceContent onLogout={onLogout} />
+      </UpdateProvider>
+    </SettingsProvider>
+  )
 }
 
 function App() {

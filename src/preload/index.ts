@@ -10,6 +10,7 @@ import {
 } from '../shared/data-source'
 import { REMOTE_CHANNELS, type RemoteBridge, type RemoteConnectionState } from '../shared/remote'
 import { MIGRATION_CHANNELS, type MigrationBridge, type MigrationState } from '../shared/migration'
+import { UPDATE_CHANNELS, type UpdateBridge, type UpdateState } from '../shared/update'
 
 const runtime: RuntimeBridge = {
   versions: {
@@ -119,3 +120,18 @@ const migrationApi: MigrationBridge = {
   }
 }
 contextBridge.exposeInMainWorld('migrationApi', migrationApi)
+
+// 追加在末尾，保持既有 Bridge key 顺序不变；更新检查只面向公开 Release
+const updateApi: UpdateBridge = {
+  getState: () => ipcRenderer.invoke(UPDATE_CHANNELS.getState),
+  check: () => ipcRenderer.invoke(UPDATE_CHANNELS.check),
+  download: () => ipcRenderer.invoke(UPDATE_CHANNELS.download),
+  install: () => ipcRenderer.invoke(UPDATE_CHANNELS.install),
+  openReleasePage: () => ipcRenderer.invoke(UPDATE_CHANNELS.openReleasePage),
+  onChanged: (listener) => {
+    const wrapped = (_event: unknown, state: UpdateState) => listener(state)
+    ipcRenderer.on(UPDATE_CHANNELS.changed, wrapped)
+    return () => ipcRenderer.removeListener(UPDATE_CHANNELS.changed, wrapped)
+  }
+}
+contextBridge.exposeInMainWorld('updateApi', updateApi)
