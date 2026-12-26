@@ -75,7 +75,9 @@ base64 -i build/selfsigned-cert/ims-updater.p12 | pbcopy
 #   Secret 名：CSC_KEY_PASSWORD → 上面的 P12_PASSWORD
 ```
 
-- CI 检测到 `CSC_LINK` 时不再关闭证书自动发现，electron-builder 会自动用该证书签名 macOS 应用；未配置 `CSC_LINK` 时仍构建未签名包（Windows 未签名包仍可自动更新，首次安装可能有 SmartScreen 提示）。
+- CI 检测到 `CSC_LINK` 时，先提取公钥证书并通过 `sudo security add-trusted-cert` 加入 runner 的系统信任根（否则自签证书会被 `security find-identity -v` 判为 `CSSMERR_TP_NOT_TRUSTED` 而跳过签名），electron-builder 随后从 `CSC_LINK` 导入的同一证书即可通过 `find-identity -v` 校验。未配置 `CSC_LINK` 时仍构建未签名包（Windows 未签名包仍可自动更新，首次安装可能有 SmartScreen 提示）。
+- PR 测试包也会签名以验证签名链路（`CSC_FOR_PULL_REQUEST=true`）；仅限同仓库 PR 可信时启用，若将来接受外部 fork PR 需移除该设置，避免外部 PR 通过构建日志/产物接触签名身份。
+- electron-builder 需要 **>= 26.16.1**（当前锁定 26.18.1）：旧版 `app-builder-lib` 把 `CSC_KEY_PASSWORD` 误传为 `security set-key-partition-list -k` 的钥匙串密码，在 macOS 26.6 的 `macos-latest` runner 上报 `SecKeychainUnlock: The user name or passphrase you entered is not correct` 导致签名失败。
 - **证书不可更换/不可重生成**：更换证书后 `certificate root` 指纹改变，所有老用户自动更新时都会因签名校验失败而拒绝安装，必须手动下载安装一次新包。脚本生成的证书有效期为 10 年。
 - **升级发布前验证**：首次启用签名后，先用两个连续的自签版本实测「旧版检查更新 → 下载 → 重启并安装」全链路。
 
