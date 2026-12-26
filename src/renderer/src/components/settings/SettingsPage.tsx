@@ -9,14 +9,16 @@ import { UnsavedChangesContext, type RegisterUnsavedChangesGuard, type UnsavedCh
 
 interface SettingsPageProps {
   onClose: () => void
+  initialSection?: string | null
 }
 
 /** 独立的全局设置页面：占满整个窗口，左侧区块导航 + 右侧滚动内容，Esc / 返回按钮回到工作区。 */
-export function SettingsPage({ onClose }: SettingsPageProps) {
+export function SettingsPage({ onClose, initialSection = null }: SettingsPageProps) {
   const { settings, loading, loadError, refresh } = useSettings()
   const { auth } = useAuthState()
-  const [activeSection, setActiveSection] = useState('account')
+  const [activeSection, setActiveSection] = useState(initialSection ?? 'account')
   const [confirmingDiscard, setConfirmingDiscard] = useState(false)
+  const initialScrollDoneRef = useRef(false)
   const guardsRef = useRef(new Set<UnsavedChangesGuard>())
   const bodyRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
@@ -42,6 +44,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   // 页面打开时聚焦标题；关闭后把焦点还给工作区顶栏的齿轮按钮
   useEffect(() => {
     titleRef.current?.focus({ preventScroll: true })
+
     return () => {
       setTimeout(() => {
         document.querySelector<HTMLElement>('.settings-trigger')?.focus({ preventScroll: true })
@@ -66,6 +69,14 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       setActiveSection(sections[0].id)
     }
   }, [sections, activeSection])
+
+  // 初始目标区块可能在设置异步加载完成后才挂载，渲染出对应 section 后再滚动定位一次
+  useEffect(() => {
+    if (initialScrollDoneRef.current || !initialSection || loading) return
+    if (!sections.some((section) => section.id === initialSection)) return
+    initialScrollDoneRef.current = true
+    document.getElementById(`settings-section-${initialSection}`)?.scrollIntoView({ block: 'start' })
+  }, [sections, initialSection, loading])
 
   function handleScroll() {
     const container = bodyRef.current

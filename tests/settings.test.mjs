@@ -135,7 +135,8 @@ test('a fresh database migrates to v14 with no settings rows and no credentials'
   try {
     const settings = readSettings(env.database)
     assert.deepEqual(settings, {
-      auth: { loginEnabled: false, username: null, credentialConfigured: false }
+      auth: { loginEnabled: false, username: null, credentialConfigured: false },
+      update: { autoCheck: true }
     })
     assert.equal(env.database.prepare('SELECT COUNT(*) AS count FROM app_settings').get().count, 0)
     assert.equal(env.database.prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
@@ -144,7 +145,7 @@ test('a fresh database migrates to v14 with no settings rows and no credentials'
     env.track(sender)
     assert.deepEqual(env.get(sender), {
       ok: true,
-      value: { auth: { loginEnabled: false, username: null, credentialConfigured: false } }
+      value: { auth: { loginEnabled: false, username: null, credentialConfigured: false }, update: { autoCheck: true } }
     })
   } finally {
     env.database.close()
@@ -595,7 +596,10 @@ test('disabling login with the current password deletes persisted credentials', 
     const disabled = await env.call(AUTH_CHANNELS.disableLogin, sender, { currentPassword: 'first-password' })
     assert.equal(disabled.ok, true)
     assert.deepEqual(disabled.value, {
-      settings: { auth: { loginEnabled: false, username: null, credentialConfigured: false } },
+      settings: {
+        auth: { loginEnabled: false, username: null, credentialConfigured: false },
+        update: { autoCheck: true }
+      },
       auth: { loginEnabled: false }
     })
     assert.equal(env.database.prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
@@ -778,6 +782,25 @@ test('writeSettings reports the keys it really changed', async () => {
     const second = writeSettings(env.database, { auth: { loginEnabled: false } })
     assert.equal(second.ok, true)
     assert.deepEqual(second.changedKeys, [])
+  } finally {
+    env.database.close()
+  }
+})
+
+test('update.autoCheck can be toggled and validated like other stored settings', () => {
+  const env = setup()
+  try {
+    const sender = new FakeSender(99)
+    env.track(sender)
+    const updated = env.update(sender, { update: { autoCheck: false } })
+    assert.equal(updated.ok, true)
+    assert.equal(updated.value.settings.update.autoCheck, false)
+    assert.equal(readSettings(env.database).update.autoCheck, false)
+
+    const bad = env.update(sender, { update: { autoCheck: 'no' } })
+    assert.equal(bad.ok, false)
+    assert.equal(bad.error.path, 'update.autoCheck')
+    assert.equal(readSettings(env.database).update.autoCheck, false)
   } finally {
     env.database.close()
   }
