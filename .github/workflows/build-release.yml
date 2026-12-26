@@ -121,6 +121,25 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: 导入并信任自签证书（macOS）
+        if: matrix.target == 'mac'
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CSC_LINK:-}" ]; then
+            echo "未配置 CSC_LINK，跳过自签证书信任设置（将产出未签名包）"
+            exit 0
+          fi
+          # electron-builder 只接受受信任的签名身份：把自签证书加入 CI 机器系统信任根，
+          # electron-builder 随后从 CSC_LINK 导入的同一证书才会通过 find-identity -v 校验
+          cert="$RUNNER_TEMP/ims-signing.crt"
+          printf '%s' "$CSC_LINK" | tr -d '\n\r' | openssl base64 -d -A -out "$RUNNER_TEMP/ims-signing.p12"
+          openssl pkcs12 -in "$RUNNER_TEMP/ims-signing.p12" -passin "pass:$CSC_KEY_PASSWORD" -nokeys -clcerts -out "$cert" 2>/dev/null
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$cert"
+          echo "已信任自签证书：$(openssl x509 -in "$cert" -noout -subject)"
+
       - name: 构建应用与安装包
         env:
           APP_VERSION: ${{ needs.prepare.outputs.version }}
@@ -128,7 +147,7 @@ jobs:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           # PR 测试包也启用签名以验证签名链路（仅限同仓库 PR；不接受外部 fork PR 时再收紧）
-          CSC_FOR_PULL_REQUEST: 'true'
+          CSC_FOR_PULL_REQUEST: ${{ github.event_name == 'pull_request' && 'true' || '' }}
         run: |
           set -euo pipefail
           if [ -z "${CSC_LINK:-}" ]; then
