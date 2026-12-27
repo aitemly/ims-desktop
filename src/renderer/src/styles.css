@@ -3702,3 +3702,179 @@ input::placeholder {
   width: 100%;
   accent-color: var(--primary, #2f7a5f);
 }
+
+/* 版本信息入口与自动更新提示 */
+.version-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.version-trigger:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.version-trigger.has-update {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.version-trigger-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin: 12px 24px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.update-banner-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 240px;
+}
+.update-banner-body .icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.update-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+}
+.update-banner-text span {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.update-banner-text .update-banner-error {
+  color: var(--danger-text);
+}
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.update-banner-actions .update-progress-track {
+  flex-basis: 100%;
+  width: 200px;
+}
+
+.update-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  margin: 8px 0;
+}
+.update-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width .2s ease;
+}
+
+.update-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.update-version-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+.update-version-card strong {
+  font-size: 15px;
+}
+.update-version-card p {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.update-version-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.update-status-box p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.update-status-box .settings-success {
+  color: var(--accent);
+}
+.update-status-box .settings-form-error {
+  color: var(--danger-text);
+}
+.update-available-box,
+.update-downloading-box,
+.update-downloaded-box,
+.update-error-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.update-available-box .update-progress-track,
+.update-downloading-box .update-progress-track {
+  width: 100%;
+}
+.update-notes {
+  width: 100%;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.update-notes summary {
+  cursor: pointer;
+}
+.update-notes pre {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-raised);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 12px;
+  max-height: 220px;
+  overflow: auto;
+}

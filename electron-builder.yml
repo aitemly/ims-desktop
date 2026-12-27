@@ -2,6 +2,10 @@ appId: com.ims.local
 productName: 货品管理
 asar: true
 artifactName: ${name}-${version}-${os}-${arch}.${ext}
+publish:
+  - provider: github
+    owner: aitemly
+    repo: ims-desktop
 directories:
   output: release
 files:

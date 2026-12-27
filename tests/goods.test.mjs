@@ -872,7 +872,7 @@ test('preload and IPC expose the goods API and mutation results', async () => {
     'dataSource:get-state', 'dataSource:switch', 'dataSource:acknowledge-unknown',
     'goods-transfer:prepare-export', 'goods-transfer:save-export', 'goods-transfer:import-template', 'goods-transfer:preview-import', 'goods-transfer:confirm-import'
   ])
-  assert.deepEqual([...exposed.keys()], ['runtime', 'authApi', 'goodsApi', 'goodsTransferApi', 'settingsApi', 'dataSourceApi', 'remoteApi', 'migrationApi'])
+  assert.deepEqual([...exposed.keys()], ['runtime', 'authApi', 'goodsApi', 'goodsTransferApi', 'settingsApi', 'dataSourceApi', 'remoteApi', 'migrationApi', 'updateApi'])
   const api = exposed.get('goodsApi')
   const created = await api.create(input('BRIDGE'))
   assert.equal(created.ok, true)

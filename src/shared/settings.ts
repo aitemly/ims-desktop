@@ -14,14 +14,20 @@ export interface AuthSettings {
   readonly credentialConfigured: boolean
 }
 
+export interface UpdateSettings {
+  /** 自动检查新版本（只提示，不自动下载） */
+  readonly autoCheck: boolean
+}
+
 export interface AppSettings {
   readonly auth: AuthSettings
-  // 未来新增：readonly ui: UiSettings; ...
+  readonly update: UpdateSettings
 }
 
 /** 可经 PATCH 写入的字段集合；派生字段刻意不在此类型中 */
 export interface WritableSettings {
   auth: { loginEnabled: boolean }
+  update: { autoCheck: boolean }
 }
 export type SettingsPatch = { [K in keyof WritableSettings]?: Partial<WritableSettings[K]> }
 

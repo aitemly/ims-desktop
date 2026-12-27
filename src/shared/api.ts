@@ -16,6 +16,7 @@ export type ApiErrorCode =
   | 'PASSWORD_UNCHANGED' // 新密码与当前密码相同
   | 'UNAUTHENTICATED' // 需要登录但本窗口无有效会话
   | 'LOGIN_DISABLED' // 未开启密码登录时调用登录
+  | 'UPDATE_UNAVAILABLE' // 当前环境或状态下不支持该更新操作 / 更新失败
 
 export interface ApiFailure {
   ok: false

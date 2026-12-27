@@ -1,4 +1,5 @@
-import { app, BrowserWindow, net } from 'electron'
+import { app, BrowserWindow, net, shell } from 'electron'
+import { autoUpdater } from 'electron-updater'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { APP_DISPLAY_NAME } from '../shared/app-info'
@@ -6,6 +7,9 @@ import { configureAboutPanel, configureAppDisplay } from './app-display'
 import { closeDatabase, getDatabase, initializeDatabase } from './database'
 import { registerAuthHandlers } from './auth'
 import { registerSettingsHandlers } from './settings'
+import { readSettings } from './settings/store'
+import { UpdateService } from './update/service'
+import { registerUpdateHandlers } from './update/ipc'
 import {
   handleGoodsImageProtocol, emptyGoodsImageTrash, goodsImageFileName,
   readLocalGoodsImage, readLocalGoodsImageSync, registerGoodsImageScheme
@@ -103,6 +107,17 @@ async function startApplication(): Promise<void> {
   console.log(`SQLite initialized at ${databaseInfo.filePath} (schema v${databaseInfo.schemaVersion})`)
   registerAuthHandlers()
   registerSettingsHandlers()
+  const updateService = new UpdateService({
+    updater: autoUpdater,
+    currentVersion: app.getVersion(),
+    isPackaged: app.isPackaged,
+    getAutoCheck: () => readSettings(getDatabase()).update.autoCheck,
+    openExternal: (url) => shell.openExternal(url),
+    beforeInstall: () => closeDatabase(),
+    feedUrlOverride: process.env.IMS_UPDATE_FEED_URL ?? null
+  })
+  registerUpdateHandlers(updateService)
+  app.on('before-quit', () => updateService.dispose())
   // 远端货品后端仍未注入生产切换（首次迁移与远端 Excel 导入/撤销未完成）。
   // 持久化为 remote 时管理器保持 remote，Renderer 显示远端状态页并要求显式切回本地。
   const remoteService = new RemoteConnectionService({
@@ -226,6 +241,7 @@ async function startApplication(): Promise<void> {
   // 只恢复本地配置与加密会话；远端网络校验在后台进行，不阻塞窗口创建。
   void remoteService.start()
   createWindow()
+  updateService.start()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

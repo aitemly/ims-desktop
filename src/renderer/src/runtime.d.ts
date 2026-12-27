@@ -6,6 +6,7 @@ import type { SettingsBridge } from '../../shared/settings'
 import type { DataSourceBridge } from '../../shared/data-source'
 import type { RemoteBridge } from '../../shared/remote'
 import type { MigrationBridge } from '../../shared/migration'
+import type { UpdateBridge } from '../../shared/update'
 
 declare global {
   interface Window {
@@ -17,6 +18,7 @@ declare global {
     readonly dataSourceApi: DataSourceBridge
     readonly remoteApi: RemoteBridge
     readonly migrationApi: MigrationBridge
+    readonly updateApi: UpdateBridge
   }
 }
 
