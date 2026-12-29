@@ -36,11 +36,11 @@ Token 与加密远端会话仍保存在原 `remote-session.enc`（配合 `safeSt
 
 ## 独立本地服务包（@ims/local-service）
 
-自 Task 06 起，业务库连接、001–014 历史迁移、历史 scrypt 密码函数（供 012 迁移兼容）、货品/颜色/库存/箱规事务、批量校验与导入计划、实例内撤销栈和图片文件存储均位于 workspace 包 `packages/local-service`（`@ims/local-service`）内。该包只依赖 Node 内置模块与 `@ims/contracts`，**不导入 Electron、React、主进程或远端实现**，不监听任何 HTTP 端口。
+自 Task 06 起，业务库连接、001–014 历史迁移、历史 scrypt 密码函数（供 012 迁移兼容）、货品/颜色/库存/箱规事务、批量校验与导入计划、实例内撤销栈和图片文件存储均位于 workspace 包 `packages/local-service`（`@ims/local-service`）内。自 Task 07 起包内还包含 Excel 导入解析/归档限制/导入预览（`import-excel.ts`，依赖纯 Node 的 `exceljs` 与色名匹配库 `@lostelk/nearest-color`）及受限迁移暂存实现；**仍不导入 Electron、React、主进程或远端实现**，不监听任何 HTTP 端口。
 
-`createLocalService({ dataDir })` 按实例创建服务（构造函数不触碰磁盘）；`initialize()` 负责迁移数据库、迁移旧 `product-images` 图片目录并清理图片回收区（幂等），`close()` 关闭实例连接并清空实例撤销栈（幂等）。主进程中的 `src/main/database.ts` 与 `src/main/goods.ts` 目前是薄兼容转发，统一委托给宿主唯一的默认 `LocalService` 实例（`src/main/local-service-host.ts`），保证单个业务库只有一个写入连接；其中 `getDatabase()` 仅供尚未迁移的导入导出/迁移直连使用，将在 Task 07 清理。业务库中的历史 `auth_user` / `app_settings` 表仅供 001–014 迁移兼容保留，绝不作为应用锁权威（应用锁权威在 `ims-app.db`）。
+`createLocalService({ dataDir })` 按实例创建服务（构造函数不触碰磁盘）；`initialize()` 负责迁移数据库、迁移旧 `product-images` 图片目录并清理图片回收区（幂等），`close()` 关闭实例连接并清空实例撤销栈（幂等）。主进程中的 `src/main/database.ts` 与 `src/main/goods.ts` 目前是薄兼容转发，统一委托给宿主唯一的默认 `LocalService` 实例（`src/main/local-service-host.ts`），保证单个业务库只有一个写入连接；Task 07 起导入导出 IPC、导出准备与首次迁移协调器均不再导入本地数据库或本地文件实现，统一使用显式快照/图片读取器和 `LocalService.migration` 受限数据端口；`getDatabase()` 仅保留给未注入连接的旧测试兼容路径。业务库中的历史 `auth_user` / `app_settings` 表仅供 001–014 迁移兼容保留，绝不作为应用锁权威（应用锁权威在 `ims-app.db`）。
 
-货品主图保存在 `app.getPath('userData')/goods-images/`，文件名由应用生成，界面通过自定义 `ims-image://` 协议读取（`ims-image://local/` 读本地文件，`ims-image://remote/<image-uuid>` 按远端会话鉴权读取）；替换或移除主图、删除货品时会删除旧图片文件。
+货品主图保存在 `app.getPath('userData')/goods-images/`，文件名由应用按 UUID 生成（内容不可变）。界面通过自定义 `ims-image://` 协议读取：宿主协议边界只做会话鉴权、主机/扩展名白名单和 Response 构造，不创建目录、不改名目录也不触碰文件路径；`local` 分支调用本地服务 `readImageData` 返回受限字节与 MIME，`remote/<image-uuid>` 由 `RemoteImageResolver` 按当前远端会话 Token 与 generation 鉴权读取（会话/世代变化中止并返回 410/401）。旧 `product-images` 目录迁移只在本地服务 `initialize()` 启动时发生，协议读取只按只读兜底查找旧目录文件。替换或移除主图、删除货品时会删除旧图片文件。
 
 每种颜色可上传缩略图作为颜色值，支持 PNG、JPG、WebP、GIF，单张不超过 10 MB；列表和卡片优先显示图片色样，无图片或图片加载失败时显示备用色值。颜色缩略图与货品主图存放于同一图片目录。替换、移除缩略图，删除颜色或货品时会清理对应文件；取消编辑不写入图片，保存失败会回收新上传文件并保留原图片。
 

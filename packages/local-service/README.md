@@ -3,7 +3,7 @@
 独立的 Node.js 本地服务包（前后端分离 Task 06 抽取）：
 
 - 拥有本地 SQLite 业务库（`ims-local.db`）连接、001–014 历史迁移、图片文件存储（`goods-images` 与旧 `product-images` 兼容迁移、回收站）、货品/颜色/库存/箱规事务、批量导入计划与写入、实例内撤销历史（上限 100，实例间隔离）及历史 scrypt 密码函数（供迁移 012 兼容）。
-- **纯 Node**：只依赖 `node:*` 内置模块和 `@ims/contracts`，不导入 Electron、React、桌面主进程或远端实现，不监听任何 HTTP 端口。
+- **纯 Node**：只依赖 `node:*` 内置模块、`@ims/contracts` 和纯 Node 库 `exceljs`（Excel 解析）与 `@lostelk/nearest-color`（自动色名匹配），不导入 Electron、React、桌面主进程或远端实现，不监听任何 HTTP 端口。
 - **历史认证数据不作为应用锁**：业务库里的 `auth_user`/`app_settings` 表只按历史迁移规则保留兼容结构；应用锁由宿主应用配置库 `ims-app.db` 管理。
 
 ## 编程接口
@@ -55,3 +55,14 @@ node packages/local-service/src/cli.ts stats --data-dir /tmp/ims-ls-demo
 - 包测试（原生 Node）：`pnpm --filter @ims/local-service test`（或仓库根 `pnpm run test:local-service`）
 - 类型检查与构建：`tsc --noEmit -p tsconfig.json`、`tsc -p tsconfig.build.json`
 - 隔离安装与运行验证（在仓库根执行）：`pnpm run test:local-service:isolated`
+
+## 受限业务接口（Task 07：图片、导入与首次迁移）
+
+本地服务通过实例方法暴露受限能力（除文档特别说明的同进程解码器工厂外，参数与返回值均为可 `structuredClone` 的纯数据，不暴露数据库句柄、窗口对象或文件路径）：
+
+- 图片：`readImageData({ fileName })` / `readImageByUrlData({ imageUrl })` 返回 `{ bytes, contentType } | null`。内部校验文件名/扩展名白名单、10 MiB 大小上限与 MIME 白名单，不返回路径，也不创建或改名目录（旧 `product-images` 目录仅在 `initialize()` 启动时迁移，读取时只做只读兜底查找）。
+- Excel 导入：`previewImportExcel(bytes, { inspectorFactory }?)` 与 `createImportTransfer({ inspectorFactory })` 负责 ZIP 归档限制（20 MB 文件 / 128 MB 解压 / 结构限制）、浮动图片位置/格式/大小校验、行解析、业务校验、导入计划与确认前基线复核及事务写入。图片解码取色通过显式接口注入（桌面注入 Chromium 检查器，纯 Node 测试可注入任意替身）；**未提供解码器时，含有效图片的预览显式抛 `IMPORT_IMAGE_DECODER_UNAVAILABLE`**，不含图片的预览正常完成。单格图片解码错误记入 `preview.issues` 并在 `finally` 关闭检查器。
+- 进程外纯数据导入接口：导出 `inspectImportWorkbookPictures(bytes)`（返回 `{ key, extension, data }[]` 与放置问题）与 `buildImportPreview({ buffer, current, inspections })`（应用外部传入的检查结果，纯数据调用零函数入参）。进程外调用方先扫描、再在拥有解码能力的一侧生成 `inspections`、最后回传生成预览。
+- 首次迁移：`service.migration` 实现 `LocalMigrationStagingPort`：
+  - `captureMigrationSnapshot(sourceInstanceId)` 在实例写互斥队列内完成一次性一致业务数据捕获和图片暂存（与本地导入及其他本地写入串行，不与正在异步暂存图片的单条写入交错），返回 `{ snapshotId, manifest }`；后续分片上传只通过 `readMigrationStagedFile`（带文件名白名单、SHA-256 与大小核验）读取暂存文件，不占用业务写锁。
+  - `getMigrationStats` / `getSourceInstanceId` / `loadMigrationPointer` / `saveMigrationPointer` / `loadMigrationManifest` / `hasMigrationSnapshotFiles` / `readMigrationProgress` / `writeMigrationProgress` / `discardMigrationSnapshot` 封装全部业务库元数据 SQL 与暂存目录读写（来源实例 ID 与迁移指针沿用 `app_metadata` 中 `migration_source_instance_id` / `first_migration_pointer` 键）。`snapshotId` 强制白名单 UUID 校验，内部暂存根目录为 `<dataDir>/migration-staging`，绝不接受外部传入路径。

@@ -219,3 +219,38 @@ test('real repository passes boundary checks and CLI entry point exits 0', () =>
   const cliOut = execFileSync(process.execPath, ['scripts/check-boundaries.mjs'], { cwd: repoRoot, encoding: 'utf8' })
   assert.match(cliOut, /Boundary check passed/)
 })
+
+test('migration coordinator boundary forbids local fs/SQLite/Electron/DB imports and global getDatabase calls', () => {
+  const bad = [
+    { code: "import { DatabaseSync } from 'node:sqlite'\nexport const x = DatabaseSync", kind: 'runtime-import' },
+    { code: "import fs from 'node:fs'\nexport const x = fs.existsSync", kind: 'runtime-import' },
+    { code: "import { existsSync } from 'node:fs'\nexport const x = existsSync", kind: 'runtime-import' },
+    { code: "import { rm } from 'node:fs/promises'\nexport const x = rm", kind: 'runtime-import' },
+    { code: "import path from 'node:path'\nexport const x = path.join", kind: 'runtime-import' },
+    { code: "import { BrowserWindow } from 'electron'\nexport const x = BrowserWindow", kind: 'runtime-import' },
+    { code: "import { getDatabase } from '../database'\nexport const x = getDatabase", kind: 'runtime-import' },
+    { code: "import { listGoods } from '../goods'\nexport const x = listGoods", kind: 'runtime-import' },
+    { code: "import { getDefaultLocalService } from '../local-service-host'\nexport const x = getDefaultLocalService", kind: 'runtime-import' },
+    { code: 'export function read() { return getDatabase() }', kind: 'no-local-db-call' }
+  ]
+  for (const item of bad) {
+    const violations = checkSources([{ filePath: 'src/main/migration/service.ts', code: item.code }])
+    assert.ok(violations.some((v) => v.kind === item.kind), `expected ${item.kind} for ${item.code}: ${details(violations)}`)
+  }
+  const clean = checkSources([{ filePath: 'src/main/migration/service.ts', code: "import type { LocalMigrationStagingPort } from '@ims/local-service'\nexport type P = LocalMigrationStagingPort" }])
+  assert.equal(clean.length, 0, details(clean))
+})
+
+test('goods-transfer orchestrator boundary forbids local DB/goods/local file imports and getDatabase fallback', () => {
+  for (const code of [
+    "import { getDatabase } from './database'\nexport const x = getDatabase",
+    "import { listGoods } from './goods'\nexport const x = listGoods",
+    "import { importGoodsBatch } from './goods'\nexport const x = importGoodsBatch",
+    "import { readLocalGoodsImage } from './goods-images'\nexport const x = readLocalGoodsImage",
+    "import { parseImport } from './goods-import'\nexport const x = parseImport",
+    'export const run = () => listGoods(getDatabase())'
+  ]) {
+    const violations = checkSources([{ filePath: 'src/main/goods-transfer.ts', code }])
+    assert.ok(violations.length > 0, `expected violation for ${code}`)
+  }
+})

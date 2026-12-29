@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { createServer } from 'vite'
+import { createTestLocalMigrationPort } from './helpers/test-migration-port.mjs'
 
 let vite
 let computeManifestSha256
@@ -243,14 +244,19 @@ function createFakeServer(options = {}) {
 
 function createServiceDeps(server, dir, sharedMeta, overrides = {}) {
   const images = imageMap()
-  return {
-    getGoodsSnapshot: () => localGoods(),
+  const meta = createMetadataStore(sharedMeta)
+  const localPort = createTestLocalMigrationPort({
+    goods: () => localGoods(),
     readImageSync: (url) => images.get(url) ?? null,
-    getActiveSource: () => 'local',
-    getSourceInstanceId: () => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
-    getRemoteClient: async () => ({ request: (opts) => server.request(opts) }),
     stagingRootDir: join(dir, 'staging'),
-    metadataStore: createMetadataStore(sharedMeta),
+    sourceInstanceId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+    pointerStore: meta
+  })
+  return {
+    local: localPort,
+    getActiveSource: () => 'local',
+    getRemoteClient: async () => ({ request: (opts) => server.request(opts) }),
+    getTargetKey: () => 'https://migration-test.local',
     sleep: async () => {},
     ...overrides
   }

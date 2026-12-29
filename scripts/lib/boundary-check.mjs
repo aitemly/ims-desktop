@@ -13,6 +13,8 @@ export const DESKTOP_BRIDGE_ADAPTER_FILE = 'src/renderer/src/desktop-adapter.ts'
 export function boundaryForPath(relPath) {
   const normalized = relPath.replaceAll(path.sep, '/')
   if (normalized.startsWith('packages/contracts/src/')) return 'contracts'
+  if (normalized === 'src/main/migration/service.ts') return 'migration-coordinator'
+  if (normalized === 'src/main/goods-transfer.ts') return 'transfer-orchestrator'
   if (normalized.startsWith('src/main/app-storage/')) return 'app-storage'
   if (normalized.startsWith('src/shared/')) return 'shared-forwarder'
   if (normalized.startsWith('packages/local-service/')) return 'local-service'
@@ -118,6 +120,9 @@ export function analyzeFile(filePath, code) {
     }
 
     if (node.type === 'Identifier' && isReferenceIdentifier(node, parent)) {
+      if (node.name === 'getDatabase' && parent && parent.type === 'CallExpression' && parent.callee === node) {
+        globalRefs.push({ name: 'getDatabase', line: node.loc.start.line })
+      }
       if (['process', 'Buffer', '__dirname', '__filename', 'window', 'global'].includes(node.name)) {
         globalRefs.push({ name: node.name, line: node.loc.start.line })
       }
@@ -261,12 +266,32 @@ export function checkAnalyzedFiles(analyses) {
         } else if (spec.startsWith('@ims/adapter-remote') || (resolveRelative(relPath, spec)?.startsWith('packages/adapter-remote'))) {
           fail(item.kind, `local-service 禁止${tag}远端适配器：${spec}`, item.line)
         }
+      } else if (boundary === 'migration-coordinator') {
+        const resolved = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
+        const localTargets = new Set(['src/main/database', 'src/main/goods', 'src/main/goods-images', 'src/main/goods-import'])
+        if (isElectronImport(spec)) fail(item.kind, `迁移协调器禁止导入 Electron（窗口事件由宿主回调处理）：${spec}`, item.line)
+        else if (['node:sqlite', 'sqlite', 'node:fs', 'node:fs/promises', 'node:path'].includes(spec)) fail(item.kind, `迁移协调器禁止直接操作 SQLite 或本地文件系统：${spec}`, item.line)
+        else if (localTargets.has(resolved) || resolved.startsWith('src/main/migrations')) fail(item.kind, `迁移协调器禁止导入本地数据库或本地文件实现：${spec}`, item.line)
+        else if (item.kind === 'runtime-import' && (spec.includes('local-service') || resolved.startsWith('packages/local-service') || spec.startsWith('./database') || spec.startsWith('../database'))) {
+          fail(item.kind, `迁移协调器禁止运行时直连本地实现（本地快照只经受限数据端口）：${spec}`, item.line)
+        }
+      } else if (boundary === 'transfer-orchestrator') {
+        const resolved = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
+        const localTargets = new Set(['src/main/database', 'src/main/goods', 'src/main/goods-images', 'src/main/goods-import'])
+        if (spec === 'node:sqlite' || spec === 'sqlite') fail(item.kind, `导入导出编排禁止直连 SQLite：${spec}`, item.line)
+        else if (localTargets.has(resolved) || resolved.startsWith('src/main/migrations')) fail(item.kind, `导入导出编排禁止导入本地数据库或本地业务读写实现：${spec}`, item.line)
       } else if (boundary === 'adapter-remote') {
         const resolvedAdapter = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
         if (spec === 'node:sqlite' || spec === 'sqlite' || resolvedAdapter === 'src/main/database' || resolvedAdapter.startsWith('src/main/goods') || resolvedAdapter.startsWith('src/main/migrations')) fail(item.kind, `adapter-remote 禁止直连 SQLite 或本地业务实现：${spec}`, item.line)
         else if (spec.includes('local-service') || resolveRelative(relPath, spec)?.startsWith('packages/local-service')) {
           fail(item.kind, `adapter-remote 禁止依赖 local-service：${spec}`, item.line)
         }
+      }
+    }
+
+    if (boundary === 'migration-coordinator' || boundary === 'transfer-orchestrator') {
+      for (const call of analysis.globalRefs.filter((r) => r.name === 'getDatabase')) {
+        fail('no-local-db-call', `禁止调用兼容全局 getDatabase()（须使用显式注入的服务快照/端口）`, call.line)
       }
     }
 

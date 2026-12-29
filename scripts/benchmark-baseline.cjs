@@ -174,7 +174,8 @@ async function main() {
   })
   goodsModule.registerGoodsHandlers(manager)
   registerDataSourceHandlers(manager)
-  transferModule.registerGoodsTransferHandlers({ manager })
+  const benchLocalLoader = async (url) => { if (!url || !url.startsWith('ims-image://local/')) return null; try { const b = await fsp.readFile(path.join(imageDir, url.slice('ims-image://local/'.length))); return { bytes: b, contentType: 'image/png' } } catch { return null } }
+  transferModule.registerGoodsTransferHandlers({ manager, loadImage: benchLocalLoader })
   imageModule.handleGoodsImageProtocol()
 
   const { createRemoteConnectionConfigStore } = await server.ssrLoadModule('/src/main/remote/config-store.ts')
@@ -190,20 +191,12 @@ async function main() {
 
   const { MigrationService } = await server.ssrLoadModule('/src/main/migration/service.ts')
   const { registerMigrationHandlers } = await server.ssrLoadModule('/src/main/migration/ipc.ts')
+  const { getDefaultLocalService } = await server.ssrLoadModule('/src/main/local-service-host.ts')
   const migrationService = new MigrationService({
-    getGoodsSnapshot: () => goodsModule.listGoods(db),
-    readImageSync: () => null,
-    getActiveSource: () => manager.getState().active,
-    getSourceInstanceId: () => '11111111-2222-4333-8444-555555555555',
+    local: getDefaultLocalService().migration,
+    getActiveSource: () => dataSourceManager.getState().active,
     getRemoteClient: async () => null,
-    stagingRootDir: path.join(directory, 'migration-staging'),
-    metadataStore: {
-      load: () => db.prepare('SELECT value FROM app_metadata WHERE key = ?').get('first_migration_pointer')?.value ?? null,
-      save: (value) => {
-        if (value === null) db.prepare('DELETE FROM app_metadata WHERE key = ?').run('first_migration_pointer')
-        else db.prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('first_migration_pointer', value)
-      }
-    }
+    getTargetKey: () => null
   })
   registerMigrationHandlers(migrationService)
   ipcMain.handle('update:get-state', () => ({
@@ -300,7 +293,7 @@ async function main() {
   const xlsxPrepareStart = performance.now()
   const xlsxPrepared = await transferModule.prepareExportDocument(
     { goodsIds: snapshot.map((g) => g.id), dimension: 'goods', format: 'xlsx', fields: exportFields },
-    { goods: snapshot }
+    { goods: snapshot, loadImage: benchLocalLoader }
   )
   const xlsxPrepareMs = performance.now() - xlsxPrepareStart
   const xlsxWriteStart = performance.now()
@@ -314,7 +307,7 @@ async function main() {
   const pdfPrepareStart = performance.now()
   const pdfPrepared = await transferModule.prepareExportDocument(
     { goodsIds: pdfSnapshot.map((g) => g.id), dimension: 'goods', format: 'pdf', fields: exportFields },
-    { goods: pdfSnapshot }
+    { goods: pdfSnapshot, loadImage: benchLocalLoader }
   )
   const pdfPrepareMs = performance.now() - pdfPrepareStart
   const pdfPrintStart = performance.now()

@@ -64,3 +64,12 @@ pnpm run build:contracts   # tsc -p packages/contracts/tsconfig.build.json（.ts
 
 - 隔离夹具：`node scripts/build-baseline-fixtures.mjs`（默认在系统临时目录构建并在完成后清理；`--keep` 或 `--out <dir>` 保留）；自动化校验在 `tests/baseline-fixtures.test.mjs` 随 `pnpm test` 运行。
 - 性能基准：`pnpm run bench:baseline`（自动先执行生产构建，再用真实 Electron 在临时 `userData` 上测量窗口可交互时间、IPC 列表加载、带图导入/导出和进程树峰值内存；`IMS_BENCH_OUT` 指定 JSON 输出路径）。
+
+
+### 迁移协调器与导入导出编排边界（Task 07）
+
+- `scripts/lib/boundary-check.mjs` 新增两个显式目录边界：`migration-coordinator`（`src/main/migration/service.ts`）与 `transfer-orchestrator`（`src/main/goods-transfer.ts`）。
+  - 迁移协调器只依赖 `LocalMigrationStagingPort` 受限数据接口与远端 HTTP 请求器获取器，禁止导入 Electron、`node:fs`/`node:fs/promises`/`node:path`/`node:sqlite`、本地数据库或本地业务读写实现，禁止调用兼容全局 `getDatabase()`。
+  - 导入导出编排只做窗口/来源/generation/有效期令牌管理、文件选择、20 MB 受限读取、Excel/PDF 生成与 Chromium PDF 打印、文件保存对话框；解析、归档限制、图片检查调度、业务校验与事务确认全部通过 `DataSourceManager` 路由到对应数据源实现（本地由 `LocalService.createImportTransfer` 承载）。禁止导入 `database`/`goods`/`goods-images`/`goods-import` 或调用 `getDatabase()`。
+  - 导出函数 `prepareExportDocument` 强制要求显式传入 `goods`（活动源快照）与 `loadImage`（图片读取器），删除默认读取本地目录的路径。
+- 面向进程外的纯数据接口（Task 08 Utility Process RPC 直接复用）：本地迁移端口所有方法与图片读取 `readImageData({ fileName })` 的入参和返回值均为可 `structuredClone` 的数据；带图 Excel 导入在进程外场景走“`inspectImportWorkbookPictures(bytes)` 返回图片字节与定位键 → 宿主/解码端解码取色 → `buildImportPreview({ buffer, current, inspections })` 回传纯数据检查结果”的两阶段纯数据流程，跨进程不传递函数、数据库句柄、窗口或任意文件路径。

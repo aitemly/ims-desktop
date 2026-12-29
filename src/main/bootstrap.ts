@@ -1,28 +1,21 @@
 import { BrowserWindow, net, shell } from 'electron'
-import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
 import { bootstrapApplicationStorage, type AppStorageHandle } from './app-storage/bootstrap'
 import { AuthService, registerAuthHandlers } from './auth'
 import { registerSettingsHandlers, SettingsService } from './settings'
 import { readSettings } from './settings/store'
-import { closeDatabase, getDatabase } from './database'
+import { getDefaultLocalService } from './local-service-host'
 import { UpdateService } from './update/service'
 import { registerUpdateHandlers } from './update/ipc'
-import {
-  goodsImageFileName,
-  handleGoodsImageProtocol,
-  readLocalGoodsImage,
-  readLocalGoodsImageSync,
-  type GoodsImageProtocolOptions
-} from './goods-images'
-import { createLocalGoodsDataAccess, listGoods, registerGoodsHandlers } from './goods'
+import { handleGoodsImageProtocol, type GoodsImageProtocolOptions } from './goods-images'
 import { createRemoteSessionGoodsBackend } from './adapter-remote/session-backend'
 import type { DataSource } from '../shared/data-source'
+import { registerGoodsHandlers } from './goods'
 import { DataSourceManager } from './data-source/manager'
 import { createWindowPrecheckBroker, registerDataSourceHandlers } from './data-source/ipc'
 import { DataSourceError } from './data-source/errors'
 import type { GoodsDataAccess } from './data-access/types'
-import { createLocalGoodsImportTransfer, registerGoodsTransferHandlers, type ExportImageLoader } from './goods-transfer'
+import { registerGoodsTransferHandlers, type ExportImageLoader } from './goods-transfer'
+import { createImportImageInspector } from './goods-import-images'
 import { createRemoteConnectionConfigStore } from './remote/config-store'
 import { createElectronRemoteSessionStore } from './remote/electron-session-store'
 import { RemoteImageResolver, parseRemoteImageId } from './remote/image-resolver'
@@ -31,12 +24,7 @@ import { RemoteConnectionService } from './remote/service'
 import { MigrationService } from './migration/service'
 import { MIGRATION_CHANNELS as MC } from './ipc/channels'
 import { protectedHandle } from './auth-guard'
-import {
-  LOCAL_SOURCE_INSTANCE_METADATA_KEY,
-  MIGRATION_POINTER_METADATA_KEY,
-  type MigrationResult,
-  type MigrationState
-} from '../shared/migration'
+import type { MigrationResult, MigrationState } from '../shared/migration'
 
 export interface BootstrapMainServicesOptions {
   readonly userDataDir: string
@@ -83,6 +71,8 @@ function emptyMigrationResult<T>(message: string): MigrationResult<T> {
  */
 export async function bootstrapMainServices(options: BootstrapMainServicesOptions): Promise<MainServicesComposition> {
   const enableLocalService = options.enableLocalService ?? true
+  // 本地服务实例由 LocalService 拥有业务库连接、撤销栈与受限本地接口；纯远端装配不实例化本地服务
+  const localService = enableLocalService ? getDefaultLocalService() : null
   const appStorage = bootstrapApplicationStorage({ userDataDir: options.userDataDir, setAsDefault: true })
 
   const authService = new AuthService(appStorage.database, appStorage.lockRecoveryMessage)
@@ -97,21 +87,32 @@ export async function bootstrapMainServices(options: BootstrapMainServicesOption
     getAutoCheck: () => readSettings(appStorage.database).update.autoCheck,
     openExternal: (url) => shell.openExternal(url),
     beforeInstall: () => {
-      closeDatabase()
+      localService?.close()
       options.beforeInstall?.()
     },
     feedUrlOverride: options.feedUrlOverride ?? null
   })
   registerUpdateHandlers(updateService)
 
+  const remoteConfigStore = createRemoteConnectionConfigStore(appStorage.database)
   const remoteService = new RemoteConnectionService({
-    config: createRemoteConnectionConfigStore(appStorage.database),
+    config: remoteConfigStore,
     sessions: createElectronRemoteSessionStore()
   })
 
   const precheckBroker = createWindowPrecheckBroker()
-  const localBackend: GoodsDataAccess | undefined = enableLocalService
-    ? createLocalGoodsDataAccess()
+  const localBackend: GoodsDataAccess | undefined = localService
+    ? {
+        list: (ctx) => { localService.initialize(); return localService.goods.list(ctx) },
+        listPage: (ctx, q) => { localService.initialize(); return localService.goods.listPage(ctx, q) },
+        listCartonSizes: (ctx) => { localService.initialize(); return localService.goods.listCartonSizes(ctx) },
+        create: (ctx, i) => { localService.initialize(); return localService.goods.create(ctx, i) },
+        update: (ctx, id, i) => { localService.initialize(); return localService.goods.update(ctx, id, i) },
+        updateStock: (ctx, id, st) => { localService.initialize(); return localService.goods.updateStock(ctx, id, st) },
+        remove: (ctx, id) => { localService.initialize(); return localService.goods.remove(ctx, id) },
+        removeMany: (ctx, ids) => { localService.initialize(); return localService.goods.removeMany(ctx, ids) },
+        undo: (ctx) => { localService.initialize(); return localService.goods.undo(ctx) }
+      }
     : undefined
   const remoteBackend: GoodsDataAccess | undefined = options.remoteGoodsBackend
     ?? (options.enableRemoteDataBackend ? createRemoteSessionGoodsBackend({ remoteService }) : undefined)
@@ -128,7 +129,7 @@ export async function bootstrapMainServices(options: BootstrapMainServicesOption
       ...(remoteBackend ? { remote: remoteBackend } : {})
     },
     defaultSource,
-    ...(enableLocalService ? { transfer: { local: createLocalGoodsImportTransfer() } } : {}),
+    ...(localService ? { transfer: { local: localService.createImportTransfer({ inspectorFactory: createImportImageInspector }) } } : {}),
     persistence: appStorage.dataSourcePersistence,
     precheck: (request) => precheckBroker.collect(request.target),
     switchBlocker: () => {
@@ -160,52 +161,20 @@ export async function bootstrapMainServices(options: BootstrapMainServicesOption
     }
   })
 
-  const loadOrCreateSourceInstanceId = (): string => {
-    const database = getDatabase()
-    const row = database
-      .prepare('SELECT value FROM app_metadata WHERE key = ?')
-      .get(LOCAL_SOURCE_INSTANCE_METADATA_KEY) as { value: string } | undefined
-    if (row?.value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.value)) return row.value
-    const id = randomUUID()
-    database.prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-      .run(LOCAL_SOURCE_INSTANCE_METADATA_KEY, id)
-    return id
-  }
-
   const getMigrationService = (): MigrationService => {
-    if (!enableLocalService) throw new DataSourceError('LOCAL_DATA_UNAVAILABLE', '本地服务未启用，无法执行本地首次迁移')
+    if (!enableLocalService || !localService) throw new DataSourceError('LOCAL_DATA_UNAVAILABLE', '本地服务未启用，无法执行本地首次迁移')
     if (migrationService) return migrationService
+    // 迁移协调器只通过受限数据端口读写本地快照与指针；本地迁移接口需远端迁移 HTTP 能力与本地快照能力同时具备
     migrationService = new MigrationService(
       {
-        getGoodsSnapshot: () => listGoods(getDatabase()),
-        readImageSync: (imageUrl) => {
-          try { return readLocalGoodsImageSync(goodsImageFileName(imageUrl)) } catch { return null }
-        },
+        local: localService.migration,
         getActiveSource: () => dataSourceManager.getState().active,
-        getSourceInstanceId: () => loadOrCreateSourceInstanceId(),
         getRemoteClient: async () => {
           await remoteService.start()
           const state = await remoteService.getState()
           return state.status === 'authenticated' ? remoteService.authenticatedClient() : null
         },
-        stagingRootDir: join(options.userDataDir, 'migration-staging'),
-        metadataStore: {
-          load: () => {
-            const row = getDatabase()
-              .prepare('SELECT value FROM app_metadata WHERE key = ?')
-              .get(MIGRATION_POINTER_METADATA_KEY) as { value: string } | undefined
-            return row?.value ?? null
-          },
-          save: (value) => {
-            if (value === null) {
-              getDatabase().prepare('DELETE FROM app_metadata WHERE key = ?').run(MIGRATION_POINTER_METADATA_KEY)
-            } else {
-              getDatabase()
-                .prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-                .run(MIGRATION_POINTER_METADATA_KEY, value)
-            }
-          }
-        }
+        getTargetKey: () => remoteConfigStore.load().serviceUrl || null
       },
       (state) => {
         for (const window of BrowserWindow.getAllWindows()) {
@@ -259,15 +228,16 @@ export async function bootstrapMainServices(options: BootstrapMainServicesOption
 
   const goodsImageOptions: GoodsImageProtocolOptions = {
     resolveRemoteImage: (imageId) => remoteImages.load(imageId),
-    localImagesEnabled: () => enableLocalService
+    localImagesEnabled: () => enableLocalService,
+    resolveLocalImage: (fileName) => localService ? localService.readImageData({ fileName }) : Promise.resolve(null)
   }
   if (options.registerProtocol) options.registerProtocol(goodsImageOptions)
   else handleGoodsImageProtocol(goodsImageOptions)
 
   const loadExportImage: ExportImageLoader = async (url) => {
     if (url.startsWith('ims-image://local/')) {
-      if (!enableLocalService) return null
-      try { return await readLocalGoodsImage(goodsImageFileName(url)) } catch { return null }
+      if (!localService) return null
+      try { return await localService.readImageByUrlData({ imageUrl: url }) } catch { return null }
     }
     const imageId = parseRemoteImageId(url)
     if (!imageId) return null
@@ -292,9 +262,9 @@ export async function bootstrapMainServices(options: BootstrapMainServicesOption
     remoteService,
     dataSourceManager,
     getMigrationService: () => getMigrationService(),
-    closeBusinessDatabase: () => { closeDatabase() },
+    closeBusinessDatabase: () => { localService?.close() },
     closeAll: () => {
-      closeDatabase()
+      localService?.close()
       appStorage.close()
     }
   }

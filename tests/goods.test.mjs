@@ -112,7 +112,13 @@ before(async () => {
   })
   goodsModule.registerGoodsHandlers(dataSourceManager)
   registerDataSourceHandlers(dataSourceManager)
-  transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager })
+  const localExportLoader = async (url) => {
+    if (!url || !url.startsWith('ims-image://local/')) return null
+    const fileName = url.slice('ims-image://local/'.length)
+    const bytes = await readFile(join(directory, 'goods-images', fileName)).catch(() => null)
+    return bytes ? { bytes, contentType: 'image/png' } : null
+  }
+  transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: localExportLoader })
   await server.ssrLoadModule('/src/preload/index.ts')
   ;({ createColorDraft } = await server.ssrLoadModule('/apps/ui/src/components/goods-drafts.ts'))
   ;({ GoodsForm } = await server.ssrLoadModule('/apps/ui/src/components/GoodsForm.tsx'))
@@ -363,34 +369,41 @@ test('every goods, transfer and data source IPC channel rejects unauthenticated 
   }
 })
 
-test('legacy images move to the goods directory and mixed directories remain readable', async () => {
-  const legacyDirectory = join(directory, 'product-images')
-  const goodsDirectory = join(directory, 'goods-images')
-  const fileName = '00000000-0000-4000-8000-000000000001.png'
-  const fallbackFile = '00000000-0000-4000-8000-000000000002.png'
-  await mkdir(legacyDirectory)
-  await writeFile(join(legacyDirectory, fileName), 'legacy-image-bytes')
+test('image protocol serves restricted bytes without creating or renaming directories; startup migrates legacy dir', async () => {
   const images = await server.ssrLoadModule('/src/main/goods-images.ts')
-  images.handleGoodsImageProtocol()
-  // Task 04 起注册协议本身不触碰本地目录；首次本地图片请求时按需迁移旧目录
-  await access(legacyDirectory)
-  const handler = imageHandlers.get('ims-image')
-  assert.equal(await (await handler({ url: images.goodsImageUrl(fileName) })).text(), 'legacy-image-bytes')
-  await assert.rejects(access(legacyDirectory))
-  assert.equal(await readFile(join(goodsDirectory, fileName), 'utf8'), 'legacy-image-bytes')
-  // 畸形转义序列按普通文件名处理：命中白名单拒绝，而不是让处理器抛异常
-  assert.equal((await handler({ url: 'ims-image://local/%E0%A4%A.png' })).status, 404)
-  await mkdir(legacyDirectory)
-  await writeFile(join(legacyDirectory, fallbackFile), 'fallback-image-bytes')
-  images.handleGoodsImageProtocol()
-  assert.equal(await (await imageHandlers.get('ims-image')({ url: images.goodsImageUrl(fallbackFile) })).text(), 'fallback-image-bytes')
-  const saved = await images.saveGoodsImage('png', new TextEncoder().encode('new-image-bytes'))
-  assert.equal(await readFile(join(goodsDirectory, saved), 'utf8'), 'new-image-bytes')
-  await images.deleteGoodsImage(fallbackFile)
-  await assert.rejects(access(join(legacyDirectory, fallbackFile)))
-  await images.deleteGoodsImage(saved)
-  await assert.rejects(access(join(goodsDirectory, saved)))
+  const freshDir = await mkdtemp(join(tmpdir(), 'ims-proto-pure-'))
+  const pathExists = async (p) => { try { await access(p); return true } catch { return false } }
+  try {
+    const { createLocalService } = await import('@ims/local-service')
+    const freshService = createLocalService({ dataDir: freshDir })
+    freshService.initialize()
+    await mkdir(join(freshDir, 'product-images'), { recursive: true })
+    await writeFile(join(freshDir, 'product-images', '00000000-0000-4000-8000-000000000001.png'), 'legacy-image-bytes')
+    const targetFile = '00000000-0000-4000-8000-000000000001.png'
+    handleProtocol(images, freshService)
+    assert.equal(await pathExists(join(freshDir, 'product-images')), true, 'protocol registration must not rename legacy directory')
+    assert.equal(await pathExists(join(freshDir, 'goods-images')), false, 'protocol registration must not create goods-images directory')
+    const handler = imageHandlers.get('ims-image')
+    assert.equal(await (await handler({ url: images.goodsImageUrl(targetFile) })).text(), 'legacy-image-bytes')
+    assert.equal(await pathExists(join(freshDir, 'product-images')), true, 'protocol read must not rename legacy directory')
+    assert.equal(await pathExists(join(freshDir, 'goods-images')), false, 'protocol read must not create directories')
+    assert.equal((await handler({ url: 'ims-image://local/%E0%A4%A.png' })).status, 404)
+
+    // 本地服务启动（initialize）时才执行旧目录迁移
+    freshService.close()
+    const restarted = createLocalService({ dataDir: freshDir })
+    restarted.initialize()
+    assert.equal(await pathExists(join(freshDir, 'product-images')), false)
+    assert.equal(await readFile(join(freshDir, 'goods-images', targetFile), 'utf8'), 'legacy-image-bytes')
+    restarted.close()
+  } finally {
+    await rm(freshDir, { recursive: true, force: true })
+  }
 })
+
+function handleProtocol(images, service) {
+  images.handleGoodsImageProtocol({ resolveLocalImage: (name) => service.readImageData({ fileName: name }) })
+}
 
 test('image protocol requires a session once password login is enabled', async () => {
   const images = await server.ssrLoadModule('/src/main/goods-images.ts')
@@ -1472,7 +1485,7 @@ test('PDF card titles identify goods and colors independently of selected fields
   const goods = created.goods
   try {
     const colorRequest = { goodsIds: [goods.id], dimension: 'color', format: 'pdf', fields: ['colorStock'] }
-    const prepared = await prepareExportDocument(colorRequest)
+    const prepared = await prepareExportDocument(colorRequest, { goods: [goods], loadImage: async () => null })
     const expectedTitles = goods.colors.map((color) => [goods.articleNumber, color.code, color.colorName].filter(Boolean).join(' · '))
     assert.deepEqual(prepared.document.cardTitles, expectedTitles)
     assert.deepEqual(prepared.document.fields, ['colorStock'])
@@ -1480,7 +1493,7 @@ test('PDF card titles identify goods and colors independently of selected fields
     assert.deepEqual([...prepared.html.matchAll(/<h2>(.*?)<\/h2>/g)].map((match) => match[1]), expectedTitles)
     assert.doesNotMatch(prepared.html, /货品资料 · \d|<dt>货号<\/dt>|<dt>颜色编码<\/dt>/)
 
-    const goodsExport = await prepareExportDocument({ ...colorRequest, dimension: 'goods', fields: ['stock'] })
+    const goodsExport = await prepareExportDocument({ ...colorRequest, dimension: 'goods', fields: ['stock'] }, { goods: [goods], loadImage: async () => null })
     assert.match(goodsExport.html, /<h2>PDF-TITLE-001<\/h2>/)
 
     const changed = await call('update', goods.id, { ...goods, image: { kind: 'keep' },
@@ -1488,7 +1501,7 @@ test('PDF card titles identify goods and colors independently of selected fields
     })
     assert.equal(changed.ok, true)
     assert.equal(documentHtml(prepared.document), prepared.html, 'saved PDF keeps the previewed titles')
-    assert.deepEqual((await prepareExportDocument({ ...colorRequest, format: 'xlsx' })).document.cardTitles, undefined)
+    assert.deepEqual((await prepareExportDocument({ ...colorRequest, format: 'xlsx' }, { goods: [goods], loadImage: async () => null })).document.cardTitles, undefined)
   } finally { await call('remove', goods.id) }
 })
 

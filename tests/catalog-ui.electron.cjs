@@ -367,20 +367,24 @@ async function main() {
   registerRemoteHandlers(remoteService)
   const { registerMigrationHandlers } = await server.ssrLoadModule('/src/main/migration/ipc.ts')
   const { MigrationService } = await server.ssrLoadModule('/src/main/migration/service.ts')
+  const { createTestLocalMigrationPort } = await import('./helpers/test-migration-port.mjs')
   const migrationService = new MigrationService({
-    getGoodsSnapshot: () => goodsModule.listGoods(databaseModule.getDatabase()),
-    readImageSync: () => null,
-    getActiveSource: () => dataSourceManager.getState().active,
-    getSourceInstanceId: () => '11111111-2222-4333-8444-555555555555',
-    getRemoteClient: async () => null,
-    stagingRootDir: join(directory, 'migration-staging'),
-    metadataStore: {
-      load: () => databaseModule.getDatabase().prepare('SELECT value FROM app_metadata WHERE key = ?').get('first_migration_pointer')?.value ?? null,
-      save: (value) => {
-        if (value === null) databaseModule.getDatabase().prepare('DELETE FROM app_metadata WHERE key = ?').run('first_migration_pointer')
-        else databaseModule.getDatabase().prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('first_migration_pointer', value)
+    local: createTestLocalMigrationPort({
+      goods: () => goodsModule.listGoods(databaseModule.getDatabase()),
+      readImageSync: () => null,
+      stagingRootDir: join(directory, 'migration-staging'),
+      sourceInstanceId: '11111111-2222-4333-8444-555555555555',
+      pointerStore: {
+        load: () => databaseModule.getDatabase().prepare('SELECT value FROM app_metadata WHERE key = ?').get('first_migration_pointer')?.value ?? null,
+        save: (value) => {
+          if (value === null) databaseModule.getDatabase().prepare('DELETE FROM app_metadata WHERE key = ?').run('first_migration_pointer')
+          else databaseModule.getDatabase().prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('first_migration_pointer', value)
+        }
       }
-    }
+    }),
+    getActiveSource: () => dataSourceManager.getState().active,
+    getRemoteClient: async () => null,
+    getTargetKey: () => null
   })
   registerMigrationHandlers(migrationService)
   // 本测试不覆盖自动更新；注册确定的 unsupported 桩，避免窗口挂载 UpdateProvider 时产生未预期 console.error。
@@ -394,7 +398,13 @@ async function main() {
     }
   }))
   void remoteService.start()
-  transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager })
+  const explicitLocalImageLoader = async (url) => {
+    if (!url || !url.startsWith('ims-image://local/')) return null
+    const fileName = new URL(url).pathname.slice(1)
+    const bytes = await readFile(join(directory, 'goods-images', fileName)).catch(() => null)
+    return bytes ? { bytes, contentType: 'image/png' } : null
+  }
+  transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: explicitLocalImageLoader })
   const imageModule = await server.ssrLoadModule('/src/main/goods-images.ts')
   imageModule.handleGoodsImageProtocol()
   const sampleImage = nativeImage.createFromBitmap(Buffer.from([0, 0, 255, 255]), { width: 1, height: 1 }).toPNG()
@@ -1544,7 +1554,7 @@ async function main() {
     // Create a longer document as a regression check for pagination and final records.
     const all = await handlers.get('goods:list')(authenticatedEvent)
     const prepared = await transferModule.prepareExportDocument({ goodsIds: all.slice(0, 12).map((item) => item.id), dimension: 'color', format: 'pdf',
-      fields: ['articleNumber', 'name', 'code', 'colorName', 'colorHex', 'colorImageUrl', 'colorStock', 'colorUnitPrice', 'colorWeight'] })
+      fields: ['articleNumber', 'name', 'code', 'colorName', 'colorHex', 'colorImageUrl', 'colorStock', 'colorUnitPrice', 'colorWeight'] }, { goods: all, loadImage: explicitLocalImageLoader })
     await writeFile(join(artifacts, 'multipage-colors.pdf'), await transferModule.printDocumentPdf(prepared.html))
     assert.match(prepared.html, /共 36 条记录/)
   })
@@ -1808,7 +1818,7 @@ async function main() {
 
   await check('existing color-dimension Excel exports import their embedded pictures into new goods', async () => {
     const { documentWorkbook } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
-    const prepared = await transferModule.prepareExportDocument({ goodsIds: [imageImportOriginal.id], dimension: 'color', format: 'xlsx', fields: ['articleNumber', 'code', 'imageUrl', 'colorImageUrl', 'colorHex'] })
+    const prepared = await transferModule.prepareExportDocument({ goodsIds: [imageImportOriginal.id], dimension: 'color', format: 'xlsx', fields: ['articleNumber', 'code', 'imageUrl', 'colorImageUrl', 'colorHex'] }, { goods: await handlers.get('goods:list')(authenticatedEvent), loadImage: explicitLocalImageLoader })
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.load(await documentWorkbook(prepared.document))
     const sheet = workbook.getWorksheet('货品数据')

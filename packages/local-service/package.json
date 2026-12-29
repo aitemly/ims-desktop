@@ -31,6 +31,14 @@
     "./import-plan": {
       "types": "./src/import-plan.ts",
       "default": "./src/import-plan.ts"
+    },
+    "./migration/*": {
+      "types": "./src/migration/*.ts",
+      "default": "./src/migration/*.ts"
+    },
+    "./import-excel": {
+      "types": "./src/import-excel.ts",
+      "default": "./src/import-excel.ts"
     }
   },
   "bin": {
@@ -43,7 +51,9 @@
     "start": "node dist/cli.js"
   },
   "dependencies": {
-    "@ims/contracts": "workspace:*"
+    "@ims/contracts": "workspace:*",
+    "@lostelk/nearest-color": "1.0.4",
+    "exceljs": "4.4.0"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

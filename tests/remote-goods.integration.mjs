@@ -10,6 +10,7 @@ import { createServer as createNetServer } from 'node:net'
 import { createServer } from 'vite'
 import zlib from 'node:zlib'
 import { registerSharedContract } from './helpers/remote-goods-contract.mjs'
+import { createTestLocalMigrationPort } from './helpers/test-migration-port.mjs'
 
 const serviceDirectory = resolve(fileURLToPath(new URL('../..', import.meta.url)), 'ims-service')
 const binary = join(serviceDirectory, 'target/debug/ims-service')
@@ -338,16 +339,16 @@ test('real service completes first migration end-to-end with image mapping, veri
   const stagingRoot = join(temporaryDirectory, 'real-migration-staging')
   let metadataPointer = null
   const service = new MigrationService({
-    getGoodsSnapshot: () => localSnapshot,
-    readImageSync: (imageUrl) => files.get(imageUrl.slice('ims-image://local/'.length)) ?? null,
+    local: createTestLocalMigrationPort({
+      goods: () => localSnapshot,
+      readImageSync: (imageUrl) => files.get(imageUrl.slice('ims-image://local/'.length)) ?? null,
+      stagingRootDir: stagingRoot,
+      sourceInstanceId: 'aaaaaaaa-1111-4222-8333-444444444444',
+      pointerStore: { load: () => metadataPointer, save: (value) => { metadataPointer = value } }
+    }),
     getActiveSource: () => 'local',
-    getSourceInstanceId: () => 'aaaaaaaa-1111-4222-8333-444444444444',
     getRemoteClient: async () => httpClient,
-    stagingRootDir: stagingRoot,
-    metadataStore: {
-      load: () => metadataPointer,
-      save: (value) => { metadataPointer = value }
-    }
+    getTargetKey: () => url
   })
 
   const pre = await service.precheck()

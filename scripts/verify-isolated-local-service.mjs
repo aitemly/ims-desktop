@@ -47,7 +47,7 @@ try {
   process.stdout.write(run('pnpm', ['install', '--prefer-offline']))
 
   // 断言无 Electron、无 React 安装或链接
-  for (const pkg of ['electron', 'electron-updater', 'react', 'react-dom', 'exceljs']) {
+  for (const pkg of ['electron', 'electron-updater', 'react', 'react-dom']) {
     for (const base of ['node_modules', 'packages/local-service/node_modules']) {
       assert.equal(existsSync(join(tempRoot, base, pkg)), false, `${pkg} must not be present under ${base}`)
     }

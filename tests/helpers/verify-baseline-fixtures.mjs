@@ -13,6 +13,7 @@ import {
   sha256Hex
 } from './baseline-fixtures.mjs'
 import { createNodeSsrHarness } from './node-ssr-server.mjs'
+import { createTestLocalMigrationPort } from './test-migration-port.mjs'
 
 async function readResponseBody(response) {
   return Buffer.from(await response.arrayBuffer())
@@ -189,24 +190,26 @@ export async function verifyBaselineFixtures({ parentDir, expected = null }) {
       } else if (name === 'unfinished-migration') {
         const stagingRootDir = join(built.userData, 'migration-staging')
         const service = new MigrationService({
-          getGoodsSnapshot: () => fixtureModules.listGoods(db),
-          readImageSync: (url) => {
-            const file = url.slice('ims-image://local/'.length)
-            return existsSync(join(built.userData, 'goods-images', file))
-              ? { bytes: requireBytes(join(built.userData, 'goods-images', file)), contentType: 'image/png' }
-              : null
-          },
-          getActiveSource: () => 'local',
-          getSourceInstanceId: () => FIXTURE_IDS.sourceInstanceId,
-          getRemoteClient: async () => null,
-          stagingRootDir,
-          metadataStore: {
-            load: () => db.prepare('SELECT value FROM app_metadata WHERE key = ?').get(MIGRATION_POINTER_METADATA_KEY)?.value ?? null,
-            save: (value) => {
-              if (value === null) db.prepare('DELETE FROM app_metadata WHERE key = ?').run(MIGRATION_POINTER_METADATA_KEY)
-              else db.prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(MIGRATION_POINTER_METADATA_KEY, value)
+          local: createTestLocalMigrationPort({
+            goods: () => fixtureModules.listGoods(db),
+            readImageSync: (url) => {
+              const file = url.slice('ims-image://local/'.length)
+              return existsSync(join(built.userData, 'goods-images', file))
+                ? { bytes: readFileSync(join(built.userData, 'goods-images', file)), contentType: 'image/png' }
+                : null
+            },
+            stagingRootDir: join(built.userData, 'migration-staging'),
+            sourceInstanceId: FIXTURE_IDS.sourceInstanceId,
+            pointerStore: {
+              load: () => db.prepare('SELECT value FROM app_metadata WHERE key = ?').get(MIGRATION_POINTER_METADATA_KEY)?.value ?? null,
+              save: (value) => {
+                if (value === null) db.prepare('DELETE FROM app_metadata WHERE key = ?').run(MIGRATION_POINTER_METADATA_KEY)
+                else db.prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(MIGRATION_POINTER_METADATA_KEY, value)
+              }
             }
-          }
+          }),
+          getActiveSource: () => 'local',
+          getRemoteClient: async () => null
         })
         const state = service.getState()
         assert.equal(state.batchId, FIXTURE_IDS.batchId)
