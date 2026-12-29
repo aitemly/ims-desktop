@@ -4,6 +4,7 @@ import { useAuthState } from '../AuthGate'
 import { Icon } from '../Icon'
 import { RemoteConnectionPanel } from './RemoteConnectionPanel'
 import { useRemote } from './RemoteProvider'
+import { useSettingsPanel } from '../settings/SettingsProvider'
 import { describeRemoteStatus } from './remote-status'
 import { useAdapter } from '../../context/adapter'
 
@@ -15,6 +16,7 @@ interface RemoteWorkspacePageProps {
 export function RemoteWorkspacePage({ onLogout }: RemoteWorkspacePageProps) {
   const adapter = useAdapter()
   const { state } = useRemote()
+  const settingsPanel = useSettingsPanel()
   const { auth } = useAuthState()
   const [switching, setSwitching] = useState(false)
   const [switchError, setSwitchError] = useState<string | null>(null)
@@ -67,6 +69,7 @@ export function RemoteWorkspacePage({ onLogout }: RemoteWorkspacePageProps) {
             {switching && <span className="loading-spinner" aria-hidden="true" />}
             {switching ? '正在切换…' : '切换到本地数据'}
           </button>
+          <button type="button" className="button" aria-label="打开全局设置" onClick={() => settingsPanel.open('account')}>全局设置</button>
           {auth.loginEnabled && (
             <button type="button" className="button" disabled={loggingOut} onClick={() => void logoutLocal()}>
               {loggingOut ? '正在退出…' : '退出本地登录'}

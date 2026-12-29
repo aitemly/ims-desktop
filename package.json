@@ -25,7 +25,8 @@
     "dev:ui": "pnpm --filter @ims/ui dev",
     "build:ui": "pnpm --filter @ims/ui build",
     "test:ui:browser": "pnpm run build:ui && electron tests/ui-browser.electron.cjs",
-    "test:ui:isolated": "node scripts/verify-isolated-ui-build.mjs"
+    "test:ui:isolated": "node scripts/verify-isolated-ui-build.mjs",
+    "test:app-storage": "pnpm run build && electron tests/app-storage-boot.electron.cjs"
   },
   "dependencies": {
     "@lostelk/nearest-color": "1.0.4",

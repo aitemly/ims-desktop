@@ -7,7 +7,7 @@ import type { ApiFailure, ApiResult } from '../shared/api'
 import { SETTINGS_CHANNELS } from './ipc/channels'
 import { type SettingsMutation } from '../shared/settings'
 import { DUMMY_PASSWORD_HASH, hashPassword, verifyPassword } from './password'
-import { getDatabase } from './database'
+import { getAppDatabase } from './app-storage/connection'
 import { readSettings, setStoredValue } from './settings/store'
 
 const USERNAME_MAX = 64
@@ -56,7 +56,14 @@ export class AuthService {
   /** 凭据写入是异步 scrypt，必须串行化，避免用旧快照覆盖新版本 */
   private credentialQueue: Promise<unknown> = Promise.resolve()
 
-  constructor(private readonly database: DatabaseSync) {}
+  constructor(
+    private readonly database: DatabaseSync,
+    private recoveryLockMessage: string | null = null
+  ) {}
+
+  setLockRecovery(message: string | null): void {
+    this.recoveryLockMessage = message
+  }
 
   private readAccount(): AccountRow | undefined {
     return this.database.prepare('SELECT * FROM auth_user WHERE id = 1').get() as AccountRow | undefined
@@ -102,16 +109,22 @@ export class AuthService {
 
   /** 每次实时读设置，不做缓存，避免设置写入后策略滞后 */
   isLoginEnabled(): boolean {
+    if (this.recoveryLockMessage !== null) return true
     return readSettings(this.database).auth.loginEnabled
   }
 
   hasValidSession(sender: WebContents): boolean {
+    if (this.recoveryLockMessage !== null) return false
     const managed = this.sessions.get(sender.id)
     const account = this.readAccount()
     return managed !== undefined && account !== undefined && managed.record.passwordVersion === account.password_version
   }
 
   getAuthState(sender: WebContents): AuthState {
+    if (this.recoveryLockMessage !== null) {
+      const account = this.readAccount()
+      return { loginEnabled: true, username: account?.username ?? 'admin', signedIn: false, recoveryNotice: this.recoveryLockMessage }
+    }
     if (!this.isLoginEnabled()) return { loginEnabled: false }
     const account = this.readAccount()
     // 有效 loginEnabled 已包含“必须有凭据”，这里只是防御性降级
@@ -128,6 +141,10 @@ export class AuthService {
 
   /** 业务通道守卫：免登录直接放行，开启后必须已认证（抛异常风格） */
   requireAccess(sender: WebContents): void {
+    if (this.recoveryLockMessage !== null) {
+      this.sendAuthState(sender)
+      throw new Error(`UNAUTHENTICATED: ${this.recoveryLockMessage}`)
+    }
     if (!this.isLoginEnabled()) return
     if (this.hasValidSession(sender)) return
     this.sendAuthState(sender)
@@ -136,6 +153,10 @@ export class AuthService {
 
   /** 设置类通道守卫：返回失败而不是抛异常 */
   settingsAccessFailure(sender: WebContents): ApiFailure | null {
+    if (this.recoveryLockMessage !== null) {
+      this.sendAuthState(sender)
+      return failure('UNAUTHENTICATED', this.recoveryLockMessage)
+    }
     if (!this.isLoginEnabled() || this.hasValidSession(sender)) return null
     this.sendAuthState(sender)
     return failure('UNAUTHENTICATED', '登录状态已失效，请重新登录')
@@ -143,6 +164,7 @@ export class AuthService {
 
   /** 供图片协议使用：应用内存在任一有效会话 */
   isAccessAllowed(): boolean {
+    if (this.recoveryLockMessage !== null) return false
     if (!this.isLoginEnabled()) return true
     for (const id of [...this.sessions.keys()]) {
       const sender = this.sessions.get(id)?.sender
@@ -181,6 +203,7 @@ export class AuthService {
     if (typeof password !== 'string' || password.length < 1 || password.length > LOGIN_PASSWORD_MAX) {
       return failure('INVALID_INPUT', '密码长度应为 1–128 位', 'password')
     }
+    if (this.recoveryLockMessage !== null) return failure('UNAUTHENTICATED', this.recoveryLockMessage)
     if (!this.isLoginEnabled()) return failure('LOGIN_DISABLED', '密码登录未开启')
 
     const account = this.readAccount()
@@ -215,6 +238,7 @@ export class AuthService {
   }
 
   private async applyDisableLogin(sender: WebContents, input: unknown): Promise<ApiResult<SettingsMutation>> {
+    if (this.recoveryLockMessage !== null) return failure('UNAUTHENTICATED', this.recoveryLockMessage)
     if (!this.isLoginEnabled()) return failure('LOGIN_DISABLED', '密码登录未开启')
     const accessFailure = this.settingsAccessFailure(sender)
     if (accessFailure) return accessFailure
@@ -260,6 +284,7 @@ export class AuthService {
   }
 
   private async applyCredentials(sender: WebContents, input: unknown): Promise<ApiResult<SettingsMutation>> {
+    if (this.recoveryLockMessage !== null) return failure('UNAUTHENTICATED', this.recoveryLockMessage)
     if (!isPlainObject(input)) return failure('INVALID_INPUT', '请填写登录账户信息')
 
     // 1. 用户名：trim 后按 Unicode 码点计 1–64，禁止控制字符
@@ -396,7 +421,7 @@ export function getActiveAuthService(): AuthService {
   return activeService
 }
 
-export function registerAuthHandlers(service: AuthService = new AuthService(getDatabase())): void {
+export function registerAuthHandlers(service: AuthService = new AuthService(getAppDatabase())): void {
   activeService = service
   ipcMain.handle(AUTH_CHANNELS.getState, (event) => service.getAuthState(event.sender))
   ipcMain.handle(AUTH_CHANNELS.login, (event, input: unknown) => service.login(event.sender, input))

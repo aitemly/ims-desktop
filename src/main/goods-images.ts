@@ -37,16 +37,23 @@ export function registerGoodsImageScheme(): void {
 export interface GoodsImageProtocolOptions {
   /** 处理 ims-image://remote/<uuid>；未提供时远端图片返回 503，绝不回退本地文件 */
   resolveRemoteImage?: (imageId: string) => Promise<Response>
+  /** 纯远端/未启用本地服务时为 false：本地图片地址直接拒绝且不创建本地图片目录 */
+  localImagesEnabled?: () => boolean
 }
 
-export function handleGoodsImageProtocol(options: GoodsImageProtocolOptions = {}): void {
+/** 仅在本地图片实际读写/协议访问时执行：兼容旧目录改名并确保新目录存在（启动时不调用） */
+export function ensureGoodsImagesDirectory(): string {
   const directory = imagesDirectory()
   const legacyDirectory = legacyImagesDirectory()
   if (existsSync(legacyDirectory) && !existsSync(directory)) {
     renameSync(legacyDirectory, directory)
   }
   mkdirSync(directory, { recursive: true })
+  return directory
+}
 
+export function handleGoodsImageProtocol(options: GoodsImageProtocolOptions = {}): void {
+  const localImagesEnabled = options.localImagesEnabled ?? (() => true)
   protocol.handle(SCHEME, async (request) => {
     if (!isAccessAllowed()) return new Response(null, { status: 401 })
     // URL 解析或主机白名单失败一律 404，绝不把远端 URL 解释成路径
@@ -61,6 +68,9 @@ export function handleGoodsImageProtocol(options: GoodsImageProtocolOptions = {}
     }
 
     if (url.hostname === 'local') {
+      if (!localImagesEnabled()) return new Response(null, { status: 404 })
+      const directory = ensureGoodsImagesDirectory()
+      const legacyDirectory = legacyImagesDirectory()
       // 文件名由应用生成（UUID + 扩展名），无需解码；白名单同时挡住畸形的转义序列
       const fileName = url.pathname.slice(1)
       // 只允许访问由应用生成的文件名，防止路径穿越
@@ -143,9 +153,10 @@ export function unchangedGoodsImage(image: GoodsImageChange | undefined, url: st
 }
 
 export async function saveGoodsImage(extension: string, data: Uint8Array): Promise<string> {
+  const directory = ensureGoodsImagesDirectory()
   const fileName = `${randomUUID()}.${extension}`
   try {
-    await writeFile(join(imagesDirectory(), fileName), data)
+    await writeFile(join(directory, fileName), data)
   } catch (error) {
     await deleteGoodsImage(fileName)
     throw error

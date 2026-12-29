@@ -1,7 +1,7 @@
 /** 不变量：loginEnabled === true 时 username 必为已配置的用户名 */
 export type AuthState =
   | { loginEnabled: false }
-  | { loginEnabled: true; username: string; signedIn: boolean }
+  | { loginEnabled: true; username: string; signedIn: boolean; recoveryNotice?: string }
 
 export interface LoginRequest {
   username: string

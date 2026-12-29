@@ -4,7 +4,7 @@ import type { ApiResult } from '../../shared/api'
 import { SETTINGS_CHANNELS } from '../ipc/channels'
 import { type AppSettings, type SettingsMutation } from '../../shared/settings'
 import { getActiveAuthService, type AuthService } from '../auth'
-import { getDatabase } from '../database'
+import { getAppDatabase } from '../app-storage/connection'
 import { readSettings, writeSettings } from './store'
 
 /**
@@ -64,7 +64,7 @@ export function getActiveSettingsService(): SettingsService {
 }
 
 export function registerSettingsHandlers(
-  service: SettingsService = new SettingsService(getDatabase(), getActiveAuthService())
+  service: SettingsService = new SettingsService(getAppDatabase(), getActiveAuthService())
 ): void {
   activeService = service
   ipcMain.handle(SETTINGS_CHANNELS.get, (event) => service.get(event.sender))

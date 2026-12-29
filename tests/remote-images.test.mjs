@@ -108,8 +108,9 @@ before(async () => {
   ;({ RemoteGoodsDataAccess } = await vite.ssrLoadModule('/src/main/data-access/remote-goods.ts'))
   databaseModule = await vite.ssrLoadModule('/src/main/database.ts')
   databaseModule.initializeDatabase()
-  registerAuthHandlers = (await vite.ssrLoadModule('/src/main/auth.ts')).registerAuthHandlers
-  registerAuthHandlers()
+  const authModule = await vite.ssrLoadModule('/src/main/auth.ts')
+  registerAuthHandlers = authModule.registerAuthHandlers
+  registerAuthHandlers(new authModule.AuthService(databaseModule.getDatabase()))
   goodsModule = await vite.ssrLoadModule('/src/main/goods.ts')
   transferModule = await vite.ssrLoadModule('/src/main/goods-transfer.ts')
   await vite.ssrLoadModule('/src/main/goods-images.ts')

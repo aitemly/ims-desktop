@@ -372,10 +372,12 @@ test('legacy images move to the goods directory and mixed directories remain rea
   await writeFile(join(legacyDirectory, fileName), 'legacy-image-bytes')
   const images = await server.ssrLoadModule('/src/main/goods-images.ts')
   images.handleGoodsImageProtocol()
-  await assert.rejects(access(legacyDirectory))
-  assert.equal(await readFile(join(goodsDirectory, fileName), 'utf8'), 'legacy-image-bytes')
+  // Task 04 起注册协议本身不触碰本地目录；首次本地图片请求时按需迁移旧目录
+  await access(legacyDirectory)
   const handler = imageHandlers.get('ims-image')
   assert.equal(await (await handler({ url: images.goodsImageUrl(fileName) })).text(), 'legacy-image-bytes')
+  await assert.rejects(access(legacyDirectory))
+  assert.equal(await readFile(join(goodsDirectory, fileName), 'utf8'), 'legacy-image-bytes')
   // 畸形转义序列按普通文件名处理：命中白名单拒绝，而不是让处理器抛异常
   assert.equal((await handler({ url: 'ims-image://local/%E0%A4%A.png' })).status, 404)
   await mkdir(legacyDirectory)

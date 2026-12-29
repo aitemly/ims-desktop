@@ -13,6 +13,7 @@ export const DESKTOP_BRIDGE_ADAPTER_FILE = 'src/renderer/src/desktop-adapter.ts'
 export function boundaryForPath(relPath) {
   const normalized = relPath.replaceAll(path.sep, '/')
   if (normalized.startsWith('packages/contracts/src/')) return 'contracts'
+  if (normalized.startsWith('src/main/app-storage/')) return 'app-storage'
   if (normalized.startsWith('src/shared/')) return 'shared-forwarder'
   if (normalized.startsWith('packages/local-service/')) return 'local-service'
   if (normalized.startsWith('packages/adapter-remote/')) return 'adapter-remote'
@@ -240,6 +241,16 @@ export function checkAnalyzedFiles(analyses) {
           const resolved = resolveRelative(relPath, spec)
           if (resolved && !resolved.startsWith('packages/mock-service/src/')) {
             fail(item.kind, `mock-service 禁止越界相对导入包外源码：${spec} → ${resolved}`, item.line)
+          }
+        }
+      } else if (boundary === 'app-storage') {
+        if (isElectronImport(spec)) fail(item.kind, `app-storage 核心禁止${tag} Electron（保持纯 Node 存储与迁移逻辑）：${spec}`, item.line)
+        else {
+          const resolved = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
+          const forbiddenTargets = ['src/main/database', 'src/main/goods', 'src/main/goods-images', 'src/main/goods-import', 'src/main/goods-transfer']
+          if (forbiddenTargets.some((target) => resolved === target || resolved.startsWith(`${target}-`)) ||
+              resolved.startsWith('src/main/migrations') || resolved.startsWith('packages/local-service') || spec.includes('local-service')) {
+            fail(item.kind, `app-storage 禁止依赖本地业务实现/业务迁移/旧业务库单例：${spec}`, item.line)
           }
         }
       } else if (boundary === 'local-service') {

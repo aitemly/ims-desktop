@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { runMigrations } from './migrations'
+import { emptyGoodsImageTrash } from './goods-images'
 
 export interface DatabaseInfo {
   filePath: string
@@ -10,9 +11,11 @@ export interface DatabaseInfo {
 }
 
 let openDatabase: DatabaseSync | null = null
+let openSchemaVersion = 0
 
 export function initializeDatabase(): DatabaseInfo {
   const filePath = join(app.getPath('userData'), 'ims-local.db')
+  if (openDatabase) return { filePath, schemaVersion: openSchemaVersion }
   mkdirSync(dirname(filePath), { recursive: true })
 
   const database = new DatabaseSync(filePath)
@@ -40,6 +43,9 @@ export function initializeDatabase(): DatabaseInfo {
     }
 
     openDatabase = database
+    openSchemaVersion = schemaVersion
+    // 本地业务库首次启用时才清理上一次会话遗留的图片回收区（纯远端启动绝不触碰）
+    emptyGoodsImageTrash()
     return { filePath, schemaVersion }
   } catch (error) {
     database.close()
@@ -47,11 +53,14 @@ export function initializeDatabase(): DatabaseInfo {
   }
 }
 
+// 懒初始化：应用启动不再强制打开业务库，只有首次真实本地业务访问才创建/迁移 ims-local.db
 export function getDatabase(): DatabaseSync {
-  if (!openDatabase) {
-    throw new Error('SQLite database is not initialized')
-  }
-  return openDatabase
+  if (!openDatabase) initializeDatabase()
+  return openDatabase!
+}
+
+export function isBusinessDatabaseOpen(): boolean {
+  return openDatabase !== null
 }
 
 export function closeDatabase(): void {

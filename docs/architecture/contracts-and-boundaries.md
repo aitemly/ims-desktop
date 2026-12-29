@@ -7,6 +7,7 @@
 仓库根目录通过 `pnpm-workspace.yaml` 纳入 `packages/*`。根目录 `package.json` 继续持有应用版本、发布脚本与 Electron 打包入口。
 
 - `apps/ui`（`@ims/ui`）：React 业务组件、Provider、纯表单 DTO/错误模型与浏览器独立入口。业务组件仅依赖 `@ims/contracts` 与包内模块，通过 `useAdapter()` 获取注入的客户端。
+- 宿主应用配置存储（`src/main/app-storage/` 与 `src/main/bootstrap.ts`）：纯 Node 应用配置存储与一次性兼容迁移，启动只初始化 `ims-app.db`；`bootstrapMainServices` 为 `src/main/index.ts` 与集成测试共用的生产装配入口，支持 `enableLocalService: false`（或环境变量 `IMS_LOCAL_SERVICE=disabled`）纯远端装配。平台存储边界：`DataSourcePersistence` 由应用库存储实现并注入 `DataSourceManager`，`AuthService`/`SettingsService`/`RemoteConnectionConfigStore` 均显式注入 `ims-app.db` 连接，`UpdateService.getAutoCheck` 读取 `ims-app.db`。
 - `packages/mock-service`（`@ims/mock-service`）：纯内存契约实现，无 Node/Electron/React/`window` 依赖；通过文件平台回调注入浏览器下载/文件选择能力。
 - `packages/contracts`（`@ims/contracts`）：
   - 纯类型、纯常量与纯函数，包含业务模型（`Goods` 等 UI DTO 与 `GoodsRecord`/`ColorRecord` 存储行类型分离）、`ApiResult`/远端/迁移/导入导出等结果类型、结构化 `ContractError`/`ContractResult`、能力声明 `ServiceCapabilities`、事件名 `AdapterEventMap` 与订阅管理 `createSubscriptionGroup`。
@@ -41,6 +42,7 @@ pnpm run build:contracts   # tsc -p packages/contracts/tsconfig.build.json（.ts
 | `src/renderer/**`（桌面渲染薄入口 `desktop-shell`） | 禁止 `electron` 与 Node 内置模块导入、禁止注入 `@ims/mock-service`、相对导入只允许引用本目录与 `src/preload/bridge-types.ts`；仅 `src/renderer/src/desktop-adapter.ts` 允许读取 `window.*Api`/`window.runtime` |
 | `apps/ui/src/**`、`packages/ui/src/**`（`ui-workspace`） | 禁止 `electron`/Node/后台导入、严格禁止任何 `window.*Api`/`window.runtime` 访问（必须注入客户端）；禁止越界相对导入包外源码；仅 `apps/ui/src/browser/**` 可导入 `@ims/mock-service` |
 | `packages/mock-service/src/**` | 禁止 `electron`、Node 内置模块、`react`/`react-dom`、UI/后台包与包外相对源码导入、Node 类型与 `window`/`process` 等环境全局引用 |
+| `src/main/app-storage/**` | 禁止导入 `electron`、本地货品实现（`goods.ts`/`goods-images.ts`/`goods-import*`/`goods-transfer*`）、`database.ts` 旧单例与 `migrations/**` 业务迁移、`local-service` 包 |
 | `packages/local-service/**`（Task 06 落地后自动生效） | `electron`、`react`/`react-dom`、`src/main/**` 主进程实现、`adapter-remote` 实现、`window` 全局；允许 `node:*` 内置模块 |
 | `packages/adapter-remote/**` | `node:sqlite`、直连 `local-service` |
 

@@ -148,11 +148,13 @@ export async function verifyBaselineFixtures({ parentDir, expected = null }) {
       } else if (name === 'legacy-image-dir') {
         assert.equal(built.summary.goodsImagesDirExists, false)
         assert.equal(built.summary.legacyImagesDirExists, true)
-        // 注意 handleGoodsImageProtocol 已在上方调用完成目录迁移
-        assert.equal(existsSync(join(built.userData, 'goods-images')), true)
-        assert.equal(existsSync(join(built.userData, 'product-images')), false)
+        // 协议注册本身不创建或改名目录；首次本地图片访问时才迁移
+        assert.equal(existsSync(join(built.userData, 'goods-images')), false)
+        assert.equal(existsSync(join(built.userData, 'product-images')), true)
         const moved = await imageHandler({ url: `ims-image://local/${FIXTURE_IDS.mainImageFile}` })
         assert.equal(moved.status, 200)
+        assert.equal(existsSync(join(built.userData, 'goods-images')), true)
+        assert.equal(existsSync(join(built.userData, 'product-images')), false)
         assert.equal(sha256Hex(await readResponseBody(moved)), built.summary.images[`product-images/${FIXTURE_IDS.mainImageFile}`])
         assert.equal((await imageHandler({ url: 'ims-image://local/not-a-uuid.png' })).status, 404)
         assert.equal((await imageHandler({ url: 'ims-image://other/' + FIXTURE_IDS.mainImageFile })).status, 404)

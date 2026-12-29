@@ -1,17 +1,20 @@
 # SQLite 数据库
 
-应用启动时会在 `app.getPath('userData')/ims-local.db` 创建数据库，启用外键和 WAL，并执行尚未应用的迁移。
+自前后端分离 Task 04 起，应用使用**两个相互独立的 SQLite 文件**（均在 `app.getPath('userData')` 下，默认目录为 `appData/IMS Local`）：
 
-macOS 默认路径为：
+| 文件 | 角色与生命周期 | 存放内容 |
+| --- | --- | --- |
+| `ims-app.db`（macOS 默认 `~/Library/Application Support/IMS Local/ims-app.db`） | **应用配置库**：启动时总是初始化，由应用宿主/平台层管理；是应用锁、偏好、远端连接配置与已选数据源的**唯一权威来源** | `auth_user`（可选登录账号、scrypt 哈希、`password_version`）、`app_settings`（`auth.loginEnabled`、`update.autoCheck`、`remote.serviceUrl`、`remote.username` 等）、`app_metadata`（仅 `active_data_source`）、内部 `app_storage_meta` / `app_storage_migrations` |
+| `ims-local.db`（同目录） | **本地业务库**：仅在首次本地货品业务、本地图片、本地迁移或切换检查本地迁移指针时**懒加载**并执行 001–014 迁移；纯远端启动或已选远端未用本地时**不创建/不打开** | `goods`、`goods_colors`、历史 `app_settings`/`auth_user`（014 后仅作历史兼容留存，**不再是应用锁/设置权威来源**）、本地 `app_metadata`（`last_opened_at`、`migration_source_instance_id`、`first_migration_pointer`、历史遗留 `active_data_source`） |
 
-```text
-~/Library/Application Support/IMS Local/ims-local.db
-```
+同目录另有独立完成标记文件 `ims-app.migration.json`（与 `ims-app.db` 内的 `store_instance_id` 双向校验）：用于区分“首次尚未迁移完成”与“迁移完成后应用库丢失/被替换”。后者会**保持应用锁定并提示恢复**（使用不落盘的内存句柄提供锁定恢复页），绝不回退读取旧 `ims-local.db` 导致免登录或旧密码误恢复。旧业务库一次性导入使用 `node:sqlite` `readOnly: true` 连接与单只读事务读取（正确处理 WAL），不写标记前的事务失败不会留下会被当作权威的半成品。
 
-当前包含以下业务表：
+Token 与加密远端会话仍保存在原 `remote-session.enc`（配合 `safeStorage`），与本地应用锁生命周期相互独立。
 
-- `app_settings`：分节全局设置覆盖值，以 JSON 文本保存；未写入的字段使用代码注册表中的默认值
-- `auth_user`：可选的单个本地账号、可自定义用户名、scrypt 密码哈希和密码版本；不含密码原文或首次改密标记
+以下为本地业务库 `ims-local.db` 的表与迁移历史说明（其中历史 `auth_user`/`app_settings` 自配置分离后不再作为应用锁和全局设置的读写入口）：
+
+- `auth_user`：历史业务库内的认证表（权威数据已迁至 `ims-app.db`），结构为单个可选本地账号、scrypt 密码哈希和密码版本
+- `app_settings`：历史业务库内的设置表（`ims-app.db` 中的同名表才是当前应用设置权威表）
 - `goods`：货号（货品主字段，必填且唯一）、货品名称、主图文件名、默认单价，以及包装属性：箱规、体积、容量、重量
 - `goods_colors`：颜色编码（全局唯一）、颜色名称、色值（`#RRGGBB`）、缩略图文件名、库存、单价、重量，随货品级联删除
 
@@ -29,7 +32,7 @@ macOS 默认路径为：
 
 `pnpm test` 使用临时数据库验证迁移、货品与颜色属性保存、默认值填充、库存汇总、数值校验和组件渲染，不使用应用的实际数据库。
 
-数据库初始化失败会阻止应用启动。
+应用配置库 `ims-app.db` 在首次创建或兼容迁移时会在事务提交后关闭重开做完整性校验，成功后才原子写入 `ims-app.migration.json`；若旧库配置无法确认（版本高于 v14、凭据矛盾、哈希损坏、非 SQLite 文件或读取失败），应用保持锁定并显示恢复提示而不启动业务数据访问。本地业务库 `ims-local.db` 初始化失败只影响本地业务读取（如导入/查询报错），不会阻断应用锁、设置或远端配置。
 
 货品主图保存在 `app.getPath('userData')/goods-images/`，文件名由应用生成，界面通过自定义 `ims-image://` 协议读取（`ims-image://local/` 读本地文件，`ims-image://remote/<image-uuid>` 按远端会话鉴权读取）；替换或移除主图、删除货品时会删除旧图片文件。
 

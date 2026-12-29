@@ -28,6 +28,7 @@ pnpm run typecheck
 pnpm test
 pnpm run test:contract
 pnpm run test:ui
+pnpm run test:app-storage
 pnpm run build
 pnpm run start
 
@@ -56,6 +57,8 @@ pnpm run test:ui:isolated # 在只有 contracts/mock-service/ui 三包的隔离�
 ```
 
 `build` 会先执行类型检查，再构建主进程、预加载脚本和渲染进程。`start` 使用生产构建启动应用。
+
+`test:app-storage` 构建后通过独立 Electron 子进程验证应用存储与本地业务库分离（纯远端装配零业务文件创建、旧库锁迁移、业务库损坏后应用锁与设置/远端配置仍可用、迁移后应用库丢失保持锁定不回退）。
 
 `test:ui` 构建后使用 Electron 隔离窗口验证分页、滚动加载、拖动多选、当前页全选、右键批量删除与撤销、不同窗口尺寸、字段选择、导出预览、取消保存、Excel/PDF 文件生成及导入校验和确认。测试使用临时数据库，截图、生成文件和结果保存在命令输出的临时目录中。
 

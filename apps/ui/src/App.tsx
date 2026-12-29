@@ -660,7 +660,6 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
       )}
       <ImageViewerHost />
       </div>
-      {settingsPanel.isOpen && <SettingsPage onClose={settingsPanel.close} initialSection={settingsPanel.requestedSection} />}
     </>
   )
 }
@@ -678,14 +677,11 @@ function UnknownOutcomeBanner() {
   )
 }
 
-function GoodsWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
-  return (
-    <SettingsProvider>
-      <UpdateProvider>
-        <GoodsWorkspaceContent onLogout={onLogout} />
-      </UpdateProvider>
-    </SettingsProvider>
-  )
+function SettingsOverlay() {
+  const settingsPanel = useSettingsPanel()
+  return settingsPanel.isOpen
+    ? <SettingsPage onClose={settingsPanel.close} initialSection={settingsPanel.requestedSection} />
+    : null
 }
 
 function App() {
@@ -693,11 +689,17 @@ function App() {
     <SwitchGuardProvider>
       <AuthGate>
         {(onLogout) => (
-          <RemoteProvider>
-            <WorkspaceGate onLogout={onLogout}>
-              <GoodsWorkspace onLogout={onLogout} />
-            </WorkspaceGate>
-          </RemoteProvider>
+          <SettingsProvider>
+            <UpdateProvider>
+              <RemoteProvider>
+                <WorkspaceGate onLogout={onLogout}>
+                  <GoodsWorkspaceContent onLogout={onLogout} />
+                </WorkspaceGate>
+                {/* 设置页位于 WorkspaceGate 之外但在 Settings/Update/Remote Provider 内：工作区未挂载时也可达 */}
+                <SettingsOverlay />
+              </RemoteProvider>
+            </UpdateProvider>
+          </SettingsProvider>
         )}
       </AuthGate>
     </SwitchGuardProvider>

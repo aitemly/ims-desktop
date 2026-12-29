@@ -35,7 +35,7 @@ export interface DataSourcePersistence {
 }
 
 export interface DataSourceManagerOptions {
-  local: GoodsDataAccess
+  local?: GoodsDataAccess
   /** 未提供时远端不可切换；生产环境在真实远端数据访问就绪前保持未提供 */
   remote?: GoodsDataAccess
   /** 导入预览/确认按活动源分发；未提供的目标源导入显式失败，不写本地 */
@@ -171,6 +171,7 @@ export class DataSourceManager implements GoodsDataDispatcher {
 
       // 3. 目标后端可用性与最终验证（例如切换前再次确认远端会话未在预检查期间失效）
       if (!this.backends[target]) {
+        if (target === 'local') throw new DataSourceError('LOCAL_DATA_UNAVAILABLE', '本地数据暂不可用')
         throw new DataSourceError('REMOTE_DATA_UNAVAILABLE', '远端数据暂未开放')
       }
       if (this.validateTarget) await this.validateTarget(target)
@@ -297,6 +298,7 @@ export class DataSourceManager implements GoodsDataDispatcher {
     const source = this.activeSource
     const access = this.backends[source]
     if (!access) {
+      if (source === 'local') throw new DataSourceError('LOCAL_DATA_UNAVAILABLE', '本地数据暂不可用')
       throw new DataSourceError('REMOTE_DATA_UNAVAILABLE', '远端数据暂未开放')
     }
     return {

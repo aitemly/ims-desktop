@@ -123,7 +123,8 @@ export function AuthGate({ children }: AuthGateProps) {
   }
 
   if (shouldShowLogin(auth)) {
-    return <LoginPage username={auth.username} onState={applyState} notice={loginNotice} />
+    const recoveryNotice = 'recoveryNotice' in auth && typeof auth.recoveryNotice === 'string' ? auth.recoveryNotice : null
+    return <LoginPage username={auth.username} onState={applyState} notice={recoveryNotice ?? loginNotice} />
   }
 
   return (

@@ -153,6 +153,25 @@ test('mock-service boundary is pure memory: no Node/Electron/React/UI/window or 
   assert.deepEqual(clean, [])
 })
 
+test('app-storage core forbids Electron and local goods/DB/migration modules, while allowing node:sqlite and pure relative modules', () => {
+  const filePath = 'src/main/app-storage/bootstrap.ts'
+  for (const code of [
+    "import { app } from 'electron'\nexport const d = app.getPath('userData')",
+    "import { getDatabase } from '../database.ts'\nexport const g = getDatabase",
+    "import type { DatabaseSync } from 'node:sqlite'\nimport { listGoods } from '../goods.ts'\nexport const l = listGoods",
+    "import { runMigrations } from '../migrations/index.ts'\nexport const r = runMigrations",
+    "import { emptyGoodsImageTrash } from '../goods-images.ts'\nexport const e = emptyGoodsImageTrash"
+  ]) {
+    const violations = checkSources([{ filePath, code }])
+    assert.ok(violations.length > 0, `expected app-storage violation for: ${code}`)
+  }
+  const clean = checkSources([{
+    filePath,
+    code: "import { DatabaseSync } from 'node:sqlite'\nimport type { DataSourcePersistence } from '../data-source/manager'\nimport { readLegacyAppConfig } from './compat-reader.ts'\nexport { DatabaseSync, readLegacyAppConfig }\nexport type P = DataSourcePersistence"
+  }])
+  assert.deepEqual(clean, [])
+})
+
 test('local-service boundary forbids Electron, React, main-process and remote implementation, while allowing Node builtins', () => {
   const filePath = 'packages/local-service/src/service.ts'
   for (const code of [
