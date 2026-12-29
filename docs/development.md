@@ -30,6 +30,29 @@ pnpm run test:contract
 pnpm run test:ui
 pnpm run build
 pnpm run start
+
+## 独立 UI（浏览器预览）开发、构建与测试
+
+自前后端分离 Task 03 起，业务界面位于 workspace 包 `apps/ui`（`@ims/ui`），组件通过 `AdapterProvider` 注入 `AdapterClient`，不访问 `window.*Api`：
+
+- `src/renderer/` 仅保留桌面薄绑定入口（`main.tsx` 与 `desktop-adapter.ts`），桌面 preload、通道和 CSP 不变。
+- `packages/mock-service`（`@ims/mock-service`）提供纯内存的契约实现（货品/库存/撤销/分页、设置与应用锁、数据源切换与预检查、导入导出预览、状态订阅推送）。
+- `apps/ui/src/browser/` 是浏览器独立入口，负责装配内存 Mock 和浏览器文件能力（Blob 下载导出、`<input type="file">` 读取 CSV 导入），不读取任何桌面凭据或本机用户数据目录。
+
+浏览器 Mock 导入导出使用显式标记的 `.csv` / `.html` 模拟文件，不伪造二进制 Excel 或 PDF；更新模块始终报告 `supported: false`，不伪造可安装更新。
+
+常用命令：
+
+```bash
+pnpm run dev:ui           # 启动浏览器 Mock UI 开发服务器（127.0.0.1:5180）
+pnpm run build:ui         # 在零 Node 全局类型检查下独立构建浏览器产物 apps/ui/dist
+pnpm run test:ui:browser  # 构建后在不挂 Preload 的 Electron 窗口中通过 loopback HTTP 驱动真实 DOM E2E
+pnpm run test:ui:isolated # 在只有 contracts/mock-service/ui 三包的隔离目录安装依赖并验证独立构建（不含 Electron）
+```
+
+浏览器预览可用 URL 参数切换场景：`?scenario=empty`（空目录）、`?scenario=remote-unavailable`（活动源为远端但远端不可用，展示无服务隔离页并可切回本地）。`test:ui` 保持原有 Electron 生产构建语义，不受浏览器入口影响。
+
+`mock.html` 和 `vite.mock.config.mjs` 作为兼容入口保留（加载同一个类型化浏览器入口），不再手写 `window.*Api`。
 ```
 
 `build` 会先执行类型检查，再构建主进程、预加载脚本和渲染进程。`start` 使用生产构建启动应用。

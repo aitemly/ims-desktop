@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
-import { checkSources, LEGACY_RENDERER_BRIDGE_FILES } from '../scripts/lib/boundary-check.mjs'
+import { checkSources, DESKTOP_BRIDGE_ADAPTER_FILE } from '../scripts/lib/boundary-check.mjs'
 import { runBoundaryCheck } from '../scripts/check-boundaries.mjs'
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -17,14 +17,14 @@ test('contracts boundary blocks Electron/Node/React/backend via type imports, ru
     { code: "import type { IpcMainInvokeEvent } from 'electron'\nexport type X = IpcMainInvokeEvent", expectKind: 'type-import' },
     { code: "import type fs from 'node:fs'\nexport type F = typeof fs", expectKind: 'type-import' },
     { code: "type D = import('node:sqlite').DatabaseSync\nexport type X = D", expectKind: 'type-import' },
-    { code: "export type { Goods } from '../../../../src/main/goods.ts'", expectKind: 'type-import' },
+    { code: "export type { Goods } from '../../../src/main/goods.ts'", expectKind: 'type-import' },
     { code: "import type { ReactNode } from 'react'\nexport type X = ReactNode", expectKind: 'type-import' },
     { code: "import { app } from 'electron'\napp.whenReady()", expectKind: 'runtime-import' },
     { code: "import { DatabaseSync } from 'node:sqlite'\nexport const db = new DatabaseSync(':memory:')", expectKind: 'runtime-import' },
     { code: "const fs = require('node:fs')\nexport const r = fs.readFileSync", expectKind: 'runtime-import' },
     { code: "export async function load() { return import('electron') }", expectKind: 'runtime-import' },
     { code: "export function load(name: string) { return import(name) }", expectKind: 'runtime-import' },
-    { code: "/// <reference types=\"node\" />\nexport const x = 1", expectKind: 'triple-slash' }
+    { code: '/// <reference types="node" />\nexport const x = 1', expectKind: 'triple-slash' }
   ]
 
   for (const item of examples) {
@@ -38,7 +38,7 @@ test('contracts boundary blocks Node/DOM globals even without import statements,
   for (const code of [
     'export const x = process.env.NODE_ENV',
     "export const b = Buffer.from('a')",
-    "export const w = window.localStorage",
+    'export const w = window.localStorage',
     'export type B = Buffer',
     'export type Env = NodeJS.ProcessEnv'
   ]) {
@@ -46,7 +46,6 @@ test('contracts boundary blocks Node/DOM globals even without import statements,
     assert.ok(violations.length > 0, `expected global violation for: ${code}`)
   }
 
-  // 属性键、属性访问和字符串/注释里的文字不应误判为 Node 全局
   const clean = checkSources([{
     filePath: 'packages/contracts/src/clean.ts',
     code: [
@@ -60,53 +59,98 @@ test('contracts boundary blocks Node/DOM globals even without import statements,
   assert.deepEqual(clean, [])
 })
 
-test('UI boundaries forbid Electron and Node imports (type and runtime), and forbid global Bridge access in workspace UI', () => {
+test('workspace UI forbids Electron/Node imports (type and runtime) and any global Bridge access', () => {
   for (const code of [
     "import type { IpcMainInvokeEvent } from 'electron'\nexport type X = IpcMainInvokeEvent",
     "import { ipcRenderer } from 'electron'\nexport const x = ipcRenderer",
     "import path from 'node:path'\nexport const p = path.join('a')"
   ]) {
-    for (const filePath of ['apps/ui/src/App.ts', 'src/renderer/src/new-helper.ts']) {
-      const violations = checkSources([{ filePath, code }])
-      assert.ok(violations.length > 0, `expected UI import violation at ${filePath}: ${code}`)
-    }
+    const violations = checkSources([{ filePath: 'apps/ui/src/App.ts', code }])
+    assert.ok(violations.length > 0, `expected UI import violation: ${code}`)
   }
 
-  const bridgeWorkspace = checkSources([{
-    filePath: 'apps/ui/src/Widget.tsx',
-    code: 'export function f() { return window.goodsApi.list() }'
-  }])
-  assert.ok(bridgeWorkspace.some((v) => v.kind === 'bridge-global'))
+  for (const bridgeExpr of ['window.goodsApi.list()', 'window.dataSourceApi.getState()', 'window.runtime.versions']) {
+    const bridgeWorkspace = checkSources([{
+      filePath: 'apps/ui/src/components/Widget.tsx',
+      code: `export function f() { return ${bridgeExpr} }`
+    }])
+    assert.ok(bridgeWorkspace.some((v) => v.kind === 'bridge-global'), `expected bridge-global for ${bridgeExpr}`)
+  }
 
-  const bridgeLegacyNewFile = checkSources([{
-    filePath: 'src/renderer/src/NewBridgeConsumer.ts',
-    code: 'export function f() { return window.dataSourceApi.getState() }'
+  // Mock 仅允许浏览器入口装配，业务组件不能导入 Mock
+  const componentMock = checkSources([{
+    filePath: 'apps/ui/src/components/GoodsForm.tsx',
+    code: "import { createMockService } from '@ims/mock-service'\nexport const x = createMockService"
   }])
-  assert.ok(bridgeLegacyNewFile.some((v) => v.kind === 'bridge-global'), 'legacy renderer must not gain new bridge-coupled files')
+  assert.ok(componentMock.length > 0)
 
-  // 契约和纯 UI 工具在 workspace UI 中合法
+  // UI 业务组件不能通过相对路径逃出自己的包读取 src/shared 或根目录文件
+  const escapeImport = checkSources([{
+    filePath: 'apps/ui/src/components/Widget.tsx',
+    code: "import type { Goods } from '../../../src/shared/goods'\nexport type P = Goods"
+  }])
+  assert.ok(escapeImport.some((v) => v.kind === 'type-import'), details(escapeImport))
+
+  const browserEntryMock = checkSources([{
+    filePath: 'apps/ui/src/browser/main.tsx',
+    code: "import { createMockService } from '@ims/mock-service'\nexport const x = createMockService()"
+  }])
+  assert.deepEqual(browserEntryMock, [])
+
   const validUi = checkSources([{
-    filePath: 'apps/ui/src/Good.tsx',
-    code: "import type { Goods, GoodsClient } from '@ims/contracts'\nexport type Props = { goods: Goods; api: GoodsClient }"
+    filePath: 'apps/ui/src/components/Good.tsx',
+    code: "import type { Goods, GoodsClient } from '@ims/contracts'\nimport { mapSaveError } from '../model/errors.ts'\nexport type Props = { goods: Goods; api: GoodsClient; err: typeof mapSaveError }"
   }])
   assert.deepEqual(validUi, [])
 })
 
-test('legacy renderer budget only shrinks: budget allows baseline file list but never grows over 16 files / 59 calls', () => {
-  const file = LEGACY_RENDERER_BRIDGE_FILES[0]
-  const single = checkSources([{
-    filePath: file,
-    code: 'export function a() { return window.goodsApi.list() }'
+test('desktop-shell only allows window Bridge in desktop-adapter.ts and never allows mock or Electron', () => {
+  const adapterOk = checkSources([{
+    filePath: DESKTOP_BRIDGE_ADAPTER_FILE,
+    code: 'export function make() { return window.goodsApi.list() }'
   }])
-  assert.deepEqual(single, [], 'existing baseline bridge file within budget remains allowed during transition')
+  assert.deepEqual(adapterOk, [])
 
-  // 构造 17 个白名单外文件（17 > 16 且不在白名单）
-  const tooManyFiles = Array.from({ length: 17 }, (_, i) => ({
-    filePath: `src/renderer/src/extra-${i}.ts`,
-    code: 'export const x = window.goodsApi.list()'
-  }))
-  const violations = checkSources(tooManyFiles)
-  assert.ok(violations.some((v) => v.kind === 'bridge-global'))
+  for (const otherFile of ['src/renderer/src/main.tsx', 'src/renderer/src/helper.tsx', 'src/renderer/src/desktop-adapter-helper.ts']) {
+    const violations = checkSources([{ filePath: otherFile, code: 'export function make() { return window.goodsApi.list() }' }])
+    assert.ok(violations.some((v) => v.kind === 'bridge-global'), `expected bridge block in ${otherFile}`)
+  }
+
+  for (const code of [
+    "import { ipcRenderer } from 'electron'\nexport const x = ipcRenderer",
+    "import type { IpcRenderer } from 'electron'\nexport type R = IpcRenderer",
+    "import { createMockService } from '@ims/mock-service'\nexport const c = createMockService"
+  ]) {
+    const violations = checkSources([{ filePath: 'src/renderer/src/main.tsx', code }])
+    assert.ok(violations.length > 0, `expected desktop-shell violation: ${code}`)
+  }
+
+  const cleanMain = checkSources([{
+    filePath: 'src/renderer/src/main.tsx',
+    code: "import { App, AdapterProvider } from '@ims/ui'\nimport { createDesktopAdapterClient } from './desktop-adapter'\nexport { App, AdapterProvider, createDesktopAdapterClient }"
+  }])
+  assert.deepEqual(cleanMain, [])
+})
+
+test('mock-service boundary is pure memory: no Node/Electron/React/UI/window or out-of-package imports', () => {
+  const filePath = 'packages/mock-service/src/service.ts'
+  for (const code of [
+    "import { app } from 'electron'\nexport const p = app.getPath('userData')",
+    "import { readFileSync } from 'node:fs'\nexport const r = readFileSync",
+    "import type { ReactElement } from 'react'\nexport type R = ReactElement",
+    "import { App } from '@ims/ui'\nexport const a = App",
+    "import { listGoods } from '../../../src/main/goods.ts'\nexport const g = listGoods",
+    'export function w() { return window.location }'
+  ]) {
+    const violations = checkSources([{ filePath, code }])
+    assert.ok(violations.length > 0, `expected mock-service violation for: ${code}`)
+  }
+
+  const clean = checkSources([{
+    filePath,
+    code: "import { cartonsForStock, type Goods } from '@ims/contracts'\nexport function f(g: Goods) { return cartonsForStock(g.stock, g.capacity) }"
+  }])
+  assert.deepEqual(clean, [])
 })
 
 test('local-service boundary forbids Electron, React, main-process and remote implementation, while allowing Node builtins', () => {
@@ -133,7 +177,7 @@ test('local-service boundary forbids Electron, React, main-process and remote im
 test('real repository passes boundary checks and CLI entry point exits 0', () => {
   const result = runBoundaryCheck(repoRoot)
   assert.equal(result.violations.length, 0, details(result.violations))
-  assert.ok(result.checkedFiles >= 70, 'expected to scan all contracts, shared and renderer files')
+  assert.ok(result.checkedFiles >= 85, 'expected to scan all contracts, mock-service, UI and desktop-shell files')
 
   const cliOut = execFileSync(process.execPath, ['scripts/check-boundaries.mjs'], { cwd: repoRoot, encoding: 'utf8' })
   assert.match(cliOut, /Boundary check passed/)

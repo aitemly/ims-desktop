@@ -6,6 +6,8 @@
 
 仓库根目录通过 `pnpm-workspace.yaml` 纳入 `packages/*`。根目录 `package.json` 继续持有应用版本、发布脚本与 Electron 打包入口。
 
+- `apps/ui`（`@ims/ui`）：React 业务组件、Provider、纯表单 DTO/错误模型与浏览器独立入口。业务组件仅依赖 `@ims/contracts` 与包内模块，通过 `useAdapter()` 获取注入的客户端。
+- `packages/mock-service`（`@ims/mock-service`）：纯内存契约实现，无 Node/Electron/React/`window` 依赖；通过文件平台回调注入浏览器下载/文件选择能力。
 - `packages/contracts`（`@ims/contracts`）：
   - 纯类型、纯常量与纯函数，包含业务模型（`Goods` 等 UI DTO 与 `GoodsRecord`/`ColorRecord` 存储行类型分离）、`ApiResult`/远端/迁移/导入导出等结果类型、结构化 `ContractError`/`ContractResult`、能力声明 `ServiceCapabilities`、事件名 `AdapterEventMap` 与订阅管理 `createSubscriptionGroup`。
   - 客户端接口：业务侧 `GoodsClient`/`GoodsTransferClient`/`DataSourceClient`/`MigrationClient` 组成 `BusinessClients`；平台侧 `AuthClient`/`SettingsClient`/`RemoteClient`/`UpdateClient`/`RuntimeClient` 组成 `PlatformClients`；根对象 `AdapterClient` 供后续 UI Provider 注入。
@@ -25,7 +27,7 @@
 命令（在 `repos/ims-desktop`）：
 
 ```bash
-pnpm run typecheck         # 根 tsc + packages/contracts/tsconfig.json（无 Node 全局类型）隔离编译
+pnpm run typecheck         # 根 tsc + contracts / mock-service / @ims/ui 各自零 Node 全局类型的隔离编译
 pnpm run test:boundaries   # 边界检查 CLI + 正反例自检测试
 pnpm run build:contracts   # tsc -p packages/contracts/tsconfig.build.json（.ts 导入重写为 .js，输出 packages/contracts/dist）
 ```
@@ -36,10 +38,17 @@ pnpm run build:contracts   # tsc -p packages/contracts/tsconfig.build.json（.ts
 | --- | --- |
 | `packages/contracts/**` | `electron`/`electron-updater`、Node 内置模块（`node:*` 与内置名）、`React`、后台/适配器包、越界导入包外源码、非字面量动态导入、`/// <reference>` 到 Node/外部路径、`process`/`Buffer`/`window` 等全局标识符与 Node 类型引用 |
 | `src/shared/**`（兼容转发层） | Electron、Node 内置模块、除纯常量 `src/main/ipc/channels` 以外的主进程实现导入 |
-| `src/renderer/**`（过渡 UI） | `electron` 与 Node 内置模块的类型/运行时导入；不得新增引用 `window.*Api`/`window.runtime` 的文件，且只允许减少（基线固定为 16 个文件、59 处引用） |
-| `apps/ui/**`、`packages/ui/**`（未来独立 UI 包） | 在 `src/renderer` 规则基础上严格禁止任何 `window.*Api`/`window.runtime` 访问（必须注入客户端） |
+| `src/renderer/**`（桌面渲染薄入口 `desktop-shell`） | 禁止 `electron` 与 Node 内置模块导入、禁止注入 `@ims/mock-service`、相对导入只允许引用本目录与 `src/preload/bridge-types.ts`；仅 `src/renderer/src/desktop-adapter.ts` 允许读取 `window.*Api`/`window.runtime` |
+| `apps/ui/src/**`、`packages/ui/src/**`（`ui-workspace`） | 禁止 `electron`/Node/后台导入、严格禁止任何 `window.*Api`/`window.runtime` 访问（必须注入客户端）；禁止越界相对导入包外源码；仅 `apps/ui/src/browser/**` 可导入 `@ims/mock-service` |
+| `packages/mock-service/src/**` | 禁止 `electron`、Node 内置模块、`react`/`react-dom`、UI/后台包与包外相对源码导入、Node 类型与 `window`/`process` 等环境全局引用 |
 | `packages/local-service/**`（Task 06 落地后自动生效） | `electron`、`react`/`react-dom`、`src/main/**` 主进程实现、`adapter-remote` 实现、`window` 全局；允许 `node:*` 内置模块 |
 | `packages/adapter-remote/**` | `node:sqlite`、直连 `local-service` |
+
+## 浏览器 UI 独立运行验收
+
+- `pnpm run dev:ui` / `pnpm run build:ui`：浏览器 Mock 入口独立开发与构建（无 Electron preload，不注入桌面 CSP `connect-src 'none'`；桌面 CSP 仍在 `electron.vite.config.ts` 生产构建中保留）。
+- `pnpm run test:ui:browser`：在明确无 preload 的 Electron 窗口中通过 loopback HTTP 加载 `apps/ui/dist`，验证无全局 Bridge、列表/新增/编辑/库存/失败保留草稿/真实 CSV 导出下载与导入/无服务隔离页与恢复/更新不伪造。
+- `pnpm run test:ui:isolated`：复制 `contracts`、`mock-service`、`ui` 三包到临时目录安装依赖并构建，断言 Electron/exceljs/electron-builder 未安装且无桌面 `src/` 代码。当前实测约 2 秒完成。
 
 ## 基线夹具与性能基准复现
 

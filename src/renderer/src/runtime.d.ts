@@ -1,12 +1,14 @@
-import type { GoodsBridge } from '../../shared/goods'
-import type { RuntimeBridge } from '../../shared/runtime'
-import type { GoodsTransferBridge } from '../../shared/goods-transfer'
-import type { AuthBridge } from '../../shared/auth'
-import type { SettingsBridge } from '../../shared/settings'
-import type { DataSourceBridge } from '../../shared/data-source'
-import type { RemoteBridge } from '../../shared/remote'
-import type { MigrationBridge } from '../../shared/migration'
-import type { UpdateBridge } from '../../shared/update'
+import type {
+  AuthBridge,
+  DataSourceBridge,
+  GoodsBridge,
+  GoodsTransferBridge,
+  MigrationBridge,
+  RemoteBridge,
+  RuntimeBridge,
+  SettingsBridge,
+  UpdateBridge
+} from '../../preload/bridge-types'
 
 declare global {
   interface Window {

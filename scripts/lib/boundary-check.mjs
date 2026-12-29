@@ -8,43 +8,17 @@ export function isNodeBuiltin(specifier) {
   return specifier.startsWith('node:') || BUILTIN_SET.has(specifier) || specifier === 'sqlite'
 }
 
-/**
- * 当前 Renderer 在 Task 03 解耦前允许保留 `window.*Api` / `window.runtime` 的基线文件清单。
- * 规则：不得新增文件、文件数不得超过 16、总出现次数不得超过 59；新 workspace UI 包严格为 0。
- */
-export const LEGACY_RENDERER_BRIDGE_FILES = [
-  'src/renderer/src/App.tsx',
-  'src/renderer/src/components/AuthGate.tsx',
-  'src/renderer/src/components/DataSourceSwitcher.tsx',
-  'src/renderer/src/components/GoodsExportDialog.tsx',
-  'src/renderer/src/components/GoodsForm.tsx',
-  'src/renderer/src/components/GoodsImportDialog.tsx',
-  'src/renderer/src/components/GoodsStockDialog.tsx',
-  'src/renderer/src/components/LoginPage.tsx',
-  'src/renderer/src/components/remote/MigrationPanel.tsx',
-  'src/renderer/src/components/remote/RemoteProvider.tsx',
-  'src/renderer/src/components/remote/RemoteWorkspacePage.tsx',
-  'src/renderer/src/components/remote/WorkspaceGate.tsx',
-  'src/renderer/src/components/settings/SettingsProvider.tsx',
-  'src/renderer/src/components/switch-guard.tsx',
-  'src/renderer/src/components/update/UpdateProvider.tsx',
-  'src/renderer/src/components/use-data-source-state.ts'
-]
-
-export const LEGACY_RENDERER_BRIDGE_LIMIT = {
-  maxFiles: LEGACY_RENDERER_BRIDGE_FILES.length,
-  maxOccurrences: 59,
-  allowedFiles: new Set(LEGACY_RENDERER_BRIDGE_FILES)
-}
+export const DESKTOP_BRIDGE_ADAPTER_FILE = 'src/renderer/src/desktop-adapter.ts'
 
 export function boundaryForPath(relPath) {
   const normalized = relPath.replaceAll(path.sep, '/')
-  if (normalized.startsWith('packages/contracts/')) return 'contracts'
+  if (normalized.startsWith('packages/contracts/src/')) return 'contracts'
   if (normalized.startsWith('src/shared/')) return 'shared-forwarder'
   if (normalized.startsWith('packages/local-service/')) return 'local-service'
   if (normalized.startsWith('packages/adapter-remote/')) return 'adapter-remote'
-  if (normalized.startsWith('apps/ui/') || normalized.startsWith('packages/ui/')) return 'ui-workspace'
-  if (normalized.startsWith('src/renderer/')) return 'ui-legacy'
+  if (normalized.startsWith('packages/mock-service/src/')) return 'mock-service'
+  if (normalized.startsWith('apps/ui/src/') || normalized.startsWith('packages/ui/src/')) return 'ui-workspace'
+  if (normalized.startsWith('src/renderer/')) return 'desktop-shell'
   return null
 }
 
@@ -189,7 +163,6 @@ function isMainImplementationImport(relPath, specifier) {
  */
 export function checkAnalyzedFiles(analyses) {
   const violations = []
-  const legacyBridgeByFile = new Map()
 
   for (const analysis of analyses) {
     const relPath = analysis.filePath.replaceAll('\\', '/')
@@ -212,8 +185,8 @@ export function checkAnalyzedFiles(analyses) {
         if (isElectronImport(spec)) fail(item.kind, `contracts 禁止${tag} Electron：${spec}`, item.line)
         else if (isNodeBuiltin(spec)) fail(item.kind, `contracts 禁止${tag} Node 内置模块：${spec}`, item.line)
         else if (isReactImport(spec)) fail(item.kind, `contracts 禁止${tag} React：${spec}`, item.line)
-        else if (spec.startsWith('@ims/local-service') || spec.startsWith('@ims/adapter') || spec.startsWith('@ims/desktop')) {
-          fail(item.kind, `contracts 禁止${tag}后台/适配器包：${spec}`, item.line)
+        else if (spec.startsWith('@ims/local-service') || spec.startsWith('@ims/adapter') || spec.startsWith('@ims/desktop') || spec.startsWith('@ims/ui') || spec.startsWith('@ims/mock-service')) {
+          fail(item.kind, `contracts 禁止${tag}上层/后台包：${spec}`, item.line)
         } else {
           const resolved = resolveRelative(relPath, spec)
           if (resolved && !resolved.startsWith('packages/contracts/src/')) {
@@ -233,11 +206,41 @@ export function checkAnalyzedFiles(analyses) {
             fail(item.kind, `src/shared 兼容层除纯通道常量 src/main/ipc/channels 外禁止导入主进程实现：${spec}`, item.line)
           }
         }
-      } else if (boundary === 'ui-legacy' || boundary === 'ui-workspace') {
+      } else if (boundary === 'ui-workspace') {
         if (isElectronImport(spec)) fail(item.kind, `UI 禁止${tag} Electron：${spec}`, item.line)
         else if (isNodeBuiltin(spec)) fail(item.kind, `UI 禁止${tag} Node 内置模块：${spec}`, item.line)
-        else if (boundary === 'ui-workspace' && (spec.includes('local-service') || spec.includes('src/main'))) {
+        else if (spec.includes('local-service') || spec.includes('src/main') || spec.startsWith('ims-desktop')) {
           fail(item.kind, `workspace UI 禁止导入后台实现：${spec}`, item.line)
+        } else if (spec.startsWith('@ims/mock-service') && !relPath.startsWith('apps/ui/src/browser/')) {
+          fail(item.kind, `UI 业务组件禁止导入 @ims/mock-service（仅浏览器入口 apps/ui/src/browser/ 可装配 Mock）：${spec}`, item.line)
+        } else {
+          const resolved = resolveRelative(relPath, spec)
+          if (relPath.startsWith('apps/ui/') && resolved && !resolved.startsWith('apps/ui/src/')) {
+            fail(item.kind, `workspace UI 禁止越界相对导入包外源码（请使用包依赖）：${spec} → ${resolved}`, item.line)
+          }
+        }
+      } else if (boundary === 'desktop-shell') {
+        if (isElectronImport(spec)) fail(item.kind, `桌面渲染入口禁止${tag} Electron（必须经 Preload 桥）：${spec}`, item.line)
+        else if (isNodeBuiltin(spec)) fail(item.kind, `桌面渲染入口禁止${tag} Node 内置模块：${spec}`, item.line)
+        else if (spec.startsWith('@ims/mock-service')) {
+          fail(item.kind, `桌面渲染入口禁止注入 Mock 服务：${spec}`, item.line)
+        } else {
+          const resolved = resolveRelative(relPath, spec)
+          if (resolved && !(resolved.startsWith('src/renderer/') || resolved === 'src/preload/bridge-types.ts' || resolved === 'src/preload/bridge-types')) {
+            fail(item.kind, `桌面渲染入口只允许相对引用本目录文件与 Preload Bridge 类型：${spec} → ${resolved}`, item.line)
+          }
+        }
+      } else if (boundary === 'mock-service') {
+        if (isElectronImport(spec)) fail(item.kind, `mock-service 禁止${tag} Electron：${spec}`, item.line)
+        else if (isNodeBuiltin(spec)) fail(item.kind, `mock-service 禁止${tag} Node 内置模块（纯内存跨端可运行）：${spec}`, item.line)
+        else if (isReactImport(spec)) fail(item.kind, `mock-service 禁止${tag} React：${spec}`, item.line)
+        else if (spec.startsWith('@ims/ui') || spec.startsWith('src/main') || spec.startsWith('apps/') || spec.startsWith('@ims/local-service') || spec.startsWith('@ims/adapter')) {
+          fail(item.kind, `mock-service 禁止依赖 UI/宿主/后台包：${spec}`, item.line)
+        } else {
+          const resolved = resolveRelative(relPath, spec)
+          if (resolved && !resolved.startsWith('packages/mock-service/src/')) {
+            fail(item.kind, `mock-service 禁止越界相对导入包外源码：${spec} → ${resolved}`, item.line)
+          }
         }
       } else if (boundary === 'local-service') {
         if (isElectronImport(spec)) fail(item.kind, `local-service 禁止${tag} Electron：${spec}`, item.line)
@@ -256,19 +259,19 @@ export function checkAnalyzedFiles(analyses) {
     }
 
     for (const ref of analysis.tripleSlashRefs) {
-      if (boundary === 'contracts' || boundary === 'local-service') {
+      if (boundary === 'contracts' || boundary === 'local-service' || boundary === 'mock-service') {
         if (ref === 'node' || ref.includes('node') || ref.startsWith('../') || ref.startsWith('./')) {
           fail('triple-slash', `${boundary} 禁止 /// <reference> 引用 ${ref}`, 0)
         }
       }
     }
 
-    if (boundary === 'contracts') {
+    if (boundary === 'contracts' || boundary === 'mock-service') {
       for (const ref of analysis.globalRefs) {
-        fail('global-ref', `contracts 禁止引用环境全局标识符 ${ref.name}（不得依赖 window 或 Node 全局）`, ref.line)
+        fail('global-ref', `${boundary} 禁止引用环境全局标识符 ${ref.name}（不得依赖 window 或 Node 全局）`, ref.line)
       }
       for (const ref of analysis.typeRefs) {
-        fail('type-global-ref', `contracts 禁止引用 Node 全局类型 ${ref.name}`, ref.line)
+        fail('type-global-ref', `${boundary} 禁止引用 Node 全局类型 ${ref.name}`, ref.line)
       }
     } else if (boundary === 'local-service') {
       for (const ref of analysis.globalRefs) {
@@ -280,25 +283,11 @@ export function checkAnalyzedFiles(analyses) {
       for (const ref of analysis.bridgeRefs) {
         fail('bridge-global', `workspace UI 禁止直接访问全局 Bridge window.*Api / window.runtime（应使用注入的客户端）`, ref.line)
       }
-    } else if (boundary === 'ui-legacy' && analysis.bridgeRefs.length > 0) {
-      if (!LEGACY_RENDERER_BRIDGE_LIMIT.allowedFiles.has(relPath)) {
-        fail('bridge-global', `既有 Renderer 中新增了 window.*Api/window.runtime 引用文件（Task 03 解耦前仅允许既有 16 个基线文件且不新增）`, analysis.bridgeRefs[0].line)
-      } else {
-        legacyBridgeByFile.set(relPath, analysis.bridgeRefs.length)
+    } else if (boundary === 'desktop-shell' && relPath !== DESKTOP_BRIDGE_ADAPTER_FILE) {
+      for (const ref of analysis.bridgeRefs) {
+        fail('bridge-global', `桌面渲染入口仅允许 ${DESKTOP_BRIDGE_ADAPTER_FILE} 访问 Preload 全局 Bridge`, ref.line)
       }
     }
-  }
-
-  const legacyFileCount = legacyBridgeByFile.size
-  const legacyTotal = [...legacyBridgeByFile.values()].reduce((a, b) => a + b, 0)
-  if (legacyFileCount > LEGACY_RENDERER_BRIDGE_LIMIT.maxFiles || legacyTotal > LEGACY_RENDERER_BRIDGE_LIMIT.maxOccurrences) {
-    violations.push({
-      file: 'src/renderer/',
-      boundary: 'ui-legacy',
-      kind: 'bridge-global-budget',
-      detail: `Renderer 全局 Bridge 引用超过基线上限：文件 ${legacyFileCount}/${LEGACY_RENDERER_BRIDGE_LIMIT.maxFiles}、出现次数 ${legacyTotal}/${LEGACY_RENDERER_BRIDGE_LIMIT.maxOccurrences}`,
-      line: 0
-    })
   }
 
   return violations

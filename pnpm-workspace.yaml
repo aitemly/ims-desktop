@@ -1,5 +1,6 @@
 packages:
   - 'packages/*'
+  - 'apps/*'
 saveExact: true
 allowBuilds:
   electron: true

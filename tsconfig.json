@@ -14,5 +14,5 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["electron.vite.config.ts", "src/**/*.ts", "src/**/*.tsx", "src/**/*.d.ts", "packages/contracts/src/**/*.ts"]
+  "include": ["electron.vite.config.ts", "src/**/*.ts", "src/**/*.tsx", "src/**/*.d.ts", "packages/contracts/src/**/*.ts", "packages/mock-service/src/**/*.ts", "apps/ui/src/**/*.ts", "apps/ui/src/**/*.tsx", "src/renderer/src/desktop-adapter.ts", "src/renderer/src/main.tsx"]
 }

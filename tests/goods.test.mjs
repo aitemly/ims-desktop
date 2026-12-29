@@ -7,10 +7,11 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createServer } from 'vite'
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { createUiTestRenderer } from './helpers/ui-render.mjs'
 import { fileURLToPath } from 'node:url'
 
 let server
+let renderUi
 let databaseModule
 let runMigrations
 let createColorDraft
@@ -83,6 +84,7 @@ before(async () => {
     }]
   })
   ;({ runMigrations } = await server.ssrLoadModule('/src/main/migrations/index.ts'))
+  renderUi = (await createUiTestRenderer(server)).render
   databaseModule = await server.ssrLoadModule('/src/main/database.ts')
   databaseModule.initializeDatabase()
   const authModule = await server.ssrLoadModule('/src/main/auth.ts')
@@ -112,11 +114,11 @@ before(async () => {
   registerDataSourceHandlers(dataSourceManager)
   transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager })
   await server.ssrLoadModule('/src/preload/index.ts')
-  ;({ createColorDraft } = await server.ssrLoadModule('/src/renderer/src/components/goods-drafts.ts'))
-  ;({ GoodsForm } = await server.ssrLoadModule('/src/renderer/src/components/GoodsForm.tsx'))
-  ;({ GoodsTable } = await server.ssrLoadModule('/src/renderer/src/components/GoodsTable.tsx'))
-  ;({ GoodsGrid } = await server.ssrLoadModule('/src/renderer/src/components/GoodsGrid.tsx'))
-  ;({ GoodsStockDialog } = await server.ssrLoadModule('/src/renderer/src/components/GoodsStockDialog.tsx'))
+  ;({ createColorDraft } = await server.ssrLoadModule('/apps/ui/src/components/goods-drafts.ts'))
+  ;({ GoodsForm } = await server.ssrLoadModule('/apps/ui/src/components/GoodsForm.tsx'))
+  ;({ GoodsTable } = await server.ssrLoadModule('/apps/ui/src/components/GoodsTable.tsx'))
+  ;({ GoodsGrid } = await server.ssrLoadModule('/apps/ui/src/components/GoodsGrid.tsx'))
+  ;({ GoodsStockDialog } = await server.ssrLoadModule('/apps/ui/src/components/GoodsStockDialog.tsx'))
 })
 
 after(async () => {
@@ -568,7 +570,7 @@ test('Excel imports preserve automatic provenance for untouched hex values and m
 
 test('public color palette maps hex to Chinese names while preserving manually edited names', async () => {
   const { colorNameFromHex } = await server.ssrLoadModule('/src/shared/color-names.ts')
-  const { createColorDraft, withColorHex } = await server.ssrLoadModule('/src/renderer/src/components/goods-drafts.ts')
+  const { createColorDraft, withColorHex } = await server.ssrLoadModule('/apps/ui/src/components/goods-drafts.ts')
   assert.equal(colorNameFromHex('#000000'), '黑色')
   assert.equal(colorNameFromHex('#FFFFFF'), '白色')
   assert.equal(colorNameFromHex('#ff0000'), '红色')
@@ -846,19 +848,19 @@ test('color thumbnails appear in the form and both views; plain colors keep thei
   value.colors[0].image = uploadImage()
   const created = await call('create', value)
   const noop = () => {}
-  const form = renderToStaticMarkup(createElement(GoodsForm, { goods: created.goods, onClose: noop, onSaved: noop }))
+  const form = renderUi(createElement(GoodsForm, { goods: created.goods, onClose: noop, onSaved: noop }))
   assert.match(form, /颜色缩略图/)
   assert.match(form, /aria-label="颜色缩略图说明"/)
   assert.match(form, /更换缩略图/)
   assert.match(form, /备用色值/)
   for (const View of [GoodsGrid, GoodsTable]) {
-    const html = renderToStaticMarkup(createElement(View, { goods: [created.goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
+    const html = renderUi(createElement(View, { goods: [created.goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
     assert.match(html, /class="color-swatch image zoomable"/)
     assert.match(html, /goods-thumb [a-z]+ zoomable/)
     assert.ok(html.includes(created.goods.colors[0].imageUrl))
   }
   const plain = await call('update', created.goods.id, { ...value, colors: [{ ...created.goods.colors[0], image: { kind: 'remove' } }] })
-  const html = renderToStaticMarkup(createElement(GoodsGrid, { goods: [plain.goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
+  const html = renderUi(createElement(GoodsGrid, { goods: [plain.goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
   assert.doesNotMatch(html, /class="color-swatch image"/)
   assert.match(html, /background-color:#28876C/)
   await call('remove', created.goods.id)
@@ -1679,7 +1681,7 @@ test('catalog valuation preserves cents beyond the JavaScript safe range and SQL
   try {
     const result = call('list-page', { page: 1, pageSize: 1 }).overview.totalValueCents
     assert.equal(BigInt(result) - baseline, 9007199254740900n * 9007199254740991n)
-    const { formatPriceCents } = await server.ssrLoadModule('/src/renderer/src/components/GoodsAttributes.tsx')
+    const { formatPriceCents } = await server.ssrLoadModule('/apps/ui/src/components/GoodsAttributes.tsx')
     assert.equal(formatPriceCents('0'), '0.00')
     assert.equal(formatPriceCents('10'), '0.10')
     assert.equal(formatPriceCents('123456789'), '1,234,567.89')
@@ -1791,7 +1793,7 @@ test('carton size suggestions reflect creates, updates, removals and undo throug
 
 test('carton sizes normalize separators and calculate rounded volumes in drafts', async () => {
   const { normalizeCartonSize, volumeFromCartonSize } = await server.ssrLoadModule('/src/shared/goods.ts')
-  const { withCartonSize } = await server.ssrLoadModule('/src/renderer/src/components/goods-drafts.ts')
+  const { withCartonSize } = await server.ssrLoadModule('/apps/ui/src/components/goods-drafts.ts')
   assert.equal(normalizeCartonSize(' 75 × 44 x 74 '), '75*44*74')
   assert.equal(volumeFromCartonSize('75*44*74'), 0.2442)
   assert.equal(volumeFromCartonSize('111.11*111.11*100'), 1.2345)
@@ -1806,7 +1808,7 @@ test('carton sizes normalize separators and calculate rounded volumes in drafts'
 })
 
 test('dominant color counts visible RGB pixels, preserves black and ignores fully transparent pixels', async () => {
-  const { dominantHex } = await server.ssrLoadModule('/src/renderer/src/components/dominant-color.ts')
+  const { dominantHex } = await server.ssrLoadModule('/apps/ui/src/components/dominant-color.ts')
   assert.equal(dominantHex(new Uint8ClampedArray([
     255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0,
     200, 16, 32, 255, 0, 85, 255, 255, 200, 16, 32, 255
@@ -1993,7 +1995,7 @@ test('forms and both goods views display carton sizes and readonly computed volu
   const result = await call('create', input('RENDER', { cartonSize: '75*44*74', capacity: 5, colors: [{ code: 'RENDER-01', colorName: '绿色', colorHex: '#28876C', stock: 12, unitPrice: 0.29, cartonSize: '1*1*0.002', volume: 999, weight: 0.125 }] }))
   const goods = result.goods
   const noop = () => {}
-  const form = renderToStaticMarkup(createElement(GoodsForm, { goods, onClose: noop, onSaved: noop }))
+  const form = renderUi(createElement(GoodsForm, { goods, onClose: noop, onSaved: noop }))
   const stockInput = form.match(/<input[^>]*aria-label="货品库存"[^>]*>/)?.[0]
   assert.ok(stockInput)
   assert.match(stockInput, /readonly=""/i)
@@ -2017,13 +2019,13 @@ test('forms and both goods views display carton sizes and readonly computed volu
   assert.doesNotMatch(form, /SKU|Sku|sku/)
   assert.match(form, /aria-label="货号说明"/)
   assert.equal(form.match(/<input[^>]*class="mono"[^>]*readOnly=""/g)?.length, 2, 'edit form should freeze article number and color code')
-  const createForm = renderToStaticMarkup(createElement(GoodsForm, { goods: null, onClose: noop, onSaved: noop }))
+  const createForm = renderUi(createElement(GoodsForm, { goods: null, onClose: noop, onSaved: noop }))
   assert.match(createForm, /aria-label="货号说明"/)
   assert.equal(createForm.match(/value="0"/g)?.length, 5)
   assert.equal(createForm.match(/readOnly=""/g)?.length, 3, 'create form should have readonly stock and volume summaries')
   assert.ok(createForm.indexOf('>货号<') < createForm.indexOf('货品名称'), 'article number should be the first goods field')
   for (const View of [GoodsTable, GoodsGrid]) {
-    const html = renderToStaticMarkup(createElement(View, { goods: [goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
+    const html = renderUi(createElement(View, { goods: [goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
     assert.match(html, /单价（元）/)
     assert.match(html, /箱规（cm）/)
     assert.match(html, /单箱体积（m³）/)
@@ -2094,7 +2096,7 @@ test('stock management updates only color stock and validates input and ownershi
   assert.equal(unchanged.stock, 70)
 
   const noop = () => {}
-  const html = renderToStaticMarkup(createElement(GoodsStockDialog, { goods: updated.goods, onClose: noop, onSaved: noop }))
+  const html = renderUi(createElement(GoodsStockDialog, { goods: updated.goods, onClose: noop, onSaved: noop }))
   assert.match(html, /库存管理/)
   assert.match(html, /STOCK/)
   assert.match(html, /绿色 库存/)

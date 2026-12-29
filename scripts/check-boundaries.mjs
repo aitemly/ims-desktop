@@ -16,6 +16,7 @@ export function collectWorkspaceBoundaryFiles(root = defaultRoot) {
     'packages/contracts',
     'packages/local-service',
     'packages/adapter-remote',
+    'packages/mock-service',
     'src/shared',
     'src/renderer',
     'apps/ui',

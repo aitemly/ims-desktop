@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { createUiTestRenderer } from './helpers/ui-render.mjs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
 let server
+let renderUi
 
 before(async () => {
   server = await createServer({
@@ -16,6 +17,7 @@ before(async () => {
     optimizeDeps: { noDiscovery: true, include: [] },
     appType: 'custom'
   })
+  renderUi = (await createUiTestRenderer(server)).render
 })
 
 after(async () => {
@@ -23,8 +25,8 @@ after(async () => {
 })
 
 test('login page pre-fills the configured username without exposing the password or catalog', async () => {
-  const { LoginPage } = await server.ssrLoadModule('/src/renderer/src/components/LoginPage.tsx')
-  const html = renderToStaticMarkup(createElement(LoginPage, { username: 'alan', onState() {} }))
+  const { LoginPage } = await server.ssrLoadModule('/apps/ui/src/components/LoginPage.tsx')
+  const html = renderUi(createElement(LoginPage, { username: 'alan', onState() {} }))
   assert.match(html, /name="username"[^>]*value="alan"/)
   assert.match(html, /name="password"[^>]*value=""/)
   assert.match(html, /autoComplete="username"|autocomplete="username"/)
@@ -33,8 +35,8 @@ test('login page pre-fills the configured username without exposing the password
 })
 
 test('login page shows the invalidation notice passed by the auth gate', async () => {
-  const { LoginPage } = await server.ssrLoadModule('/src/renderer/src/components/LoginPage.tsx')
-  const html = renderToStaticMarkup(createElement(LoginPage, {
+  const { LoginPage } = await server.ssrLoadModule('/apps/ui/src/components/LoginPage.tsx')
+  const html = renderUi(createElement(LoginPage, {
     username: 'alan', onState() {}, notice: '登录状态已失效，请重新登录'
   }))
   assert.match(html, /登录状态已失效，请重新登录/)
@@ -42,29 +44,29 @@ test('login page shows the invalidation notice passed by the auth gate', async (
 })
 
 test('auth gate does not mount protected workspace before the auth state is known', async () => {
-  const { AuthGate } = await server.ssrLoadModule('/src/renderer/src/components/AuthGate.tsx')
-  const html = renderToStaticMarkup(createElement(AuthGate, null, () => createElement('div', { className: 'goods-table' }, '货品目录')))
+  const { AuthGate } = await server.ssrLoadModule('/apps/ui/src/components/AuthGate.tsx')
+  const html = renderUi(createElement(AuthGate, null, () => createElement('div', { className: 'goods-table' }, '货品目录')))
   assert.match(html, /正在确认登录状态/)
   assert.match(html, /role="status"/)
   assert.doesNotMatch(html, /goods-table|货品目录/)
 })
 
 test('auth gate decides between workspace and login page for both login states', async () => {
-  const { shouldShowLogin } = await server.ssrLoadModule('/src/renderer/src/components/AuthGate.tsx')
+  const { shouldShowLogin } = await server.ssrLoadModule('/apps/ui/src/components/AuthGate.tsx')
   assert.equal(shouldShowLogin({ loginEnabled: false }), false)
   assert.equal(shouldShowLogin({ loginEnabled: true, username: 'alan', signedIn: false }), true)
   assert.equal(shouldShowLogin({ loginEnabled: true, username: 'alan', signedIn: true }), false)
 })
 
 test('application entry wraps the goods workspace in the authentication gate', async () => {
-  const { default: App } = await server.ssrLoadModule('/src/renderer/src/App.tsx')
-  const html = renderToStaticMarkup(createElement(App))
+  const { default: App } = await server.ssrLoadModule('/apps/ui/src/App.tsx')
+  const html = renderUi(createElement(App))
   assert.match(html, /正在确认登录状态/)
   assert.doesNotMatch(html, /货品目录|新增货品/)
 })
 
 test('credential validation accepts password boundaries and allows keeping the existing password', async () => {
-  const { validateCredentials } = await server.ssrLoadModule('/src/renderer/src/components/settings/validate-credentials.ts')
+  const { validateCredentials } = await server.ssrLoadModule('/apps/ui/src/components/settings/validate-credentials.ts')
   const base = { username: 'alan', requireCurrentPassword: false, requirePassword: false }
   assert.deepEqual(validateCredentials({ ...base, password: '12345678', confirmPassword: '12345678' }), {})
   assert.deepEqual(validateCredentials({ ...base, password: 'a'.repeat(128), confirmPassword: 'a'.repeat(128) }), {})
@@ -72,7 +74,7 @@ test('credential validation accepts password boundaries and allows keeping the e
 })
 
 test('credential validation reports field-specific length, confirmation and current-password errors', async () => {
-  const { validateCredentials } = await server.ssrLoadModule('/src/renderer/src/components/settings/validate-credentials.ts')
+  const { validateCredentials } = await server.ssrLoadModule('/apps/ui/src/components/settings/validate-credentials.ts')
   const base = { username: 'alan', requireCurrentPassword: true, requirePassword: false, currentPassword: 'old-password' }
   assert.deepEqual(validateCredentials({ ...base, password: '1234567', confirmPassword: '1234567' }), {
     password: '密码长度应为 8–128 位'
@@ -89,7 +91,7 @@ test('credential validation reports field-specific length, confirmation and curr
 })
 
 test('credential validation requires a password on first setup and normalizes username rules', async () => {
-  const { validateCredentials } = await server.ssrLoadModule('/src/renderer/src/components/settings/validate-credentials.ts')
+  const { validateCredentials } = await server.ssrLoadModule('/apps/ui/src/components/settings/validate-credentials.ts')
   const base = { requireCurrentPassword: false, requirePassword: true, password: '', confirmPassword: '' }
   assert.deepEqual(validateCredentials({ ...base, username: ' ' }), { username: '用户名应为 1–64 个字符' })
   assert.deepEqual(validateCredentials({ ...base, username: `${'界'.repeat(64)}`, password: '12345678', confirmPassword: '12345678' }), {})
@@ -102,7 +104,7 @@ test('credential validation requires a password on first setup and normalizes us
 })
 
 test('credential field order drives which error is reported and focused first', async () => {
-  const { CREDENTIAL_FIELDS, isCredentialField } = await server.ssrLoadModule('/src/renderer/src/components/settings/validate-credentials.ts')
+  const { CREDENTIAL_FIELDS, isCredentialField } = await server.ssrLoadModule('/apps/ui/src/components/settings/validate-credentials.ts')
   assert.deepEqual([...CREDENTIAL_FIELDS], ['currentPassword', 'username', 'password', 'confirmPassword'])
   assert.equal(CREDENTIAL_FIELDS.find((field) => field === 'confirmPassword'), 'confirmPassword')
   assert.equal(isCredentialField('password'), true)
@@ -114,7 +116,7 @@ test('credential field order drives which error is reported and focused first', 
 })
 
 test('credential draft starts empty on first enablement and pre-fills only an existing account', async () => {
-  const { createCredentialDraft, EMPTY_CREDENTIAL_DRAFT } = await server.ssrLoadModule('/src/renderer/src/components/settings/credential-form.ts')
+  const { createCredentialDraft, EMPTY_CREDENTIAL_DRAFT } = await server.ssrLoadModule('/apps/ui/src/components/settings/credential-form.ts')
   // 免登录首次开启：用户名为空，避免默认 admin 被直接保存
   assert.deepEqual(createCredentialDraft({ username: null, credentialConfigured: false }), EMPTY_CREDENTIAL_DRAFT)
   assert.equal(createCredentialDraft({ username: 'admin', credentialConfigured: false }).username, '', 'a stale username without credentials is not pre-filled')
@@ -125,7 +127,7 @@ test('credential draft starts empty on first enablement and pre-fills only an ex
 })
 
 test('credential draft dirtiness ignores untouched fields and any typed password', async () => {
-  const { createCredentialDraft, isCredentialDraftDirty } = await server.ssrLoadModule('/src/renderer/src/components/settings/credential-form.ts')
+  const { createCredentialDraft, isCredentialDraftDirty } = await server.ssrLoadModule('/apps/ui/src/components/settings/credential-form.ts')
   const initial = createCredentialDraft({ username: 'alan', credentialConfigured: true })
   assert.equal(isCredentialDraftDirty({ ...initial }, initial), false)
   assert.equal(isCredentialDraftDirty({ ...initial, username: 'alan ' }, initial), true, 'a changed username is unsaved input')

@@ -9,7 +9,7 @@
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p packages/contracts/tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p packages/contracts/tsconfig.json && tsc --noEmit -p packages/mock-service/tsconfig.json && tsc --noEmit -p apps/ui/tsconfig.json",
     "test": "node --test tests/*.test.mjs",
     "test:contract": "node --test tests/remote-goods.integration.mjs",
     "test:ui": "pnpm run build && electron tests/catalog-ui.electron.cjs",
@@ -21,7 +21,11 @@
     "dist:linux": "pnpm run build && electron-builder --linux",
     "build:contracts": "tsc -p packages/contracts/tsconfig.build.json",
     "test:boundaries": "node scripts/check-boundaries.mjs && node --test tests/boundaries.test.mjs",
-    "bench:baseline": "pnpm run build && electron scripts/benchmark-baseline.cjs"
+    "bench:baseline": "pnpm run build && electron scripts/benchmark-baseline.cjs",
+    "dev:ui": "pnpm --filter @ims/ui dev",
+    "build:ui": "pnpm --filter @ims/ui build",
+    "test:ui:browser": "pnpm run build:ui && electron tests/ui-browser.electron.cjs",
+    "test:ui:isolated": "node scripts/verify-isolated-ui-build.mjs"
   },
   "dependencies": {
     "@lostelk/nearest-color": "1.0.4",
@@ -33,6 +37,8 @@
   "devDependencies": {
     "@babel/parser": "7.29.9",
     "@ims/contracts": "workspace:*",
+    "@ims/mock-service": "workspace:*",
+    "@ims/ui": "workspace:*",
     "@types/node": "24.19.2",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",

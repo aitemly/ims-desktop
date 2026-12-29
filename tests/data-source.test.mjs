@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { createUiTestRenderer } from './helpers/ui-render.mjs'
 import { createServer } from 'vite'
 
 let server
@@ -14,6 +14,7 @@ let DataSourceError
 let createAppMetadataDataSourcePersistence
 let describeDataSource
 let DataSourceSwitcher
+let renderUi
 
 const METHODS = ['list', 'listPage', 'listCartonSizes', 'create', 'update', 'updateStock', 'remove', 'removeMany', 'undo']
 
@@ -41,7 +42,8 @@ before(async () => {
   ;({ DataSourceManager } = await server.ssrLoadModule('/src/main/data-source/manager.ts'))
   ;({ DataSourceError } = await server.ssrLoadModule('/src/main/data-source/errors.ts'))
   ;({ createAppMetadataDataSourcePersistence } = await server.ssrLoadModule('/src/main/data-source/store.ts'))
-  ;({ describeDataSource, DataSourceSwitcher } = await server.ssrLoadModule('/src/renderer/src/components/DataSourceSwitcher.tsx'))
+  ;({ describeDataSource, DataSourceSwitcher } = await server.ssrLoadModule('/apps/ui/src/components/DataSourceSwitcher.tsx'))
+  renderUi = (await createUiTestRenderer(server)).render
 })
 
 after(async () => {
@@ -495,7 +497,7 @@ test('data source view text always shows the current mode and explains the disab
 })
 
 test('data source switcher renders the current mode, the local option and a disabled remote option', () => {
-  const html = renderToStaticMarkup(createElement(DataSourceSwitcher))
+  const html = renderUi(createElement(DataSourceSwitcher))
   assert.match(html, /本地数据/)
   assert.match(html, /远端数据（暂未开放）/)
   assert.match(html, /远端数据访问尚未提供，暂不能切换/)
