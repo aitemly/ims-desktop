@@ -4,7 +4,7 @@
  * 检查同时覆盖类型引用（import type、export type from、TS import('...') type、/// <reference>、Node 类型引用）
  * 与运行时依赖（import、export ... from、动态 import()、require()）以及环境全局标识符引用。
  */
-import { readdirSync, readFileSync, existsSync } from 'node:fs'
+import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { boundaryForPath, checkAnalyzedFiles, analyzeFile } from './lib/boundary-check.mjs'
@@ -19,7 +19,11 @@ export function collectWorkspaceBoundaryFiles(root = defaultRoot) {
     'src/main/adapter-remote',
     'packages/mock-service',
     'src/main/app-storage',
-    'src/shared',
+    'src/main/remote-only',
+    'src/main/entries',
+    'src/main/image-protocol.ts',
+    'src/main/desktop-runner.ts',
+    'src/main/goods.ts',
     'src/renderer',
     'apps/ui',
     'packages/ui'
@@ -37,7 +41,15 @@ export function collectWorkspaceBoundaryFiles(root = defaultRoot) {
       }
     }
   }
-  for (const dir of roots) walkDir(join(root, dir))
+  for (const dir of roots) {
+    const abs = join(root, dir)
+    if (existsSync(abs) && statSync(abs).isFile()) {
+      const rel = relative(root, abs).replaceAll('\\', '/')
+      if (boundaryForPath(rel)) results.push({ abs, rel })
+    } else {
+      walkDir(abs)
+    }
+  }
   return results
 }
 

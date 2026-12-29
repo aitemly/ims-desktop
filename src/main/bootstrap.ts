@@ -10,16 +10,16 @@ import { createLocalServiceRpcRuntime, type LocalServiceRpcRuntime } from './loc
 import type { LocalRpcOperationName } from '@ims/local-service/rpc-protocol'
 import { UpdateService } from './update/service'
 import { registerUpdateHandlers } from './update/ipc'
-import { handleGoodsImageProtocol, type GoodsImageProtocolOptions } from './goods-images'
+import { handleGoodsImageProtocol, type GoodsImageProtocolOptions } from './image-protocol'
 import { createRemoteSessionGoodsBackend } from './adapter-remote/session-backend'
-import type { DataSource } from '../shared/data-source'
+import type { DataSource } from '@ims/contracts'
 import { registerGoodsHandlers } from './goods'
 import { DataSourceManager } from './data-source/manager'
 import { createWindowPrecheckBroker, registerDataSourceHandlers } from './data-source/ipc'
 import { DataSourceError } from './data-source/errors'
 import type { GoodsDataAccess } from './data-access/types'
 import { registerGoodsTransferHandlers, type ExportImageLoader } from './goods-transfer'
-import { createImportImageInspector } from './goods-import-images'
+import { createImportImageInspector } from './local-import-inspector'
 import { createRemoteConnectionConfigStore } from './remote/config-store'
 import { createElectronRemoteSessionStore } from './remote/electron-session-store'
 import { RemoteImageResolver, parseRemoteImageId } from './remote/image-resolver'
@@ -28,7 +28,7 @@ import { RemoteConnectionService } from './remote/service'
 import { MigrationService } from './migration/service'
 import { MIGRATION_CHANNELS as MC } from './ipc/channels'
 import { protectedHandle } from './auth-guard'
-import type { MigrationResult, MigrationState } from '../shared/migration'
+import type { MigrationResult, MigrationState } from '@ims/contracts'
 
 export interface BootstrapMainServicesOptions {
   readonly userDataDir: string
@@ -309,7 +309,7 @@ export async function bootstrapMainServices(options: BootstrapMainServicesOption
       contentType: response.headers.get('content-type') ?? 'image/png'
     }
   }
-  registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: loadExportImage })
+  registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: loadExportImage, importTemplate: localRpc ? localRpc.importTemplate : undefined })
 
   void remoteService.start()
 

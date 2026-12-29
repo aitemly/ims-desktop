@@ -1,13 +1,13 @@
-import type { DataSource } from '../../shared/data-source'
+import type { DataSource } from '@ims/contracts'
 import {
   MIGRATION_SOURCE_SCHEMA_VERSION,
   type MigrationPrecheckInfo,
   type MigrationResult,
   type MigrationResultSummary,
   type MigrationState
-} from '../../shared/migration'
+} from '@ims/contracts'
 import type { RemoteRequestOptions, RemoteResponse } from '../remote/client'
-import type { LocalMigrationStagingPort, SnapshotManifest } from '@ims/local-service'
+import type { LocalMigrationStagingPort, SnapshotManifest } from '@ims/contracts'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_UPLOAD_ATTEMPTS = 3

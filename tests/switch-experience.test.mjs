@@ -9,6 +9,7 @@ let DataSourceManager
 let SwitchPrecheckBroker
 let SwitchGuardRegistry
 let extractSwitchErrorMessage
+let normalizeInvokeError
 let RemoteGoodsDataAccess
 let OUTCOME_UNKNOWN_MESSAGE
 let isOutcomeUnknownError
@@ -35,8 +36,9 @@ before(async () => {
   ;({ SwitchPrecheckBroker } = await vite.ssrLoadModule('/src/main/data-source/precheck.ts'))
   ;({ SwitchGuardRegistry } = await vite.ssrLoadModule('/apps/ui/src/components/switch-guard.tsx'))
   ;({ extractSwitchErrorMessage } = await vite.ssrLoadModule('/apps/ui/src/components/DataSourceSwitcher.tsx'))
+  ;({ normalizeInvokeError } = await vite.ssrLoadModule('/src/preload/invoke-error.ts'))
   ;({ RemoteGoodsDataAccess } = await vite.ssrLoadModule('/src/main/data-access/remote-goods.ts'))
-  ;({ OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } = await vite.ssrLoadModule('/src/shared/goods.ts'))
+  ;({ OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } = await import('@ims/contracts'))
 })
 
 after(async () => {
@@ -344,7 +346,7 @@ test('SwitchGuardRegistry aggregates live blockers and extractSwitchErrorMessage
   assert.ok(!registry.collectBlockers().includes('表单未保存') || registry.collectBlockers().length === 3)
 
   const raw = "Error invoking remote method 'dataSource:switch': Error: 存在未保存或未完成的操作，无法切换数据源：\n· 库存未保存"
-  assert.equal(extractSwitchErrorMessage(new Error(raw), 'fallback'), '存在未保存或未完成的操作，无法切换数据源：\n· 库存未保存')
-  assert.equal(extractSwitchErrorMessage(new Error("Error invoking remote method 'dataSource:switch': DataSourceError: 窗口状态检查超时"), 'fallback'), '窗口状态检查超时')
+  assert.equal(extractSwitchErrorMessage(normalizeInvokeError(new Error(raw)), 'fallback'), '存在未保存或未完成的操作，无法切换数据源：\n· 库存未保存')
+  assert.equal(extractSwitchErrorMessage(normalizeInvokeError(new Error("Error invoking remote method 'dataSource:switch': DataSourceError: 窗口状态检查超时")), 'fallback'), '窗口状态检查超时')
   assert.equal(extractSwitchErrorMessage(null, 'fallback'), 'fallback')
 })

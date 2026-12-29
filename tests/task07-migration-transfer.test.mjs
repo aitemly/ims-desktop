@@ -70,7 +70,7 @@ before(async () => {
   appStorage = bootstrapApplicationStorage({ userDataDir: testState.directory })
   registerAuthHandlers(new AuthService(appStorage.database))
   ;({ MigrationService } = await vite.ssrLoadModule('/src/main/migration/service.ts'))
-  ;({ registerGoodsTransferHandlers } = await vite.ssrLoadModule('/src/main/goods-transfer.ts'))
+  ;({ registerGoodsTransferHandlers } = (Object.assign({}, await vite.ssrLoadModule('/src/main/goods-transfer.ts'), await vite.ssrLoadModule('/tests/helpers/in-process-local.ts'))))
 })
 
 after(async () => {
@@ -317,7 +317,7 @@ test('transfer tokens bind window, source, generation and expiry; unselected sou
   const eventB = { sender: { id: 9002 } }
 
   // 无 manager 或无快照调 prepareExportDocument 默认拒绝
-  const { prepareExportDocument } = await vite.ssrLoadModule('/src/main/goods-transfer.ts')
+  const { prepareExportDocument } = (Object.assign({}, await vite.ssrLoadModule('/src/main/goods-transfer.ts'), await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')))
   await assert.rejects(prepareExportDocument({ goodsIds: [11], dimension: 'goods', format: 'xlsx', fields: ['articleNumber'] }), /导出必须显式注入/)
 
   // 1. 真实两源：选中本地与选中远端导出内容各自来自选中源

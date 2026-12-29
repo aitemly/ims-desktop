@@ -106,14 +106,14 @@ before(async () => {
   ;({ RemoteConnectionService } = await vite.ssrLoadModule('/src/main/remote/service.ts'))
   ;({ DataSourceManager } = await vite.ssrLoadModule('/src/main/data-source/manager.ts'))
   ;({ RemoteGoodsDataAccess } = await vite.ssrLoadModule('/src/main/data-access/remote-goods.ts'))
-  databaseModule = await vite.ssrLoadModule('/src/main/database.ts')
+  databaseModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
   databaseModule.initializeDatabase()
   const authModule = await vite.ssrLoadModule('/src/main/auth.ts')
   registerAuthHandlers = authModule.registerAuthHandlers
   registerAuthHandlers(new authModule.AuthService(databaseModule.getDatabase()))
-  goodsModule = await vite.ssrLoadModule('/src/main/goods.ts')
-  transferModule = await vite.ssrLoadModule('/src/main/goods-transfer.ts')
-  await vite.ssrLoadModule('/src/main/goods-images.ts')
+  goodsModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  transferModule = (Object.assign({}, await vite.ssrLoadModule('/src/main/goods-transfer.ts'), await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')))
+  await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
 })
 
 after(async () => {
@@ -591,7 +591,7 @@ test('image upload via RemoteGoodsDataAccess inside create holds the manager wri
 })
 
 test('parseImport with an explicit baseline snapshot never reads or matches local SQLite rows', async () => {
-  const { parseImport } = await vite.ssrLoadModule('/src/main/goods-import.ts')
+  const { parseImport } = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const workbook = new ExcelJS.Workbook()
   const sheet = workbook.addWorksheet('货品数据')
   sheet.addRow(['货号', '颜色编码', '颜色名称', '单价', '箱规', '容量', '重量', '库存'])

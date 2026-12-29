@@ -8,7 +8,6 @@ export {
   fromTransferResult,
   isOutcomeUnknownError,
   runAsContractResult,
-  stripIpcErrorPrefix,
   toApiFailure,
   toContractError
 } from './api.ts'
@@ -47,6 +46,9 @@ export {
   cartonsForStock,
   fromGoodsMutationResult,
   fromGoodsUndoResult,
+  goodsImageFileName,
+  goodsImageUrl,
+  isGoodsImageFileName,
   normalizeCartonSize,
   volumeFromCartonSize
 } from './goods.ts'
@@ -178,3 +180,11 @@ export type {
   SettingsClient,
   UpdateClient
 } from './clients.ts'
+
+export type { GoodsImportParseResult, ImportImageInspection, ImportImageInspector } from './goods-transfer.ts'
+export type {
+  LocalMigrationStagingPort,
+  SnapshotManifest,
+  SnapshotManifestChunk,
+  SnapshotManifestImage
+} from './migration.ts'

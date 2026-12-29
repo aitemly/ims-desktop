@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer'
-import type { RemoteConnectionError, RemoteConnectionState, RemoteResult } from '../../shared/remote'
+import type { RemoteConnectionError, RemoteConnectionState, RemoteResult } from '@ims/contracts'
 import { RemoteHttpClient, type RemoteHttpClientOptions, type RemoteRequestOptions, type RemoteResponse } from './client'
 import type { RemoteConnectionConfig, RemoteConnectionConfigStore } from './config-store'
 import { RemoteConfigurationError, RemoteHttpError } from './errors'

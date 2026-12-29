@@ -64,13 +64,13 @@ before(async () => {
       }
     }]
   })
-  ;({ runMigrations } = await server.ssrLoadModule('/src/main/migrations/index.ts'))
+  ;({ runMigrations } = await import('@ims/local-service/migrations'))
   ;({ readSettings, writeSettings } = await server.ssrLoadModule('/src/main/settings/store.ts'))
   ;({ AuthService, registerAuthHandlers } = await server.ssrLoadModule('/src/main/auth.ts'))
   ;({ protectedHandle } = await server.ssrLoadModule('/src/main/auth-guard.ts'))
   ;({ SettingsService, registerSettingsHandlers } = await server.ssrLoadModule('/src/main/settings/index.ts'))
-  ;({ AUTH_CHANNELS } = await server.ssrLoadModule('/src/shared/auth.ts'))
-  ;({ SETTINGS_CHANNELS } = await server.ssrLoadModule('/src/shared/settings.ts'))
+  ;({ AUTH_CHANNELS } = await server.ssrLoadModule('/src/main/ipc/channels.ts'))
+  ;({ SETTINGS_CHANNELS } = await server.ssrLoadModule('/src/main/ipc/channels.ts'))
   ;({ verifyPassword } = await server.ssrLoadModule('/src/main/password.ts'))
 })
 
@@ -112,7 +112,7 @@ async function v12Fixture({ personalized }) {
     '009-round-measurements', '010-add-carton-sizes', '011-goods-packaging', '012-create-auth-user'
   ]
   for (const [index, file] of files.entries()) {
-    const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
+    const { up } = await import('@ims/local-service/migrations/' + `${file}`)
     up(database)
     database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
   }

@@ -26,8 +26,8 @@ before(async () => {
     optimizeDeps: { noDiscovery: true, include: [] },
     appType: 'custom'
   })
-  ;({ computeManifestSha256, decimalText, sha256Hex } = await vite.ssrLoadModule('/src/main/migration/manifest.ts'))
-  ;({ buildLocalMigrationSnapshotSync } = await vite.ssrLoadModule('/src/main/migration/snapshot.ts'))
+  ;({ computeManifestSha256, decimalText, sha256Hex } = await import('@ims/local-service/migration/manifest'))
+  ;({ buildLocalMigrationSnapshotSync } = await import('@ims/local-service/migration/snapshot'))
   ;({ MigrationService } = await vite.ssrLoadModule('/src/main/migration/service.ts'))
   ;({ DataSourceManager } = await vite.ssrLoadModule('/src/main/data-source/manager.ts'))
 })

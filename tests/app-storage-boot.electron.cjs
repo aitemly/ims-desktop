@@ -108,7 +108,7 @@ async function runChild(scenario, userData) {
   try {
     const { DatabaseSync } = require('node:sqlite')
     const { bootstrapMainServices } = await vite.ssrLoadModule('/src/main/bootstrap.ts')
-    const { isBusinessDatabaseOpen } = await vite.ssrLoadModule('/src/main/database.ts')
+    const { isBusinessDatabaseOpen } = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
     const updaterStub = new EventEmitter()
 
     let summary = ''
@@ -169,7 +169,7 @@ async function runChild(scenario, userData) {
     } else if (scenario === 'legacy-locked-seed') {
       // 构造真实 014 业务库：含密码保护、版本 3、已选远端、偏好与货品数据
       const legacyPath = path.join(userData, 'ims-local.db')
-      const { runMigrations } = await vite.ssrLoadModule('/src/main/migrations/index.ts')
+      const { runMigrations } = await import('@ims/local-service/migrations')
       const { hashPasswordSync } = await vite.ssrLoadModule('/src/main/password.ts')
       const db = new DatabaseSync(legacyPath)
       runMigrations(db)
@@ -251,7 +251,7 @@ async function runChild(scenario, userData) {
     } else if (scenario === 'seed-recovery') {
       // 在 ims-app.db 与标记已存在的基础上删除 ims-app.db（模拟升级后配置库丢失），并放一份可免登录的旧业务库作为错误回退诱饵
       const legacyPath = path.join(userData, 'ims-local.db')
-      const { runMigrations } = await vite.ssrLoadModule('/src/main/migrations/index.ts')
+      const { runMigrations } = await import('@ims/local-service/migrations')
       const legacy = new DatabaseSync(legacyPath)
       runMigrations(legacy) // loginEnabled 默认 false（免登录诱饵）
       legacy.close()

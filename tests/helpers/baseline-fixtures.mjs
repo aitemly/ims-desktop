@@ -392,14 +392,14 @@ export async function computeFixtureSummary(name, database, userData) {
 }
 
 export async function loadFixtureModules(load) {
-  const { runMigrations } = await load('/src/main/migrations/index.ts')
+  const { runMigrations } = await import('@ims/local-service/migrations')
   const migrationSteps = {}
   for (let index = 0; index < MIGRATION_FILES.length; index += 1) {
-    migrationSteps[index + 1] = await load(`/src/main/migrations/${MIGRATION_FILES[index]}.ts`)
+    migrationSteps[index + 1] = await import('@ims/local-service/migrations/' + `${MIGRATION_FILES[index]}`)
   }
   const { hashPasswordSync } = await load('/src/main/password.ts')
-  const { listGoods } = await load('/src/main/goods.ts')
-  const { buildLocalMigrationSnapshotSync, writeSnapshotProgressSync } = await load('/src/main/migration/snapshot.ts')
+  const { listGoods } = await load('/tests/helpers/in-process-local.ts')
+  const { buildLocalMigrationSnapshotSync, writeSnapshotProgressSync } = await import('@ims/local-service/migration/snapshot')
   return {
     migrations: { runMigrations },
     migrationSteps,

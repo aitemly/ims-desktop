@@ -123,7 +123,7 @@ async function main() {
 
   recordPeak()
   beginPhase('seed')
-  const databaseModule = await server.ssrLoadModule('/src/main/database.ts')
+  const databaseModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   databaseModule.initializeDatabase()
   const db = databaseModule.getDatabase()
 
@@ -154,15 +154,15 @@ async function main() {
 
   const authModule = await server.ssrLoadModule('/src/main/auth.ts')
   const settingsModule = await server.ssrLoadModule('/src/main/settings/index.ts')
-  const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
+  const goodsModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const { DataSourceManager } = await server.ssrLoadModule('/src/main/data-source/manager.ts')
   const { createAppMetadataDataSourcePersistence } = await server.ssrLoadModule('/src/main/data-source/store.ts')
   const { registerDataSourceHandlers } = await server.ssrLoadModule('/src/main/data-source/ipc.ts')
-  const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
+  const transferModule = (Object.assign({}, await server.ssrLoadModule('/src/main/goods-transfer.ts'), await server.ssrLoadModule('/tests/helpers/in-process-local.ts')))
   const { documentWorkbook } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
-  const { decoratePdfHtml, DEFAULT_PDF_OPTIONS, pdfExportTime } = await server.ssrLoadModule('/src/shared/pdf-export.ts')
-  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/src/main/goods-import.ts')
-  const imageModule = await server.ssrLoadModule('/src/main/goods-images.ts')
+  const { decoratePdfHtml, DEFAULT_PDF_OPTIONS, pdfExportTime } = await import('@ims/contracts')
+  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const imageModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
 
   const authService = new authModule.AuthService(db)
   authModule.registerAuthHandlers(authService)
@@ -170,12 +170,12 @@ async function main() {
   const manager = await DataSourceManager.create({
     local: goodsModule.createLocalGoodsDataAccess(),
     transfer: { local: transferModule.createLocalGoodsImportTransfer() },
-    persistence: createAppMetadataDataSourcePersistence()
+    persistence: createAppMetadataDataSourcePersistence(db)
   })
   goodsModule.registerGoodsHandlers(manager)
   registerDataSourceHandlers(manager)
   const benchLocalLoader = async (url) => { if (!url || !url.startsWith('ims-image://local/')) return null; try { const b = await fsp.readFile(path.join(imageDir, url.slice('ims-image://local/'.length))); return { bytes: b, contentType: 'image/png' } } catch { return null } }
-  transferModule.registerGoodsTransferHandlers({ manager, loadImage: benchLocalLoader })
+  transferModule.registerGoodsTransferHandlers({ manager, loadImage: benchLocalLoader, importTemplate: transferModule.importTemplateWorkbook })
   imageModule.handleGoodsImageProtocol()
 
   const { createRemoteConnectionConfigStore } = await server.ssrLoadModule('/src/main/remote/config-store.ts')
@@ -191,7 +191,7 @@ async function main() {
 
   const { MigrationService } = await server.ssrLoadModule('/src/main/migration/service.ts')
   const { registerMigrationHandlers } = await server.ssrLoadModule('/src/main/migration/ipc.ts')
-  const { getDefaultLocalService } = await server.ssrLoadModule('/src/main/local-service-host.ts')
+  const { getDefaultLocalService } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const migrationService = new MigrationService({
     local: getDefaultLocalService().migration,
     getActiveSource: () => dataSourceManager.getState().active,

@@ -3,18 +3,16 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import type { DataSource } from '../shared/data-source'
-import type { Color, Goods, GoodsInput } from '../shared/goods'
+import type { DataSource } from '@ims/contracts'
+import type { Color, Goods, GoodsInput } from '@ims/contracts'
 import { TRANSFER_CHANNELS } from './ipc/channels'
-import { EXPORT_FIELDS, exportValue, type ExportRequest, type TransferResult } from '../shared/goods-transfer'
-import { importTemplateWorkbook, type GoodsImportParseResult } from '@ims/local-service'
+import { EXPORT_FIELDS, exportValue, type ExportRequest, type TransferResult } from '@ims/contracts'
+import type { GoodsImportParseResult } from '@ims/contracts'
 import { protectedHandle } from './auth-guard'
-import { createImportImageInspector } from './goods-import-images'
 import { documentHtml, documentWorkbook, exportFileBaseName, isImageField, type ExportDocument } from './goods-transfer-document'
-import { decoratePdfHtml, normalizePdfOptions, pdfExportTime, type PdfExportOptions } from '../shared/pdf-export'
+import { decoratePdfHtml, normalizePdfOptions, pdfExportTime, type PdfExportOptions } from '@ims/contracts'
 import { DataSourceError } from './data-source/errors'
 import type { DataSourceManager, GoodsImportTransfer } from './data-source/manager'
-import { getDefaultLocalService } from './local-service-host'
 
 export interface ExportImageData {
   readonly bytes: Uint8Array
@@ -200,17 +198,13 @@ async function saveFile(event: IpcMainInvokeEvent, name: string, extension: 'xls
   return { canceled: false, filePath: choice.filePath }
 }
 
-export function createLocalGoodsImportTransfer(options?: { inspectorFactory?: typeof createImportImageInspector }): GoodsImportTransfer {
-  const service = getDefaultLocalService()
-  service.initialize()
-  return service.createImportTransfer({ inspectorFactory: options?.inspectorFactory ?? (() => createImportImageInspector()) })
-}
-
 export interface GoodsTransferHandlerOptions {
   /** 必须显式注入的统一调度器（不允许无 manager 的本地直连回退） */
   manager: DataSourceManager
   /** 必须显式注入的图片读取器（本地走 LocalService 受限字节接口，远端走受会话/generation 约束的图片解析器） */
   loadImage: ExportImageLoader
+  /** 由宿主显式注入的导入模板生成器（本地服务经子进程 RPC 生成；未注入时显式拒绝模板下载） */
+  importTemplate?: () => Promise<Buffer>
 }
 
 /**
@@ -255,7 +249,10 @@ export function registerGoodsTransferHandlers(options: GoodsTransferHandlerOptio
     return saved
   }))
 
-  protectedHandle(TRANSFER_CHANNELS.importTemplate, (event) => result(() => saveFile(event, '货品导入模板', 'xlsx', importTemplateWorkbook)))
+  protectedHandle(TRANSFER_CHANNELS.importTemplate, (event) => result(async () => {
+    if (!options.importTemplate) throw new DataSourceError('REMOTE_IMPORT_UNAVAILABLE', '当前运行模式未提供本地 Excel 导入模板')
+    return saveFile(event, '货品导入模板', 'xlsx', options.importTemplate!)
+  }))
 
   protectedHandle(TRANSFER_CHANNELS.previewImport, (event) => result(async () => {
     const state = manager.getState()

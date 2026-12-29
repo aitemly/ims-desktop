@@ -153,10 +153,10 @@ async function main() {
     }]
   })
   const { bootstrapMainServices: bootstrap } = await server.ssrLoadModule('/src/main/bootstrap.ts')
-  const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
-  const { importTemplateWorkbook } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const transferModule = (Object.assign({}, await server.ssrLoadModule('/src/main/goods-transfer.ts'), await server.ssrLoadModule('/tests/helpers/in-process-local.ts')))
+  const { importTemplateWorkbook } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const { documentWorkbook } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
-  const { decoratePdfHtml, DEFAULT_PDF_OPTIONS, pdfExportTime } = await server.ssrLoadModule('/src/shared/pdf-export.ts')
+  const { decoratePdfHtml, DEFAULT_PDF_OPTIONS, pdfExportTime } = await import('@ims/contracts')
 
   class NoopUpdater extends EventEmitter {
     setFeedURL() {}

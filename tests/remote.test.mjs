@@ -68,7 +68,7 @@ before(async () => {
   ;({ RemoteConnectionService } = await server.ssrLoadModule('/src/main/remote/service.ts'))
   ;({ AuthService, registerAuthHandlers } = await server.ssrLoadModule('/src/main/auth.ts'))
   ;({ registerRemoteHandlers } = await server.ssrLoadModule('/src/main/remote/ipc.ts'))
-  ;({ runMigrations } = await server.ssrLoadModule('/src/main/migrations/index.ts'))
+  ;({ runMigrations } = await import('@ims/local-service/migrations'))
   ;({ writeSettings } = await server.ssrLoadModule('/src/main/settings/store.ts'))
 })
 

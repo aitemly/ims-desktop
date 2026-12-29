@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdtemp, cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -17,7 +18,6 @@ import {
   fromTransferResult,
   isOutcomeUnknownError,
   runAsContractResult,
-  stripIpcErrorPrefix,
   toApiFailure,
   toContractError
 } from '@ims/contracts'
@@ -43,35 +43,49 @@ function deepFreeze(value) {
   return value
 }
 
-test('stripIpcErrorPrefix removes nested Electron IPC wrappers while keeping business messages', () => {
-  assert.equal(
-    stripIpcErrorPrefix("Error invoking remote method 'goods:update': Error: UNAUTHENTICATED: 登录状态已失效，请重新登录"),
-    'UNAUTHENTICATED: 登录状态已失效，请重新登录'
-  )
-  assert.equal(
-    stripIpcErrorPrefix("Error invoking remote method 'a': Error: DataSourceError: Error invoking remote method 'b': Error: 正在切换数据源，请稍后重试"),
-    '正在切换数据源，请稍后重试'
-  )
-  assert.equal(stripIpcErrorPrefix('库存不足，请调整库存'), '库存不足，请调整库存')
-  assert.equal(stripIpcErrorPrefix('UNAUTHENTICATED 标记说明文案不被误删冒号'), 'UNAUTHENTICATED 标记说明文案不被误删冒号')
+test('Electron preload boundary strips nested invoke prefixes and extracts structured error codes before contracts/UI', async () => {
+  const vite = await createServer({
+    root: repoRoot, configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] }, appType: 'custom'
+  })
+  try {
+    const { stripElectronInvokePrefix, normalizeInvokeError } = await vite.ssrLoadModule('/src/preload/invoke-error.ts')
+    assert.equal(stripElectronInvokePrefix("Error invoking remote method 'goods:update': Error: UNAUTHENTICATED: 登录状态已失效，请重新登录"),
+      'UNAUTHENTICATED: 登录状态已失效，请重新登录')
+    assert.equal(stripElectronInvokePrefix("Error invoking remote method 'a': Error: DataSourceError: Error invoking remote method 'b': Error: 正在切换数据源，请稍后重试"),
+      '正在切换数据源，请稍后重试')
+    assert.equal(stripElectronInvokePrefix('库存不足，请调整库存'), '库存不足，请调整库存')
+    assert.equal(stripElectronInvokePrefix('UNAUTHENTICATED 标记说明文案不被误删冒号'), 'UNAUTHENTICATED 标记说明文案不被误删冒号')
+
+    const busy = normalizeInvokeError(new Error("Error invoking remote method 'goods:list-page': Error: DATA_SOURCE_BUSY: 正在切换数据源"))
+    assert.equal(busy.code, 'DATA_SOURCE_BUSY')
+    assert.equal(toContractError(busy).code, 'DATA_SOURCE_BUSY')
+    const unauth = toContractError(normalizeInvokeError(new Error("Error invoking remote method 'goods:list': Error: UNAUTHENTICATED: 登录状态已失效，请重新登录")))
+    assert.equal(unauth.code, 'UNAUTHENTICATED')
+    assert.equal(unauth.message, '登录状态已失效，请重新登录')
+    assert.equal(toContractError(normalizeInvokeError(new Error("Error invoking remote method 'x': Error: 正在切换数据源，请稍后重试")), { code: 'DATA_SOURCE_BUSY' }).message, '正在切换数据源，请稍后重试')
+  } finally {
+    await vite.close()
+  }
 })
 
-test('toContractError normalizes thrown objects, strings and IPC messages without losing outcomeKnown semantics', () => {
-  const localError = toContractError(new Error('Error invoking remote method \'goods:create\': Error: 数量不能为负'))
-  assert.equal(localError.code, 'OPERATION_FAILED')
+test('toContractError normalizes structured codes, errors and objects without IPC string parsing', () => {
+  const localError = toContractError(new Error('数量不能为负'), { code: 'INVALID_INPUT' })
+  assert.equal(localError.code, 'INVALID_INPUT')
   assert.equal(localError.message, '数量不能为负')
   assert.equal(localError.outcomeKnown, true)
 
-  const stale = toContractError(new Error("Error invoking remote method 'goods:list-page': Error: STALE_DATA_SOURCE: 数据源已切换，请重新加载"))
+  const stale = toContractError({ code: 'STALE_DATA_SOURCE', message: '数据源已切换，请重新加载' })
   assert.equal(stale.code, 'STALE_DATA_SOURCE')
   assert.equal(stale.outcomeKnown, true)
 
-  const busy = toContractError("Error invoking remote method 'goods:list-page': Error: 正在切换数据源，请稍后重试")
-  assert.equal(busy.code, 'DATA_SOURCE_BUSY')
-  assert.equal(busy.outcomeKnown, true)
-  assert.equal(busy.message, '正在切换数据源，请稍后重试')
+  // 契约层不再解析 Electron IPC 包装文案或猜测消息中的错误码，只按结构化 code 或 fallback 归类
+  const wrappedOnly = toContractError(new Error("Error invoking remote method 'goods:list-page': Error: STALE_DATA_SOURCE: 数据源已切换"))
+  assert.equal(wrappedOnly.code, 'OPERATION_FAILED')
+  assert.equal(wrappedOnly.message, "Error invoking remote method 'goods:list-page': Error: STALE_DATA_SOURCE: 数据源已切换")
 
-  const unauth = toContractError(new Error("Error invoking remote method 'goods:list': Error: UNAUTHENTICATED: 登录状态已失效，请重新登录"))
+  const unauth = toContractError({ code: 'UNAUTHENTICATED', message: 'UNAUTHENTICATED: 登录状态已失效，请重新登录' })
   assert.equal(unauth.code, 'UNAUTHENTICATED')
   assert.equal(unauth.message, '登录状态已失效，请重新登录')
 
@@ -79,13 +93,12 @@ test('toContractError normalizes thrown objects, strings and IPC messages withou
   assert.equal(unknownWrite.code, 'OUTCOME_UNKNOWN')
   assert.equal(unknownWrite.outcomeKnown, false)
 
-  // Electron 跨 IPC 只保留 message 时，纯字符串仍能识别写入结果未知
-  const unknownString = toContractError(`Error invoking remote method 'goods:remove': Error: ${OUTCOME_UNKNOWN_MESSAGE}`)
+  const unknownString = toContractError(Object.assign(new Error(OUTCOME_UNKNOWN_MESSAGE), { code: 'OUTCOME_UNKNOWN' }))
   assert.equal(unknownString.code, 'OUTCOME_UNKNOWN')
   assert.equal(unknownString.outcomeKnown, false)
   assert.equal(isOutcomeUnknownError(`Error invoking remote method 'x': Error: ${OUTCOME_UNKNOWN_MESSAGE}`), true)
 
-  const timeoutDs = toContractError(new Error('DATA_SOURCE_PRECHECK_TIMEOUT 窗口状态检查超时，已取消切换，请重试'))
+  const timeoutDs = toContractError({ code: 'DATA_SOURCE_PRECHECK_TIMEOUT', message: '窗口状态检查超时，已取消切换，请重试' })
   assert.equal(timeoutDs.code, 'DATA_SOURCE_PRECHECK_TIMEOUT')
   assert.equal(timeoutDs.outcomeKnown, true)
 })
@@ -183,7 +196,8 @@ test('pure domain capabilities, carton and PDF helpers remain identical and envi
   assert.match(html, /&lt;A&gt;/)
 })
 
-test('src/shared compatibility forwarders re-export the exact same symbols and channels (no duplicated logic)', async () => {
+test('src/shared legacy forwarders are removed and canonical contracts/channels modules provide the exact symbols', async () => {
+  assert.equal(existsSync(join(repoRoot, 'src/shared')), false, 'src/shared legacy forwarder directory must not exist')
   const vite = await createServer({
     root: repoRoot,
     configFile: false,
@@ -194,31 +208,22 @@ test('src/shared compatibility forwarders re-export the exact same symbols and c
   try {
     const channelsModule = await vite.ssrLoadModule('/src/main/ipc/channels.ts')
     const contractsVite = await vite.ssrLoadModule('/packages/contracts/src/index.ts')
-    const goodsShared = await vite.ssrLoadModule('/src/shared/goods.ts')
-    const dataSourceShared = await vite.ssrLoadModule('/src/shared/data-source.ts')
-    const transferShared = await vite.ssrLoadModule('/src/shared/goods-transfer.ts')
-    const pdfShared = await vite.ssrLoadModule('/src/shared/pdf-export.ts')
-    const apiShared = await vite.ssrLoadModule('/src/shared/api.ts')
+    const goodsMod = await vite.ssrLoadModule('/packages/contracts/src/goods.ts')
+    const transferMod = await vite.ssrLoadModule('/packages/contracts/src/goods-transfer.ts')
+    const pdfMod = await vite.ssrLoadModule('/packages/contracts/src/pdf-export.ts')
+    const dataSourceMod = await vite.ssrLoadModule('/packages/contracts/src/data-source.ts')
 
-    assert.deepEqual(goodsShared.GOODS_CHANNELS, channelsModule.GOODS_CHANNELS)
-    assert.equal(goodsShared.cartonsForStock, contractsVite.cartonsForStock)
-    assert.equal(goodsShared.isOutcomeUnknownError, contractsVite.isOutcomeUnknownError)
-    assert.equal(goodsShared.normalizeCartonSize, contractsVite.normalizeCartonSize)
-    assert.equal(dataSourceShared.formatPrecheckBlockers, contractsVite.formatPrecheckBlockers)
-    assert.equal(dataSourceShared.isDataSourceTransitionReadError, contractsVite.isDataSourceTransitionReadError)
-    assert.deepEqual(dataSourceShared.DATA_SOURCE_CHANNELS, channelsModule.DATA_SOURCE_CHANNELS)
-    for (const [file, exportName] of [
-      ['auth', 'AUTH_CHANNELS'], ['settings', 'SETTINGS_CHANNELS'], ['goods', 'GOODS_CHANNELS'],
-      ['goods-transfer', 'TRANSFER_CHANNELS'], ['data-source', 'DATA_SOURCE_CHANNELS'],
-      ['remote', 'REMOTE_CHANNELS'], ['migration', 'MIGRATION_CHANNELS'], ['update', 'UPDATE_CHANNELS']
-    ]) {
-      const mod = await vite.ssrLoadModule(`/src/shared/${file}.ts`)
-      assert.deepEqual(mod[exportName], channelsModule[exportName], `forwarder ${file} must re-export ${exportName}`)
-    }
-    assert.deepEqual(transferShared.EXPORT_FIELDS, contracts.EXPORT_FIELDS)
-    assert.equal(transferShared.exportValue, contractsVite.exportValue)
-    assert.equal(pdfShared.normalizePdfOptions, contractsVite.normalizePdfOptions)
-    assert.ok(apiShared)
+    assert.ok(channelsModule.GOODS_CHANNELS && channelsModule.DATA_SOURCE_CHANNELS && channelsModule.TRANSFER_CHANNELS)
+    assert.deepEqual(channelsModule.GOODS_CHANNELS, (await vite.ssrLoadModule('/src/main/ipc/channels.ts')).GOODS_CHANNELS)
+    assert.equal(contractsVite.cartonsForStock, goodsMod.cartonsForStock)
+    const apiMod = await vite.ssrLoadModule('/packages/contracts/src/api.ts')
+    assert.equal(contractsVite.isOutcomeUnknownError, apiMod.isOutcomeUnknownError)
+    assert.equal(contractsVite.normalizeCartonSize, goodsMod.normalizeCartonSize)
+    assert.equal(contractsVite.formatPrecheckBlockers, dataSourceMod.formatPrecheckBlockers)
+    assert.equal(contractsVite.isDataSourceTransitionReadError, dataSourceMod.isDataSourceTransitionReadError)
+    assert.deepEqual(contractsVite.EXPORT_FIELDS, transferMod.EXPORT_FIELDS)
+    assert.equal(contractsVite.exportValue, transferMod.exportValue)
+    assert.equal(contractsVite.normalizePdfOptions, pdfMod.normalizePdfOptions)
   } finally {
     await vite.close()
   }
@@ -253,7 +258,7 @@ test('isolated contracts build and compilation with zero Node types produce pure
   const script = `
     import * as c from './index.js'
     if (c.cartonsForStock(25, 10) !== 3) throw new Error('cartons failed')
-    if (c.stripIpcErrorPrefix("Error invoking remote method 'a': Error: ok") !== 'ok') throw new Error('strip failed')
+    if (c.toContractError({ code: 'STALE_DATA_SOURCE', message: 'ok' }).code !== 'STALE_DATA_SOURCE') throw new Error('contract error failed')
     if (c.fromMigrationResult({ ok: false, code: 'E_TEST', message: 'x' }).error.code !== 'E_TEST') throw new Error('migration converter failed')
     console.log('ISOLATED_CONTRACTS_RUNTIME_OK')
   `

@@ -63,7 +63,7 @@ async function main() {
     assert.deepEqual(comp.dataSourceManager.getState().availableSources, { local: true, remote: true })
 
     // 预置本地业务数据（与稍后创建的远端同名不同内容）
-    const goodsModule = await vite.ssrLoadModule('/src/main/goods.ts')
+    const goodsModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
     const localAccess = goodsModule.createLocalGoodsDataAccess()
     const localCreated = await localAccess.create(
       { source: 'local', generation: 0, undoContextId: 'seed' },

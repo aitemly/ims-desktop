@@ -336,23 +336,23 @@ async function main() {
       }
     }]
   })
-  databaseModule = await server.ssrLoadModule('/src/main/database.ts')
+  databaseModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   databaseModule.initializeDatabase()
   const authModule = await server.ssrLoadModule('/src/main/auth.ts')
   const authService = new authModule.AuthService(databaseModule.getDatabase())
   authModule.registerAuthHandlers(authService)
   const settingsModule = await server.ssrLoadModule('/src/main/settings/index.ts')
   settingsModule.registerSettingsHandlers(new settingsModule.SettingsService(databaseModule.getDatabase(), authService))
-  const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
+  const goodsModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const { DataSourceManager } = await server.ssrLoadModule('/src/main/data-source/manager.ts')
   const { createAppMetadataDataSourcePersistence } = await server.ssrLoadModule('/src/main/data-source/store.ts')
   const { registerDataSourceHandlers, createWindowPrecheckBroker } = await server.ssrLoadModule('/src/main/data-source/ipc.ts')
   // 与生产一致：只注入本地数据访问
-  const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
+  const transferModule = (Object.assign({}, await server.ssrLoadModule('/src/main/goods-transfer.ts'), await server.ssrLoadModule('/tests/helpers/in-process-local.ts')))
   const dataSourceManager = await DataSourceManager.create({
     local: goodsModule.createLocalGoodsDataAccess(),
     transfer: { local: transferModule.createLocalGoodsImportTransfer() },
-    persistence: createAppMetadataDataSourcePersistence()
+    persistence: createAppMetadataDataSourcePersistence(databaseModule.getDatabase())
   })
   goodsModule.registerGoodsHandlers(dataSourceManager)
   registerDataSourceHandlers(dataSourceManager)
@@ -404,8 +404,8 @@ async function main() {
     const bytes = await readFile(join(directory, 'goods-images', fileName)).catch(() => null)
     return bytes ? { bytes, contentType: 'image/png' } : null
   }
-  transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: explicitLocalImageLoader })
-  const imageModule = await server.ssrLoadModule('/src/main/goods-images.ts')
+  transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: explicitLocalImageLoader, importTemplate: transferModule.importTemplateWorkbook })
+  const imageModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   imageModule.handleGoodsImageProtocol()
   const sampleImage = nativeImage.createFromBitmap(Buffer.from([0, 0, 255, 255]), { width: 1, height: 1 }).toPNG()
   assert.equal(nativeImage.createFromBuffer(sampleImage).isEmpty(), false)
@@ -1843,7 +1843,7 @@ async function main() {
   })
 
   await check('real image decoder supports PNG JPEG GIF and WebP, handles transparency, and rejects corrupt images', async () => {
-    const { createImportImageInspector } = await server.ssrLoadModule('/src/main/goods-import-images.ts')
+    const { createImportImageInspector } = await server.ssrLoadModule('/src/main/local-import-inspector.ts')
     const inspector = createImportImageInspector()
     try {
       const webp = await evaluate(() => {
@@ -1865,7 +1865,7 @@ async function main() {
       sheet.addRow(['BROKEN-PICTURE', 'BROKEN-PICTURE-A', '#000000'])
       const id = workbook.addImage({ buffer: Buffer.from('broken png'), extension: 'png' })
       sheet.addImage(id, { tl: { col: 3.1, row: 1.1 }, ext: { width: 20, height: 20 } })
-      const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
+      const { parseImport } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
       const parsed = await parseImport(Buffer.from(await workbook.xlsx.writeBuffer()))
       assert.equal(parsed.preview.issues.length, 1)
       assert.equal(parsed.preview.issues[0].row, 2)
@@ -2818,7 +2818,7 @@ await check('login switch confirms disabling with a password and requires new cr
   })
 
   await check('a persisted remote workspace never shows local data and requires an explicit switch back', async () => {
-    const persistence = createAppMetadataDataSourcePersistence()
+    const persistence = createAppMetadataDataSourcePersistence(databaseModule.getDatabase())
     persistence.saveActive('remote')
     ipcMain.removeHandler('dataSource:get-state')
     ipcMain.removeHandler('dataSource:switch')
@@ -2881,14 +2881,14 @@ await check('login switch confirms disabling with a password and requires new cr
       persistence: memoryPersistence,
       precheck: (request) => precheckBroker.collect(request.target)
     })
-    const { GOODS_CHANNELS } = await server.ssrLoadModule('/src/shared/goods.ts')
+    const { GOODS_CHANNELS } = await server.ssrLoadModule('/src/main/ipc/channels.ts')
     for (const channel of [...Object.values(GOODS_CHANNELS), 'dataSource:get-state', 'dataSource:switch', 'dataSource:acknowledge-unknown']) {
       ipcMain.removeHandler(channel)
     }
     goodsModule.registerGoodsHandlers(switchManager)
     registerDataSourceHandlers(switchManager, { precheckBroker })
     // WorkspaceGate 同时要求远端会话处于 authenticated：测试期间提供仅本会话有效的远端连接快照
-    const { REMOTE_CHANNELS } = await server.ssrLoadModule('/src/shared/remote.ts')
+    const { REMOTE_CHANNELS } = await server.ssrLoadModule('/src/main/ipc/channels.ts')
     const fakeRemoteState = {
       status: 'authenticated', serviceUrl: 'http://127.0.0.1:59999', username: 'ui-remote-tester',
       sessionExpiresAt: new Date(Date.now() + 3600_000).toISOString(), sessionPersistence: 'memory-only', warning: null, error: null

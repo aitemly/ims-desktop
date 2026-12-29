@@ -1,10 +1,7 @@
 import { BrowserWindow } from 'electron'
-import { dominantHex } from '../shared/dominant-color'
-import { validateImportArchive } from '@ims/local-service'
-import type { ImportImageInspection, ImportImageInspector } from '@ims/local-service'
+import { dominantHex, type ImportImageInspector } from '@ims/contracts'
 
-export { validateImportArchive }
-export type { ImportImageInspection, ImportImageInspector }
+export type { ImportImageInspector }
 
 // Chromium decodes all accepted formats consistently, including GIF and WebP.
 // One isolated decoder per preview; no catalog images are saved here.

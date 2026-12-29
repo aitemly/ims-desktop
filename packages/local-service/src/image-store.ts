@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { GOODS_IMAGE_EXTENSIONS, type GoodsImageChange } from '@ims/contracts'
+import {
+  GOODS_IMAGE_EXTENSIONS,
+  goodsImageFileName,
+  goodsImageUrl,
+  isGoodsImageFileName,
+  type GoodsImageChange
+} from '@ims/contracts'
+
+export { goodsImageFileName, goodsImageUrl, isGoodsImageFileName }
 
 export const IMAGE_SCHEME = 'ims-image'
 const FILE_NAME_PATTERN = new RegExp(`^[0-9a-f-]{36}\\.(${GOODS_IMAGE_EXTENSIONS.join('|')})$`)
@@ -13,20 +21,6 @@ const EXTENSION_MIMES: Record<string, string> = {
   jpeg: 'image/jpeg',
   webp: 'image/webp',
   gif: 'image/gif'
-}
-
-export function goodsImageUrl(fileName: string): string {
-  return `${IMAGE_SCHEME}://local/${fileName}`
-}
-
-export function isGoodsImageFileName(fileName: string): boolean {
-  return FILE_NAME_PATTERN.test(fileName)
-}
-
-export function goodsImageFileName(url: string): string {
-  const fileName = new URL(url).pathname.slice(1)
-  if (!url.startsWith(`${IMAGE_SCHEME}://local/`) || !FILE_NAME_PATTERN.test(fileName)) throw new Error('图片地址无效')
-  return fileName
 }
 
 export interface LocalImageStoreOptions {

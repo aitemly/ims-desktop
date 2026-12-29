@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { APP_DESCRIPTION, APP_DISPLAY_NAME } from '../shared/app-info'
+import { APP_DESCRIPTION, APP_DISPLAY_NAME } from '@ims/contracts'
 
 export function configureAppDisplay(): void {
   // 显示名与存储目录分开，沿用旧目录，避免改名后生成新的空数据库。

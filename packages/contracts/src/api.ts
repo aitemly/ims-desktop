@@ -1,4 +1,3 @@
-import { DATA_SOURCE_ERROR_CODES, isDataSourceTransitionReadError } from './data-source.ts'
 
 export const API_ERROR_CODES = [
   'INVALID_INPUT',
@@ -60,21 +59,6 @@ export type ContractResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: ContractError }
 
-const IPC_METHOD_PREFIX = /^Error invoking remote method '[^']+':\s*/
-const CLASS_WRAPPER_PREFIX = /^(?:Error|DataSourceError):\s*/
-
-/** 去除 Electron IPC 包装前缀（可能多层嵌套），保留业务可读提示。 */
-export function stripIpcErrorPrefix(message: string): string {
-  let result = message
-  for (let guard = 0; guard < 8; guard += 1) {
-    const before = result
-    result = result.replace(IPC_METHOD_PREFIX, '')
-    result = result.replace(CLASS_WRAPPER_PREFIX, '')
-    if (result === before) break
-  }
-  return result
-}
-
 function firstNonEmptyString(...values: unknown[]): string | undefined {
   for (const value of values) {
     if (typeof value === 'string' && value.length > 0) return value
@@ -92,39 +76,20 @@ export function toContractError(
     ? record.error as Record<string, unknown>
     : undefined
 
-  const rawMessage = firstNonEmptyString(
+  const message = firstNonEmptyString(
     cause instanceof Error ? cause.message : undefined,
     typeof cause === 'string' ? cause : undefined,
     record?.message,
     nested?.message,
     fallback?.message
   ) ?? '操作失败，请稍后重试'
-  const cleanMessage = stripIpcErrorPrefix(rawMessage)
 
-  const outcomeUnknown = isOutcomeUnknownError(cause) || isOutcomeUnknownError(cleanMessage)
+  const outcomeUnknown = isOutcomeUnknownError(cause)
   const rawCode = firstNonEmptyString(record?.code, nested?.code)
-  const transitionError = isDataSourceTransitionReadError(
-    record ? { ...record, message: `${rawMessage}\n${cleanMessage}` } : cleanMessage
-  ) || isDataSourceTransitionReadError({ message: cleanMessage })
-
-  let code: string
-  if (outcomeUnknown) {
-    code = OUTCOME_UNKNOWN_CODE
-  } else if (rawCode && rawCode !== 'Error' && rawCode !== 'DataSourceError') {
-    code = rawCode
-  } else {
-    const matchedDataSourceCode = DATA_SOURCE_ERROR_CODES.find((item) => rawMessage.includes(item) || cleanMessage.includes(item))
-    if (matchedDataSourceCode) code = matchedDataSourceCode
-    else if (transitionError) code = 'DATA_SOURCE_BUSY'
-    else if (cleanMessage.includes('UNAUTHENTICATED')) code = 'UNAUTHENTICATED'
-    else code = fallback?.code ?? 'OPERATION_FAILED'
-  }
-
+  const code = outcomeUnknown ? OUTCOME_UNKNOWN_CODE : (rawCode ?? fallback?.code ?? 'OPERATION_FAILED')
   const path = firstNonEmptyString(record?.path, nested?.path)
   const requestId = firstNonEmptyString(record?.requestId, nested?.requestId)
-  const displayMessage = code === 'UNAUTHENTICATED'
-    ? cleanMessage.replace(/^UNAUTHENTICATED:\s*/, '')
-    : cleanMessage
+  const displayMessage = code === 'UNAUTHENTICATED' ? message.replace(/^UNAUTHENTICATED:\s*/, '') : message
   return {
     code,
     message: displayMessage,

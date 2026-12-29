@@ -1,5 +1,5 @@
-import type { ApiResult } from '../../shared/api'
-import { UPDATE_RELEASES_PAGE_URL, type UpdateProgress, type UpdateState } from '../../shared/update'
+import type { ApiResult } from '@ims/contracts'
+import { UPDATE_RELEASES_PAGE_URL, type UpdateProgress, type UpdateState } from '@ims/contracts'
 import {
   createInitialUpdateState,
   describeUpdateError,

@@ -1,7 +1,26 @@
-import type { Goods, GoodsMutationResult, GoodsPage, GoodsUndoResult } from '../../shared/goods'
-import type { MaybePromise } from '@ims/local-service'
+import type { DataSource, Goods, GoodsMutationResult, GoodsPage, GoodsUndoResult, ServiceCapabilities } from '@ims/contracts'
 
-export type { MaybePromise, DataAccessContext, GoodsDataAccess } from '@ims/local-service'
+export type MaybePromise<T> = T | Promise<T>
+
+export interface DataAccessContext {
+  readonly source: DataSource
+  readonly generation: number
+  readonly undoContextId: string
+  readonly signal?: AbortSignal
+}
+
+export interface GoodsDataAccess {
+  readonly capabilities?: Partial<ServiceCapabilities>
+  list(context: DataAccessContext): MaybePromise<Goods[]>
+  listPage(context: DataAccessContext, query: unknown): MaybePromise<GoodsPage>
+  listCartonSizes(context: DataAccessContext): MaybePromise<string[]>
+  create(context: DataAccessContext, input: unknown): MaybePromise<GoodsMutationResult>
+  update(context: DataAccessContext, id: unknown, input: unknown): MaybePromise<GoodsMutationResult>
+  updateStock(context: DataAccessContext, id: unknown, stocks: unknown): MaybePromise<GoodsMutationResult>
+  remove(context: DataAccessContext, id: unknown): MaybePromise<void>
+  removeMany(context: DataAccessContext, ids: unknown): MaybePromise<void>
+  undo(context: DataAccessContext): MaybePromise<GoodsUndoResult>
+}
 
 /**
  * 业务通道只注册一次，并始终委托给注入的调度入口（生产环境为 DataSourceManager）。

@@ -1,7 +1,7 @@
 /**
  * 桌面宿主通信层的 IPC 通道名常量（Main 与 Preload 共享）。
  * 仅包含纯字符串常量，不导入 electron、Node 内置模块或业务实现；
- * 不属于 @ims/contracts 的业务契约。旧 `src/shared/*` 中的同名导出为短期兼容转发，Task 09 清理。
+ * 属于桌面宿主通信层，统一在 src/main/ipc/channels.ts 定义并由 Preload 与测试直接引用。
  */
 export const AUTH_CHANNELS = {
   getState: 'auth:get-state',

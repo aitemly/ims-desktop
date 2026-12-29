@@ -93,3 +93,28 @@ pnpm run test:ui:isolated # 在只有 contracts/mock-service/ui 三包的隔离�
 `test:contract` 是显式的跨仓库集成测试：需要 Rust 工具链和项目 Compose 的 `ims-infra-postgres`（`127.0.0.1:55432`），会临时构建 `ims-service`、创建独立测试数据库和临时账号并启动服务，验证 `RemoteGoodsDataAccess`、图片上传读取、`RemoteImageResolver` 鉴权图片下载和乐观锁冲突。结束后会停止进程并删除临时数据库与目录。常规 `pnpm test` 不启动外部服务，只运行本地/远端共享契约和适配器单元测试。
 
 应用仅允许一个实例运行。再次启动时，次要进程会退出，主实例会恢复并聚焦已有窗口；渲染页面加载失败时，应用会销毁不可用窗口并以失败状态退出。
+
+## 变体构建与纯远端物理剥离验证（Task 09）
+
+```bash
+# 类型检查（含纯远端 tsconfig.remote-only.json，其编译清单不含 @ims/local-service）
+pnpm run typecheck
+pnpm run typecheck:remote-only
+
+# 四个独立桌面入口构建（产物均写入 out/main/index.js，按需带 local-service-child）
+pnpm run build              # 标准入口 src/main/index.ts
+pnpm run build:dual-source  # 双源验证入口 src/main/entries/dual-source-main.ts
+pnpm run build:remote-only  # 纯远端入口 src/main/entries/remote-only-main.ts（不生成子进程入口）
+pnpm run build:no-source    # 无源验证入口 src/main/entries/no-source-main.ts（不生成子进程入口）
+
+# 物理排除本地包冷安装、独立 UI/桌面包与 ASAR 内容检查（无需 Docker/Rust）
+pnpm run test:pure-remote:package
+
+# 端到端：自动先执行上面的物理缺包打包（或传 --package-result 复用），启动临时 Postgres + 真实 ims-service 验证三份证据
+pnpm run test:pure-remote:e2e
+```
+
+说明：
+- 纯远端/无源/双源构建仅验证入口与边界，`out/` 每次构建会覆盖；开发或跑标准 Electron 测试前执行一次 `pnpm run build` 恢复标准产物。
+- 自动化测试在未签名临时打包 `.app` 上通过环境变量 `IMS_REMOTE_SESSION_PERSISTENCE=memory` 显式使用产品既有的“仅内存会话”降级策略，避免 macOS Keychain 对临时签名应用弹出同步授权框阻塞主进程。生产默认（不设置该变量）仍使用 `safeStorage` 钥匙串加密持久化。
+- 纯本地数据库单测夹具集中在 `tests/helpers/in-process-local.ts`（生产代码与边界检查禁止引用）；`src/main` 中不再有任何同进程业务库单例。

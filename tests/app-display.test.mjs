@@ -58,8 +58,8 @@ before(async () => {
     }]
   })
   display = await server.ssrLoadModule('/src/main/app-display.ts')
-  databaseModule = await server.ssrLoadModule('/src/main/database.ts')
-  ;({ runMigrations } = await server.ssrLoadModule('/src/main/migrations/index.ts'))
+  databaseModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  ;({ runMigrations } = await import('@ims/local-service/migrations'))
 })
 
 after(async () => {

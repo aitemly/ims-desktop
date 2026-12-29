@@ -14,10 +14,17 @@ export function boundaryForPath(relPath) {
   const normalized = relPath.replaceAll(path.sep, '/')
   if (normalized.startsWith('packages/contracts/src/')) return 'contracts'
   if (normalized === 'src/main/local-process/rpc-client.ts') return 'local-process-rpc-client'
+  if (
+    normalized === 'src/main/image-protocol.ts' ||
+    normalized === 'src/main/desktop-runner.ts' ||
+    normalized === 'src/main/goods.ts' ||
+    normalized.startsWith('src/main/remote-only/') ||
+    normalized === 'src/main/entries/remote-only-main.ts' ||
+    normalized === 'src/main/entries/no-source-main.ts'
+  ) return 'remote-only-host'
   if (normalized === 'src/main/migration/service.ts') return 'migration-coordinator'
   if (normalized === 'src/main/goods-transfer.ts') return 'transfer-orchestrator'
   if (normalized.startsWith('src/main/app-storage/')) return 'app-storage'
-  if (normalized.startsWith('src/shared/')) return 'shared-forwarder'
   if (normalized.startsWith('packages/local-service/')) return 'local-service'
   if (normalized.startsWith('packages/adapter-remote/') || normalized.startsWith('src/main/adapter-remote/')) return 'adapter-remote'
   if (normalized.startsWith('packages/mock-service/src/')) return 'mock-service'
@@ -174,7 +181,15 @@ export function checkAnalyzedFiles(analyses) {
   for (const analysis of analyses) {
     const relPath = analysis.filePath.replaceAll('\\', '/')
     const boundary = boundaryForPath(relPath)
-    if (!boundary) continue
+    if (!boundary) {
+      for (const item of analysis.imports) {
+        const sp = item.specifier
+        if (typeof sp === 'string' && (sp.includes('src/shared/') || (resolveRelative(relPath, sp) ?? '').startsWith('src/shared/'))) {
+          violations.push({ file: relPath, boundary: 'none', kind: 'legacy-shared', detail: `禁止引用已删除的 src/shared：${sp}`, line: item.line })
+        }
+      }
+      continue
+    }
 
     const fail = (kind, detail, line) => {
       violations.push({ file: relPath, boundary, kind, detail, line: line ?? 0 })
@@ -183,6 +198,9 @@ export function checkAnalyzedFiles(analyses) {
     for (const item of analysis.imports) {
       const spec = item.specifier
       const tag = item.kind === 'type-import' ? '类型引用' : '运行时依赖'
+      if (typeof spec === 'string' && (spec.startsWith('src/shared') || (resolveRelative(relPath, spec) ?? '').startsWith('src/shared/'))) {
+        fail('legacy-shared', `旧 src/shared 转发层已删除，禁止引用：${spec}`, item.line)
+      }
       if (spec === null || spec === undefined) {
         fail(item.kind, `${tag}使用了非字面量模块标识符（无法静态审计）`, item.line)
         continue
@@ -201,16 +219,6 @@ export function checkAnalyzedFiles(analyses) {
           }
           if (spec.startsWith('src/') || spec.startsWith('apps/')) {
             fail(item.kind, `contracts 禁止按源码别名导入宿主代码：${spec}`, item.line)
-          }
-        }
-      } else if (boundary === 'shared-forwarder') {
-        if (isElectronImport(spec)) fail(item.kind, `src/shared 兼容层禁止${tag} Electron：${spec}`, item.line)
-        else if (isNodeBuiltin(spec)) fail(item.kind, `src/shared 兼容层禁止${tag} Node 内置模块：${spec}`, item.line)
-        else if (isMainImplementationImport(relPath, spec)) {
-          const resolved = resolveRelative(relPath, spec)
-          const normalizedResolved = resolved?.replace(/\.(ts|tsx)$/, '')
-          if (normalizedResolved !== 'src/main/ipc/channels') {
-            fail(item.kind, `src/shared 兼容层除纯通道常量 src/main/ipc/channels 外禁止导入主进程实现：${spec}`, item.line)
           }
         }
       } else if (boundary === 'ui-workspace') {
@@ -271,13 +279,20 @@ export function checkAnalyzedFiles(analyses) {
         const resolved = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
         if (isElectronImport(spec)) fail(item.kind, `本地 RPC 客户端核心只依赖传输接口，禁止导入 Electron：${spec}`, item.line)
         else if (resolved === 'src/main/database' || resolved === 'src/main/local-service-host' || resolved === 'src/main/goods') fail(item.kind, `本地 RPC 客户端禁止依赖主进程同进程数据库兜底：${spec}`, item.line)
+      } else if (boundary === 'remote-only-host') {
+        const resolved = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
+        if (spec === '@ims/local-service' || spec.startsWith('@ims/local-service/') || (resolved && resolved.startsWith('packages/local-service'))) {
+          fail(item.kind, `纯远端/宿主公共模块禁止以任何形式（含类型）解析 @ims/local-service：${spec}`, item.line)
+        } else if (resolved && (resolved.startsWith('src/main/local-process') || resolved === 'src/main/bootstrap' || resolved === 'src/main/local-service-host' || resolved === 'src/main/database' || resolved.startsWith('src/main/goods-import') || resolved.startsWith('src/main/migrations') || resolved.startsWith('src/main/migration/') || resolved.startsWith('tests/'))) {
+          fail(item.kind, `纯远端/宿主公共模块禁止导入本地服务、子进程或本地测试夹具实现：${spec}`, item.line)
+        }
       } else if (boundary === 'migration-coordinator') {
         const resolved = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
         const localTargets = new Set(['src/main/database', 'src/main/goods', 'src/main/goods-images', 'src/main/goods-import'])
         if (isElectronImport(spec)) fail(item.kind, `迁移协调器禁止导入 Electron（窗口事件由宿主回调处理）：${spec}`, item.line)
         else if (['node:sqlite', 'sqlite', 'node:fs', 'node:fs/promises', 'node:path'].includes(spec)) fail(item.kind, `迁移协调器禁止直接操作 SQLite 或本地文件系统：${spec}`, item.line)
         else if (localTargets.has(resolved) || resolved.startsWith('src/main/migrations')) fail(item.kind, `迁移协调器禁止导入本地数据库或本地文件实现：${spec}`, item.line)
-        else if (item.kind === 'runtime-import' && (spec.includes('local-service') || resolved.startsWith('packages/local-service') || spec.startsWith('./database') || spec.startsWith('../database'))) {
+        else if (spec.includes('local-service') || resolved.startsWith('packages/local-service') || spec.startsWith('./database') || spec.startsWith('../database')) {
           fail(item.kind, `迁移协调器禁止运行时直连本地实现（本地快照只经受限数据端口）：${spec}`, item.line)
         }
       } else if (boundary === 'transfer-orchestrator') {

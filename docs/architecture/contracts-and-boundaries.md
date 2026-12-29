@@ -1,6 +1,6 @@
 # 契约与依赖边界
 
-> 状态：前后端分离 Task 02（2026-12-29）落地。`src/shared/*` 仅保留短期兼容转发，计划在 Task 09 清理。
+> 状态：截至前后端分离 Task 09（2026-12-29），`src/shared/*` 兼容转发目录已删除，所有代码统一引用 `@ims/contracts`（纯契约）与 `src/main/ipc/channels.ts` / `src/preload/bridge-types.ts`（桌面通信层）。
 
 ## 包与调用关系
 
@@ -19,7 +19,7 @@
 
 - `src/main/ipc/channels.ts`：全部 8 组 `*_CHANNELS` 常量（42 个 invoke 通道名 + 7 个推送通道名的常量表），纯字符串常量，供 Main 与 Preload 使用。
 - `src/preload/bridge-types.ts`：将窗口 `*Bridge` 类型直接定义为对应 `*Client` 的类型别名；`src/preload/index.ts` 仍按原有顺序暴露 9 个 `window` key，行为不变。
-- `src/shared/*.ts`：短期转发入口，从 `@ims/contracts`、`src/main/ipc/channels.ts` 和 `src/preload/bridge-types.ts` 重导出原有名称；`color-names.ts` 是纯工具函数（依赖浏览器/Node 通用的 `@lostelk/nearest-color`），原样保留。
+- 旧 `src/shared/*` 转发入口已于 Task 09 物理删除，边界检查器对所有受检文件禁止 `src/shared` 导入（`legacy-shared` 违规）。颜色中文名纯工具函数保留在 `apps/ui/src/model/color-names.ts`（以及本地服务包内部的同名实现）。
 
 构建时 `electron.vite.config.ts` 的 `externalizeDepsPlugin({ exclude: ['@ims/contracts'] })` 会把契约代码打包进 `out/main` 与 `out/preload`，打包应用不依赖外部 `@ims/contracts` 运行目录。
 
@@ -38,12 +38,12 @@ pnpm run build:contracts   # tsc -p packages/contracts/tsconfig.build.json（.ts
 | 区域 | 禁止内容 |
 | --- | --- |
 | `packages/contracts/**` | `electron`/`electron-updater`、Node 内置模块（`node:*` 与内置名）、`React`、后台/适配器包、越界导入包外源码、非字面量动态导入、`/// <reference>` 到 Node/外部路径、`process`/`Buffer`/`window` 等全局标识符与 Node 类型引用 |
-| `src/shared/**`（兼容转发层） | Electron、Node 内置模块、除纯常量 `src/main/ipc/channels` 以外的主进程实现导入 |
 | `src/renderer/**`（桌面渲染薄入口 `desktop-shell`） | 禁止 `electron` 与 Node 内置模块导入、禁止注入 `@ims/mock-service`、相对导入只允许引用本目录与 `src/preload/bridge-types.ts`；仅 `src/renderer/src/desktop-adapter.ts` 允许读取 `window.*Api`/`window.runtime` |
 | `apps/ui/src/**`、`packages/ui/src/**`（`ui-workspace`） | 禁止 `electron`/Node/后台导入、严格禁止任何 `window.*Api`/`window.runtime` 访问（必须注入客户端）；禁止越界相对导入包外源码；仅 `apps/ui/src/browser/**` 可导入 `@ims/mock-service` |
 | `packages/mock-service/src/**` | 禁止 `electron`、Node 内置模块、`react`/`react-dom`、UI/后台包与包外相对源码导入、Node 类型与 `window`/`process` 等环境全局引用 |
 | `src/main/adapter-remote/**`、`packages/adapter-remote/**` | 禁止导入 `node:sqlite`、本地业务库单例/本地 `goods` 实现与业务迁移、`local-service` 包（远端适配器不触达本地存储） |
-| `src/main/app-storage/**` | 禁止导入 `electron`、本地货品实现（`goods.ts`/`goods-images.ts`/`goods-import*`/`goods-transfer*`）、`database.ts` 旧单例与 `migrations/**` 业务迁移、`local-service` 包 |
+| `src/main/app-storage/**` | 禁止导入 `electron`、本地货品/导入实现、`goods-transfer`、本地业务迁移与 `@ims/local-service` 包 |
+| 纯远端公共模块（`src/main/image-protocol.ts`、`src/main/desktop-runner.ts`、`src/main/goods.ts`、`src/main/remote-only/**`、`src/main/entries/remote-only-main.ts`、`src/main/entries/no-source-main.ts`） | 禁止以任何形式（含 `import type`）引用 `@ims/local-service`、`src/main/local-process/`、`bootstrap.ts`、本地数据库/导入/迁移实现或测试夹具（边界区 `remote-only-host`） |
 | `packages/local-service/src/**`（已落地的 `@ims/local-service` 包） | `electron`、`react`/`react-dom`、`src/main/**` 主进程实现、`adapter-remote` 实现、`window` 全局；允许 `node:*` 内置模块 |
 | `packages/adapter-remote/**` | `node:sqlite`、直连 `local-service` |
 
@@ -89,3 +89,19 @@ pnpm run build:contracts   # tsc -p packages/contracts/tsconfig.build.json（.ts
   - 崩溃与恢复：进程断开时立即清空待处理读、把已发出的在途写按 `OUTCOME_UNKNOWN` 拒绝，清空当前实例预览/传输缓存并广播状态；只有收到旧子进程 `'exit'` 事件确认进程已终止后才拉起新子进程（生命周期串行链保证任意时刻只有一个写者实例），重启后执行 `control.health { verifyDatabase: true }`（`PRAGMA quick_check` + 重开业务库）核对业务状态。原实例撤销栈随进程消亡，新实例撤销为空。`DataSourceManager.notifyStateChanged()` 触发窗口数据源推送，本地工作区在不改变 `generation`、不重挂载组件的前提下后台重查列表（保留未提交表单草稿）；活动为远端时本地进程失败不影响远端读取。
   - 停机与更新：`MainServicesComposition.closeBusinessDatabase()` / `closeAll()` 均为可等待的 Promise；`UpdateService.beforeInstall` 支持 `async` 并 `await` 子进程 `stop()`，停机失败时阻止 `quitAndInstall`、自动恢复本地子进程供当前仍运行的应用继续使用。生产 `index.ts` 的 `before-quit` 使用 `shutdownStarted`/`shutdownFinished` 双标志拦截重复退出，等待 `closeAll()` 完成后再次 `app.quit()`。
   - 生产主进程**没有任何**打开业务库或本地失败时回退同进程读写路径；`enableLocalService: false`（纯远端）完全不启动本地子进程。
+
+
+### Task 09：四桌面入口、错误边界与物理缺包验证
+
+- **四个独立桌面入口与构建 mode**（`electron.vite.config.ts` 按 `--mode` 选择 main `rollupOptions.input`）：
+  - 标准入口（默认 `--mode production/development`）：`src/main/index.ts` → 调用 `runDesktopApplication`（`src/main/desktop-runner.ts` 共享生命周期，自身零本地依赖）+ 本地能力组合 `src/main/bootstrap.ts`，产物含 `out/main/local-service-child.js`。正式版远端日常业务后端默认开关保持不变。
+  - 纯远端入口（`pnpm run build:remote-only`，`--mode remote-only`）：`src/main/entries/remote-only-main.ts` → `bootstrapRemoteComposition`（`src/main/remote-only/composition.ts`）。入口静态依赖闭包**不含** `packages/local-service`、`local-process`、`bootstrap.ts`、本地迁移协调器，也不导入 `utilityProcess`。远端货品会话后端在此变体默认启用以连接真实 `ims-service`；本地迁移 IPC 只返回明确不可用结果（不导入协调器）。构建期 `pure-remote-static-import-guard` 若发现任何模块引用本地服务包/子进程/本地组合会直接中止构建；不生成 `local-service-child`。
+  - 双源验证入口（`pnpm run build:dual-source`，`--mode dual-source`）：`src/main/entries/dual-source-main.ts`，显式同时启用本地子进程后端与远端会话业务后端（供同 ID 来源隔离与故障不回落验证，不改变正式标准入口开关）。
+  - 无源验证入口（`pnpm run build:no-source`，`--mode no-source`）：`src/main/entries/no-source-main.ts` → `bootstrapRemoteComposition({ variant: 'no-source', defaultSource: null, enableRemoteDataBackend: false })`。启动 `active: null`、`availableSources` 全 false，UI 显示“尚未配置可用的数据源”，远端配置与全局设置仍可用。
+- **纯远端类型检查**：`tsconfig.remote-only.json`（命令 `pnpm run typecheck:remote-only`）只编译纯远端入口与契约/UI 源文件，`include` 不含 `packages/local-service`，`exclude` 排除本地子进程与本地组合；`tsc --listFiles` 实测列表零 `local-service`/`local-process` 路径。根 `tsconfig.json` 的 `include` 也已移除对 `packages/local-service` 目录的硬编码。
+- **IPC 错误边界（不再在契约或 UI 中解析 IPC 文案）**：所有 Preload 调用统一经 `invokeBridge`（`src/preload/index.ts`），拒绝原因在 `src/preload/invoke-error.ts` 的 `normalizeInvokeError` 中一次性剥离 Electron `Error invoking remote method '...':` 包装、提取结构化 `code` 字段并生成干净 `Error`。`@ims/contracts` 已删除 `stripIpcErrorPrefix` 和消息子串猜测错误码逻辑（`toContractError` 只读取结构化 `code`/`message` 与 fallback，`outcomeKnown` 语义不变）；`apps/ui` 的 `extractSwitchErrorMessage` 不再调用任何 IPC 前缀剥离函数。
+- **无隐式本地默认值**：`createAppMetadataDataSourcePersistence(database)` 强制要求显式传入 `DatabaseSync`，不再缺省回退到 `getDatabase()`；宿主图片协议未显式注入本地图片读取器时 `local` 一律 404；纯远端与无源装配不注册本地后端和本地迁移。
+- **物理缺包与真实远端证据**：
+  - `pnpm run test:pure-remote:package`：临时目录复制纯源码（物理不含 `packages/local-service`、`src/main/local-process/`、`bootstrap.ts`、`node_modules`、旧 `out`、锁文件），改写依赖清单移除 `@ims/local-service` 并用全新隔离 `--store-dir` 冷安装；在变体清单下跑 `typecheck`、`build:ui`（独立 UI 产物）、`build:remote-only` 与 `build:no-source`、边界检查，再分别 `electron-builder --dir` 打出纯远端和无源目录包并用 `@electron/asar` 断言 ASAR 内无子进程入口、无 `local-service` 文件、`package.json` 无本地包依赖、主包无本地业务实现标记。
+  - `pnpm run test:pure-remote:e2e`（可 `--package-result <result.json>` 复用已打好的包）：启动真实 Docker Postgres + Rust `ims-service`（临时随机数据库与随机账号），通过 CDP 驱动打包的纯远端/无源 `.app` 以及双源/纯远端组合完成全部真实远端验收（见 `TASK-09-LOG.md`）。
+  - CI：新增 `.github/workflows/variant-isolation.yml`，跑边界检查、`typecheck:remote-only`、单元测试与物理排除本地包冷安装构建/打包检查。

@@ -68,9 +68,9 @@ test('host local adapter delegates to a single LocalService-owned DB connection 
     }]
   })
   try {
-    const dbModule = await vite.ssrLoadModule('/src/main/database.ts')
-    const hostModule = await vite.ssrLoadModule('/src/main/local-service-host.ts')
-    const goodsModule = await vite.ssrLoadModule('/src/main/goods.ts')
+    const dbModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
+    const hostModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
+    const goodsModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
 
     assert.equal(dbModule.isBusinessDatabaseOpen(), false)
     const info = dbModule.initializeDatabase()

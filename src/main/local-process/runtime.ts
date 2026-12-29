@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { GoodsInput } from '@ims/contracts'
-import type { LocalMigrationStagingPort, GoodsImportParseResult, ImportImageInspector, ImportImageInspection } from '@ims/local-service'
-import type { ImportResult } from '../../shared/goods-transfer'
+import type { LocalMigrationStagingPort, GoodsImportParseResult, ImportImageInspector, ImportImageInspection, SnapshotManifest } from '@ims/contracts'
+import type { ImportResult } from '@ims/contracts'
 import type { DataAccessContext, GoodsDataAccess } from '../data-access/types'
 import type { GoodsImportTransfer } from '../data-source/manager'
 import { DataSourceError } from '../data-source/errors'
@@ -13,6 +13,7 @@ export interface LocalServiceRpcRuntime {
   readonly transfer: GoodsImportTransfer
   readonly migration: LocalMigrationStagingPort
   readonly statusChannel: string
+  readonly importTemplate: () => Promise<Buffer>
   start(): Promise<void>
   onStatusChange(listener: (status: import('./rpc-client').LocalServiceProcessStatus, prev: import('./rpc-client').LocalServiceProcessStatus | null) => void): void
   loadLocalImageByUrl(url: string): Promise<{ bytes: Uint8Array; contentType: string } | null>
@@ -143,7 +144,7 @@ export function createRpcLocalMigrationPort(client: LocalServiceProcessClient): 
     loadMigrationPointer: () => client.request('migration.loadPointer'),
     saveMigrationPointer: (value) => client.request('migration.savePointer', { value }).then(() => undefined),
     captureMigrationSnapshot: (sourceInstanceId) =>
-      client.request<{ snapshotId: string; manifest: import('@ims/local-service').SnapshotManifest }>('migration.captureSnapshot', { sourceInstanceId }),
+      client.request<{ snapshotId: string; manifest: SnapshotManifest }>('migration.captureSnapshot', { sourceInstanceId }),
     loadMigrationManifest: (snapshotId) => client.request('migration.loadManifest', { snapshotId }),
     hasMigrationSnapshotFiles: (manifest) => client.request('migration.hasFiles', { manifest }),
     readMigrationStagedFile: async (request) => {
@@ -185,6 +186,10 @@ export function createLocalServiceRpcRuntime(options: CreateLocalServiceRpcRunti
     transfer: createRpcLocalImportTransfer(client, { inspectorFactory: options.inspectorFactory!, maxConcurrentPreviews: 2 }),
     migration,
     statusChannel: LOCAL_SERVICE_PROCESS_STATUS_CHANNEL,
+    async importTemplate() {
+      const bytes = await client.request<Uint8Array>('import.template')
+      return Buffer.from(bytes)
+    },
     async start() {
       try {
         await client.start()

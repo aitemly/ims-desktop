@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { checkSources, DESKTOP_BRIDGE_ADAPTER_FILE } from '../scripts/lib/boundary-check.mjs'
+import { collectRuntimeImportGraph } from '../scripts/lib/import-graph.mjs'
 import { runBoundaryCheck } from '../scripts/check-boundaries.mjs'
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -237,7 +238,7 @@ test('migration coordinator boundary forbids local fs/SQLite/Electron/DB imports
     const violations = checkSources([{ filePath: 'src/main/migration/service.ts', code: item.code }])
     assert.ok(violations.some((v) => v.kind === item.kind), `expected ${item.kind} for ${item.code}: ${details(violations)}`)
   }
-  const clean = checkSources([{ filePath: 'src/main/migration/service.ts', code: "import type { LocalMigrationStagingPort } from '@ims/local-service'\nexport type P = LocalMigrationStagingPort" }])
+  const clean = checkSources([{ filePath: 'src/main/migration/service.ts', code: "import type { LocalMigrationStagingPort } from '@ims/contracts'\nexport type P = LocalMigrationStagingPort" }])
   assert.equal(clean.length, 0, details(clean))
 })
 
@@ -267,4 +268,47 @@ test('local-process RPC client boundary forbids Electron, local DB, same-process
   }
   const clean = checkSources([{ filePath: 'src/main/local-process/rpc-client.ts', code: "import { LOCAL_RPC_OPERATIONS } from '@ims/local-service/rpc-protocol'\nexport const ops = Object.keys(LOCAL_RPC_OPERATIONS)" }])
   assert.equal(clean.length, 0, details(clean))
+})
+
+test('pure-remote host zone blocks any local-service reference (even types), child process, local DB and legacy src/shared', () => {
+  const bad = [
+    { code: "import type { GoodsDataAccess } from '@ims/local-service'\nexport type G = GoodsDataAccess", kind: 'type-import' },
+    { code: "import { createLocalService } from '@ims/local-service'\nexport const x = createLocalService", kind: 'runtime-import' },
+    { code: "import { LocalServiceProcessClient } from '../local-process/rpc-client'\nexport const x = LocalServiceProcessClient", kind: 'runtime-import' },
+    { code: "import { bootstrapMainServices } from '../bootstrap'\nexport const x = bootstrapMainServices", kind: 'runtime-import' },
+    { code: "import { getDatabase } from '../database'\nexport const x = getDatabase", kind: 'runtime-import' }
+  ]
+  for (const target of ['src/main/remote-only/composition.ts', 'src/main/entries/remote-only-main.ts', 'src/main/image-protocol.ts', 'src/main/goods.ts']) {
+    const up = target.split('/').length >= 4 ? '../' : './'
+    const cases = [
+      "import type { GoodsDataAccess } from '@ims/local-service'\nexport type G = GoodsDataAccess",
+      "import { createLocalService } from '@ims/local-service'\nexport const x = createLocalService",
+      `import { LocalServiceProcessClient } from '${up}local-process/rpc-client'\nexport const x = LocalServiceProcessClient`,
+      `import { bootstrapMainServices } from '${up}bootstrap'\nexport const x = bootstrapMainServices`,
+      `import { getDatabase } from '${up}database'\nexport const x = getDatabase`
+    ]
+    for (const code of cases) {
+      const violations = checkSources([{ filePath: target, code }])
+      assert.ok(violations.length > 0, `expected violation in ${target} for ${code}: ${details(violations)}`)
+    }
+  }
+  const legacyShared = checkSources([{ filePath: 'src/main/goods.ts', code: "import type { Goods } from '../shared/goods'\nexport type G = Goods" }])
+  assert.ok(legacyShared.some((v) => v.kind === 'legacy-shared'), details(legacyShared))
+})
+
+test('four desktop entry static runtime import graphs are separated: pure-remote and no-source never reference local service or utilityProcess', () => {
+  for (const entry of ['src/main/entries/remote-only-main.ts', 'src/main/entries/no-source-main.ts']) {
+    const graph = collectRuntimeImportGraph(repoRoot, entry)
+    assert.ok(!graph.externalPackages.some((p) => p.startsWith('@ims/local-service')), `${entry} external packages: ${graph.externalPackages.join(',')}`)
+    assert.ok(!graph.files.some((f) => f.includes('packages/local-service') || f.includes('local-process') || f.endsWith('src/main/bootstrap.ts')), `${entry} local files leaked: ${graph.files.filter((f) => f.includes('local') || f.endsWith('bootstrap.ts')).join(',')}`)
+    assert.ok(!graph.electronNamedImports.includes('utilityProcess'), `${entry} must not import utilityProcess from electron`)
+  }
+  for (const entry of ['src/main/index.ts', 'src/main/entries/dual-source-main.ts']) {
+    const graph = collectRuntimeImportGraph(repoRoot, entry)
+    assert.ok(graph.files.includes('src/main/bootstrap.ts'), `${entry} should include local-capable bootstrap`)
+    assert.ok(graph.files.some((f) => f.startsWith('src/main/local-process/')), `${entry} should include local-process runtime`)
+  }
+  const rendererGraph = collectRuntimeImportGraph(repoRoot, 'src/renderer/src/main.tsx')
+  assert.ok(!rendererGraph.files.some((f) => f.includes('packages/local-service')))
+  assert.ok(!rendererGraph.externalPackages.some((p) => p.startsWith('@ims/local-service')))
 })

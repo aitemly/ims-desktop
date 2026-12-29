@@ -1,4 +1,4 @@
-import { releaseTagUrl, type UpdateProgress, type UpdateState } from '../../shared/update'
+import { releaseTagUrl, type UpdateProgress, type UpdateState } from '@ims/contracts'
 
 const SEMVER_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
 

@@ -32,7 +32,7 @@ async function main() {
     }]
   })
   const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
-  const { printDocumentPdf } = await server.ssrLoadModule('/src/main/goods-transfer.ts')
+  const { printDocumentPdf } = (Object.assign({}, await server.ssrLoadModule('/src/main/goods-transfer.ts'), await server.ssrLoadModule('/tests/helpers/in-process-local.ts')))
   const canvasWindow = new BrowserWindow({ show: false, webPreferences: { sandbox: true } })
   await canvasWindow.loadURL('about:blank')
   const images = await canvasWindow.webContents.executeJavaScript(`(() => {

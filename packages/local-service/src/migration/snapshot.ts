@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import type { Goods } from '@ims/contracts'
+import type { Goods, SnapshotManifest, SnapshotManifestChunk, SnapshotManifestImage } from '@ims/contracts'
 import {
   MAX_CHUNK_BYTES,
   MAX_CHUNK_GOODS,
@@ -12,35 +12,7 @@ import {
   sha256Hex
 } from './manifest.ts'
 
-export interface SnapshotManifestChunk {
-  readonly chunkNumber: number
-  readonly sha256: string
-  readonly goodsCount: number
-  readonly colorCount: number
-  readonly sizeBytes: number
-  readonly fileName: string
-}
-
-export interface SnapshotManifestImage {
-  readonly id: string
-  readonly sha256: string
-  readonly sizeBytes: number
-  readonly contentType: string
-  readonly fileName: string
-}
-
-export interface SnapshotManifest {
-  readonly formatVersion: 1
-  readonly snapshotId: string
-  readonly sourceInstanceId: string
-  readonly sourceSchemaVersion: number
-  readonly manifestSha256: string
-  readonly goodsCount: number
-  readonly colorCount: number
-  readonly imageCount: number
-  readonly chunks: readonly SnapshotManifestChunk[]
-  readonly images: readonly SnapshotManifestImage[]
-}
+export type { SnapshotManifest, SnapshotManifestChunk, SnapshotManifestImage }
 
 export interface SnapshotProgress {
   readonly uploadedImageIds: string[]

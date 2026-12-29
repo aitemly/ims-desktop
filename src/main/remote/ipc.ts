@@ -1,6 +1,6 @@
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { REMOTE_CHANNELS } from '../ipc/channels'
-import { type RemoteResult } from '../../shared/remote'
+import { type RemoteResult } from '@ims/contracts'
 import { getActiveAuthService } from '../auth'
 import type { RemoteConnectionService } from './service'
 

@@ -9,9 +9,9 @@ import type {
   GoodsPage,
   GoodsSortField,
   GoodsUndoResult
-} from '../../shared/goods'
+} from '@ims/contracts'
 import type { DataAccessContext, GoodsDataAccess } from './types'
-import { OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } from '../../shared/goods'
+import { OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } from '@ims/contracts'
 import type { RemoteRequestOptions } from '../remote/client'
 import type { RemoteRequester } from '../remote/service'
 import { REMOTE_SOURCE_CAPABILITIES } from '@ims/contracts'

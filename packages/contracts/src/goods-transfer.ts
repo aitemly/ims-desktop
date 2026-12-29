@@ -1,3 +1,4 @@
+import type { GoodsInput } from './goods.ts'
 import { cartonsForStock, type Color, type Goods } from './goods.ts'
 
 export type ExportDimension = 'goods' | 'color'
@@ -97,4 +98,17 @@ export const IMPORT_WRITABLE_FIELDS = IMPORT_FIELDS.filter((field) => field.key 
 export const IMPORT_IMAGE_MAX_TOTAL_BYTES = 80 * 1024 * 1024
 export function isImportImageField(key: string): boolean {
   return key === 'imageUrl' || key === 'colorImageUrl'
+}
+
+export interface ImportImageInspection { thumbnail: string; hex: string | null }
+export interface ImportImageInspector {
+  inspect(data: Uint8Array, extension: string): Promise<ImportImageInspection>
+  close(): void
+}
+
+export interface GoodsImportParseResult {
+  inputs: GoodsInput[]
+  baseline: string
+  preview: Omit<ImportPreview, 'token' | 'fileName'>
+  previewHandle?: string
 }

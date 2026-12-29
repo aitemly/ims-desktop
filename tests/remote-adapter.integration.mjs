@@ -115,9 +115,9 @@ async function setupEnvironment() {
   ;({ RemoteConnectionService } = await vite.ssrLoadModule('/src/main/remote/service.ts'))
   ;({ RemoteSessionStore } = await vite.ssrLoadModule('/src/main/remote/session-store.ts'))
   ;({ createRemoteSessionGoodsBackend } = await vite.ssrLoadModule('/src/main/adapter-remote/session-backend.ts'))
-  const goodsModule = await vite.ssrLoadModule('/src/main/goods.ts')
+  const goodsModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
   localAccess = goodsModule.createLocalGoodsDataAccess()
-  localModule = await vite.ssrLoadModule('/src/main/database.ts')
+  localModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
   localModule.initializeDatabase()
 
   sessions = new RemoteSessionStore({

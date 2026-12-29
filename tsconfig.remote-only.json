@@ -1,0 +1,46 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    "electron.vite.config.ts",
+    "src/main/entries/remote-only-main.ts",
+    "src/main/entries/no-source-main.ts",
+    "src/main/desktop-runner.ts",
+    "src/main/remote-only/**/*.ts",
+    "src/main/image-protocol.ts",
+    "src/main/goods.ts",
+    "src/main/goods-transfer.ts",
+    "src/main/goods-transfer-document.ts",
+    "src/main/app-storage/**/*.ts",
+    "src/main/auth.ts",
+    "src/main/auth-guard.ts",
+    "src/main/password.ts",
+    "src/main/app-display.ts",
+    "src/main/settings/**/*.ts",
+    "src/main/update/**/*.ts",
+    "src/main/remote/**/*.ts",
+    "src/main/adapter-remote/**/*.ts",
+    "src/main/data-source/**/*.ts",
+    "src/main/data-access/**/*.ts",
+    "src/main/ipc/**/*.ts",
+    "src/main/migration/service.ts",
+    "src/preload/**/*.ts",
+    "src/renderer/src/**/*.ts",
+    "src/renderer/src/**/*.tsx",
+    "packages/contracts/src/**/*.ts",
+    "apps/ui/src/**/*.ts",
+    "apps/ui/src/**/*.tsx"
+  ],
+  "exclude": [
+    "src/main/bootstrap.ts",
+    "src/main/local-process",
+    "src/main/migrations",
+    "packages/local-service",
+    "apps/ui/src/browser",
+    "tests",
+    "node_modules",
+    "out"
+  ]
+}

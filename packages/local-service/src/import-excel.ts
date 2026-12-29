@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs'
+import type { GoodsImportParseResult, ImportImageInspection, ImportImageInspector } from '@ims/contracts'
 import {
   GOODS_IMAGE_EXTENSIONS, GOODS_IMAGE_MAX_BYTES, IMPORT_FIELDS, IMPORT_WRITABLE_FIELDS,
   IMPORT_IMAGE_MAX_TOTAL_BYTES, DEFAULT_COLOR_HEX, isImportImageField, isMeasurementField, exportValue,
@@ -16,19 +17,7 @@ const ARTICLE_INDEX = IMPORT_FIELDS.findIndex((field) => field.key === 'articleN
 
 const CODE_INDEX = IMPORT_FIELDS.findIndex((field) => field.key === 'code')
 
-export interface ImportImageInspection { thumbnail: string; hex: string | null }
-export interface ImportImageInspector {
-  inspect(data: Uint8Array, extension: string): Promise<ImportImageInspection>
-  close(): void
-}
-
-export interface GoodsImportParseResult {
-  inputs: GoodsInput[]
-  baseline: string
-  preview: Omit<ImportPreview, 'token' | 'fileName'>
-  /** 跨进程预览句柄：预览 inputs 留在服务侧，确认时只传句柄与 baseline */
-  previewHandle?: string
-}
+export type { GoodsImportParseResult, ImportImageInspection, ImportImageInspector }
 
 export class ImportImageDecoderUnavailableError extends Error {
   readonly code = 'IMPORT_IMAGE_DECODER_UNAVAILABLE'

@@ -13,11 +13,11 @@ import {
   type DataSourceState,
   type SwitchPrecheckOutcome,
   type SwitchPrecheckRequest
-} from '../../shared/data-source'
-import { isOutcomeUnknownError, type GoodsInput } from '../../shared/goods'
-import type { ImportResult } from '../../shared/goods-transfer'
+} from '@ims/contracts'
+import { isOutcomeUnknownError, type GoodsInput } from '@ims/contracts'
+import type { ImportResult } from '@ims/contracts'
 import type { DataAccessContext, GoodsDataAccess, GoodsDataDispatcher, MaybePromise } from '../data-access/types'
-import type { GoodsImportParseResult } from '../goods-import'
+import type { GoodsImportParseResult } from '@ims/contracts'
 import { DEFAULT_PRECHECK_TIMEOUT_MS } from './precheck'
 import { DataSourceError } from './errors'
 

@@ -83,9 +83,9 @@ before(async () => {
       }
     }]
   })
-  ;({ runMigrations } = await server.ssrLoadModule('/src/main/migrations/index.ts'))
+  ;({ runMigrations } = await import('@ims/local-service/migrations'))
   renderUi = (await createUiTestRenderer(server)).render
-  databaseModule = await server.ssrLoadModule('/src/main/database.ts')
+  databaseModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   databaseModule.initializeDatabase()
   const authModule = await server.ssrLoadModule('/src/main/auth.ts')
   const authService = new authModule.AuthService(databaseModule.getDatabase())
@@ -99,16 +99,16 @@ before(async () => {
   assert.equal(credentials.ok, true)
   assert.equal(credentials.value.settings.auth.loginEnabled, false)
   assert.equal(credentials.value.auth.loginEnabled, false)
-  const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
+  const goodsModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const { DataSourceManager } = await server.ssrLoadModule('/src/main/data-source/manager.ts')
   const { createAppMetadataDataSourcePersistence } = await server.ssrLoadModule('/src/main/data-source/store.ts')
   const { registerDataSourceHandlers } = await server.ssrLoadModule('/src/main/data-source/ipc.ts')
   // 与生产一致：只注入本地数据访问，远端后端保持未提供
-  const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
+  const transferModule = (Object.assign({}, await server.ssrLoadModule('/src/main/goods-transfer.ts'), await server.ssrLoadModule('/tests/helpers/in-process-local.ts')))
   const dataSourceManager = await DataSourceManager.create({
     local: goodsModule.createLocalGoodsDataAccess(),
     transfer: { local: transferModule.createLocalGoodsImportTransfer() },
-    persistence: createAppMetadataDataSourcePersistence()
+    persistence: createAppMetadataDataSourcePersistence(databaseModule.getDatabase())
   })
   goodsModule.registerGoodsHandlers(dataSourceManager)
   registerDataSourceHandlers(dataSourceManager)
@@ -118,7 +118,7 @@ before(async () => {
     const bytes = await readFile(join(directory, 'goods-images', fileName)).catch(() => null)
     return bytes ? { bytes, contentType: 'image/png' } : null
   }
-  transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: localExportLoader })
+  transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: localExportLoader, importTemplate: transferModule.importTemplateWorkbook })
   await server.ssrLoadModule('/src/preload/index.ts')
   ;({ createColorDraft } = await server.ssrLoadModule('/apps/ui/src/components/goods-drafts.ts'))
   ;({ GoodsForm } = await server.ssrLoadModule('/apps/ui/src/components/GoodsForm.tsx'))
@@ -190,8 +190,8 @@ function imageFilePath(url) {
 test('version 2 data survives migration with zero defaults; migrations are repeatable', async () => {
   const database = new DatabaseSync(':memory:')
   try {
-    const { up: createMetadata } = await server.ssrLoadModule('/src/main/migrations/001-create-app-metadata.ts')
-    const { up: createGoods } = await server.ssrLoadModule('/src/main/migrations/002-create-products.ts')
+    const { up: createMetadata } = await import('@ims/local-service/migrations/001-create-app-metadata')
+    const { up: createGoods } = await import('@ims/local-service/migrations/002-create-products')
     createMetadata(database)
     createGoods(database)
     database.exec(`
@@ -228,9 +228,9 @@ test('version 3 upgrades preserve values, identifiers, constraints, foreign keys
   const database = new DatabaseSync(':memory:')
   try {
     database.exec('PRAGMA foreign_keys = ON')
-    const { up: createMetadata } = await server.ssrLoadModule('/src/main/migrations/001-create-app-metadata.ts')
-    const { up: createLegacyTables } = await server.ssrLoadModule('/src/main/migrations/002-create-products.ts')
-    const { up: addLegacyAttributes } = await server.ssrLoadModule('/src/main/migrations/003-add-product-attributes.ts')
+    const { up: createMetadata } = await import('@ims/local-service/migrations/001-create-app-metadata')
+    const { up: createLegacyTables } = await import('@ims/local-service/migrations/002-create-products')
+    const { up: addLegacyAttributes } = await import('@ims/local-service/migrations/003-add-product-attributes')
     createMetadata(database)
     createLegacyTables(database)
     addLegacyAttributes(database)
@@ -283,7 +283,7 @@ test('version 4 color migration preserves records, order, stock, code uniqueness
       ['004-rename-goods', 'rename-goods']
     ]
     for (const [index, [file, name]] of legacyMigrations.entries()) {
-      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
+      const { up } = await import('@ims/local-service/migrations/' + `${file}`)
       up(database)
       database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, name, '2026-10-19')
     }
@@ -329,7 +329,7 @@ test('version 5 color image migration keeps existing colors and defaults the new
       ['005-rename-colors', 'rename-colors']
     ]
     for (const [index, [file, name]] of files.entries()) {
-      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
+      const { up } = await import('@ims/local-service/migrations/' + `${file}`)
       up(database)
       database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, name, '2026-10-19')
     }
@@ -370,7 +370,7 @@ test('every goods, transfer and data source IPC channel rejects unauthenticated 
 })
 
 test('image protocol serves restricted bytes without creating or renaming directories; startup migrates legacy dir', async () => {
-  const images = await server.ssrLoadModule('/src/main/goods-images.ts')
+  const images = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const freshDir = await mkdtemp(join(tmpdir(), 'ims-proto-pure-'))
   const pathExists = async (p) => { try { await access(p); return true } catch { return false } }
   try {
@@ -406,7 +406,7 @@ function handleProtocol(images, service) {
 }
 
 test('image protocol requires a session once password login is enabled', async () => {
-  const images = await server.ssrLoadModule('/src/main/goods-images.ts')
+  const images = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const fileName = '00000000-0000-4000-8000-000000000099.png'
   await mkdir(join(directory, 'goods-images'), { recursive: true })
   await writeFile(join(directory, 'goods-images', fileName), 'protected-image')
@@ -434,7 +434,7 @@ test('image protocol requires a session once password login is enabled', async (
 })
 
 test('image protocol routes by host without cross-source fallback and guards remote URLs', async () => {
-  const images = await server.ssrLoadModule('/src/main/goods-images.ts')
+  const images = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const localFile = '00000000-0000-4000-8000-0000000000aa.png'
   const missingLocal = '00000000-0000-4000-8000-0000000000bb.png'
   const remoteId = '22222222-2222-4222-8222-222222222222'
@@ -506,7 +506,7 @@ test('color provenance migration preserves existing black and custom values as m
     const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images']
     database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
     for (const [index, file] of files.entries()) {
-      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
+      const { up } = await import('@ims/local-service/migrations/' + `${file}`)
       up(database)
       database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
     }
@@ -568,7 +568,7 @@ test('color provenance survives editing, stock updates and delete undo, includin
 })
 
 test('Excel imports preserve automatic provenance for untouched hex values and mark changed hex values as manual input', async () => {
-  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('SOURCE-IMPORT', { colors: [
     { code: 'SOURCE-IMPORT-01', colorName: '', colorHex: '#0055FF', colorHexSource: 'auto', stock: 2 }
   ] }))).goods
@@ -584,7 +584,7 @@ test('Excel imports preserve automatic provenance for untouched hex values and m
 })
 
 test('public color palette maps hex to Chinese names while preserving manually edited names', async () => {
-  const { colorNameFromHex } = await server.ssrLoadModule('/src/shared/color-names.ts')
+  const { colorNameFromHex } = await server.ssrLoadModule('/apps/ui/src/model/color-names.ts')
   const { createColorDraft, withColorHex } = await server.ssrLoadModule('/apps/ui/src/components/goods-drafts.ts')
   assert.equal(colorNameFromHex('#000000'), '黑色')
   assert.equal(colorNameFromHex('#FFFFFF'), '白色')
@@ -605,7 +605,7 @@ test('public color palette maps hex to Chinese names while preserving manually e
 })
 
 test('automatic color names persist through updates, imports and undo; explicit name edits become manual', async () => {
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('AUTO-NAME', { colors: [{
     code: 'AUTO-NAME-01', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', colorHexSource: 'auto', stock: 2
   }] }))).goods
@@ -628,8 +628,8 @@ test('automatic color names persist through updates, imports and undo; explicit 
 
 test('Excel hex-only imports generate automatic names and preserve manual or explicit names', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { parseImport } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('HEX-NAMES', { colors: [
     { code: 'HEX-AUTO', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', stock: 1 },
     { code: 'HEX-MANUAL', colorName: '客户指定', colorNameSource: 'input', colorHex: '#FF0000', stock: 2 },
@@ -691,7 +691,7 @@ test('color name source migration preserves existing names and allows automatic 
     const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images', '007-add-color-hex-source']
     database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
     for (const [index, file] of files.entries()) {
-      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
+      const { up } = await import('@ims/local-service/migrations/' + `${file}`)
       up(database)
       database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
     }
@@ -713,7 +713,7 @@ test('measurement migration rounds goods and color values to four decimal places
     const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images', '007-add-color-hex-source', '008-add-color-name-source']
     database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
     for (const [index, file] of files.entries()) {
-      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
+      const { up } = await import('@ims/local-service/migrations/' + `${file}`)
       up(database)
       database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
     }
@@ -983,7 +983,7 @@ test('batch deletion and undo roll back the entire batch on a database error or 
 })
 
 test('batch import is atomic and rechecks previewed records at confirmation', async () => {
-  const { importGoodsBatch, validateGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch, validateGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const first = input('BATCH-001')
   const second = input('BATCH-002')
   const checked = validateGoodsBatch([first, second])
@@ -1009,8 +1009,8 @@ test('batch import is atomic and rechecks previewed records at confirmation', as
 
 test('Excel template imports goods packaging, validates capacity and ignores obsolete color packaging', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/src/main/goods-import.ts')
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.load(await importTemplateWorkbook())
   const sheet = workbook.getWorksheet('货品数据')
@@ -1075,7 +1075,7 @@ test('Excel template imports goods packaging, validates capacity and ignores obs
 
 test('legacy Excel color packaging and volume columns are ignored', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const { parseImport } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const workbook = new ExcelJS.Workbook()
   const sheet = workbook.addWorksheet('货品数据')
   sheet.addRow(['货号', '颜色编码', '颜色色值', '货品箱规（cm）', '颜色箱规（cm）', '货品体积（cm³）', '颜色体积（cm³）'])
@@ -1089,7 +1089,7 @@ test('legacy Excel color packaging and volume columns are ignored', async () => 
 })
 
 test('import upserts matched colors in place, appends new colors, preserves images and omitted colors, and skips unchanged writes', async () => {
-  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const created = await call('create', input('UPSERT', {
     image: uploadImage(), colors: ['A', 'B', 'C'].map((code, index) => ({
       code: `UPSERT-${code}`, colorName: code, colorHex: '#28876C', stock: index + 1,
@@ -1139,7 +1139,7 @@ test('import upserts matched colors in place, appends new colors, preserves imag
 })
 
 test('import previews goods attribute changes and rolls back mixed updates and creates on failure', async () => {
-  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('IMPORT-UPDATE', { colors: [
     { code: 'IMPORT-UPDATE-01', colorName: '绿色', colorHex: '#28876C', stock: 2 }
   ] }))).goods
@@ -1169,8 +1169,8 @@ test('import previews goods attribute changes and rolls back mixed updates and c
 
 test('partial Excel updates preserve blank or omitted fields, accept explicit zero, and retain Excel row numbers', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { parseImport } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('PARTIAL-001', { image: uploadImage(), colors: [
     { code: 'PARTIAL-01', colorName: '绿色', colorHex: '#28876C', stock: 9, unitPrice: 8.88, image: uploadImage() },
     { code: 'PARTIAL-02', colorName: '红色', colorHex: '#FF0000', stock: 4 }
@@ -1205,8 +1205,8 @@ function importInspector(hex = '#FF0000') {
 
 test('Excel image import groups main pictures, previews thumbnails, generates automatic colors and skips identical reimports', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/src/main/goods-import.ts')
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.load(await importTemplateWorkbook())
   const sheet = workbook.getWorksheet('货品数据')
@@ -1241,7 +1241,7 @@ test('Excel image import groups main pictures, previews thumbnails, generates au
 
 test('Excel image import rejects conflicting, ambiguous, misplaced, invalid and oversized pictures and image links', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const { parseImport } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   async function preview(setup, inspector = importInspector()) {
     const workbook = new ExcelJS.Workbook()
     const sheet = workbook.addWorksheet('货品数据')
@@ -1277,7 +1277,7 @@ test('Excel image import rejects conflicting, ambiguous, misplaced, invalid and 
 })
 
 test('picture-only batch updates clean replaced files, preserve omitted colors, and roll back all staged pictures on failure', async () => {
-  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const value = input('PICTURE-UPDATE', { image: uploadImage(), colors: [
     { code: 'PICTURE-UPDATE-A', colorName: '绿色', colorHex: '#28876C', image: uploadImage() },
     { code: 'PICTURE-UPDATE-B', colorName: '绿色', colorHex: '#28876C', image: uploadImage() }
@@ -1318,7 +1318,7 @@ test('picture-only batch updates clean replaced files, preserve omitted colors, 
 
 test('Excel image updates preserve manual sources and update only automatic values unless explicitly filled', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const { parseImport } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('PICTURE-SOURCES', { colors: [
     { code: 'PICTURE-SOURCES-A', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', colorHexSource: 'auto' },
     { code: 'PICTURE-SOURCES-B', colorName: '指定名称', colorNameSource: 'input', colorHex: '#123456', colorHexSource: 'picker' }
@@ -1356,8 +1356,8 @@ test('Excel image updates preserve manual sources and update only automatic valu
 
 test('image import rejects unsupported cell-image archives and excessive expanded workbook or batch image size', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { validateImportArchive } = await server.ssrLoadModule('/src/main/goods-import-images.ts')
-  const { validateGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { validateImportArchive } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const { validateGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   assert.throws(() => validateImportArchive(Buffer.from('bad file')), /无效/)
   assert.throws(() => validateImportArchive(Buffer.alloc(20 * 1024 * 1024 + 1)), /20 MB/)
   const workbook = new ExcelJS.Workbook()
@@ -1380,7 +1380,7 @@ test('image import rejects unsupported cell-image archives and excessive expande
 test('Excel exports selected fields with numeric cells, literal formula text and portable images', async () => {
   const ExcelJS = (await import('exceljs')).default
   const { documentWorkbook, documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
-  const { exportValue } = await server.ssrLoadModule('/src/shared/goods-transfer.ts')
+  const { exportValue } = await import('@ims/contracts')
   const created = await call('create', input('EXPORT-001', { name: '=HYPERLINK("https://example.com")' }))
   const goods = created.goods
   const fields = ['articleNumber', 'name', 'colorStock', 'colorUnitPrice', 'colorImageUrl']
@@ -1414,7 +1414,7 @@ test('Excel exports selected fields with numeric cells, literal formula text and
 test('Excel exports numeric formats and local dates that match Excel previews and PDF displays', async () => {
   const ExcelJS = (await import('exceljs')).default
   const { documentWorkbook, documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
-  const { EXPORT_FIELDS, exportValue } = await server.ssrLoadModule('/src/shared/goods-transfer.ts')
+  const { EXPORT_FIELDS, exportValue } = await import('@ims/contracts')
   const created = await call('create', input('000123', {
     colors: [{ code: '000007', colorName: '绿色', colorHex: '#28876C', stock: 7 }]
   }))
@@ -1475,7 +1475,7 @@ test('Excel exports numeric formats and local dates that match Excel previews an
 })
 
 test('PDF card titles identify goods and colors independently of selected fields and preserve preview snapshots', async () => {
-  const { prepareExportDocument } = await server.ssrLoadModule('/src/main/goods-transfer.ts')
+  const { prepareExportDocument } = (Object.assign({}, await server.ssrLoadModule('/src/main/goods-transfer.ts'), await server.ssrLoadModule('/tests/helpers/in-process-local.ts')))
   const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
   const created = await call('create', input('PDF-TITLE-001', { colors: [
     { code: 'PDF-TITLE-A', colorName: '深蓝色', colorHex: '#000080', stock: 3 },
@@ -1582,7 +1582,7 @@ test('export filenames use local time through the current minute with filesystem
 
 test('PDF presentation updates escape user text, toggle watermarks and preserve frozen goods', async () => {
   const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
-  const { decoratePdfHtml, DEFAULT_PDF_OPTIONS, normalizePdfOptions, pdfExportTime } = await server.ssrLoadModule('/src/shared/pdf-export.ts')
+  const { decoratePdfHtml, DEFAULT_PDF_OPTIONS, normalizePdfOptions, pdfExportTime } = await import('@ims/contracts')
   const document = { title: '货品资料', format: 'pdf', fields: ['articleNumber'], rows: [['KEPT-001']], exportedAt: '2026/10/21 10:20:30' }
   const original = documentHtml(document)
   assert.match(original, /<!--pdf-company-start-->遠成箱包<!--pdf-company-end-->/)
@@ -1658,7 +1658,7 @@ test('paged queries have stable ordering, complete colors, global totals and rec
 
 test('catalog valuation uses color prices, stays global through search and paging, and follows stock, price, deletion and undo', async () => {
   const baseline = BigInt(call('list-page', { page: 1, pageSize: 1 }).overview.totalValueCents)
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const value = input('VALUATION', { unitPrice: 999, colors: [
     { code: 'VALUATION-A', colorName: '红色', colorHex: '#FF0000', unitPrice: 10.01, stock: 3 },
     { code: 'VALUATION-B', colorName: '绿色', colorHex: '#00FF00', unitPrice: 0.10, stock: 7 },
@@ -1770,7 +1770,7 @@ test('new color drafts copy current defaults, start with zero stock, and keep in
 })
 
 test('carton size suggestions normalize and deduplicate all valid database values', async () => {
-  const { listCartonSizes } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { listCartonSizes } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const database = new DatabaseSync(':memory:')
   try {
     runMigrations(database)
@@ -1807,7 +1807,7 @@ test('carton size suggestions reflect creates, updates, removals and undo throug
 })
 
 test('carton sizes normalize separators and calculate rounded volumes in drafts', async () => {
-  const { normalizeCartonSize, volumeFromCartonSize } = await server.ssrLoadModule('/src/shared/goods.ts')
+  const { normalizeCartonSize, volumeFromCartonSize } = await import('@ims/contracts')
   const { withCartonSize } = await server.ssrLoadModule('/apps/ui/src/components/goods-drafts.ts')
   assert.equal(normalizeCartonSize(' 75 × 44 x 74 '), '75*44*74')
   assert.equal(volumeFromCartonSize('75*44*74'), 0.2442)
@@ -2229,7 +2229,7 @@ test('undo rejects stock changes after colors were edited', async () => {
 })
 
 test('stock undo rejects later edits, imports and added colors without changing newer data', async () => {
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   for (const change of ['edit', 'import', 'new-color']) {
     const articleNumber = `UNDO-STALE-${change}`
     const original = (await call('create', input(articleNumber, { colors: [
@@ -2257,7 +2257,7 @@ test('stock undo rejects later edits, imports and added colors without changing 
 })
 
 test('consecutive stock undos work after unrelated imports and no-op reimports', async () => {
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('UNDO-CHAIN', { colors: [
     { code: 'UNDO-CHAIN-A', colorName: '红色', colorHex: '#FF0000', stock: 10 }
   ] }))).goods
@@ -2323,7 +2323,7 @@ test('version 10 packaging migration converts cubic meters once and removes colo
     const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images', '007-add-color-hex-source', '008-add-color-name-source', '009-round-measurements', '010-add-carton-sizes']
     database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
     for (const [index, file] of files.entries()) {
-      const { up } = await server.ssrLoadModule('/src/main/migrations/' + file + '.ts')
+      const { up } = await import('@ims/local-service/migrations/' + file)
       up(database)
       database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
     }
@@ -2345,8 +2345,8 @@ test('version 10 packaging migration converts cubic meters once and removes colo
 })
 
 test('carton counts use total goods stock, round up, handle unset capacity and follow stock undo', async () => {
-  const { cartonsForStock } = await server.ssrLoadModule('/src/shared/goods.ts')
-  const { exportValue } = await server.ssrLoadModule('/src/shared/goods-transfer.ts')
+  const { cartonsForStock } = await import('@ims/contracts')
+  const { exportValue } = await import('@ims/contracts')
   for (const [stock, capacity, count] of [[0, 0, null], [12, 0, null], [0, 12, 0], [24, 12, 2], [25, 12, 3], [1, 12, 1], [Number.MAX_SAFE_INTEGER, 2, 4503599627370496]]) {
     assert.equal(cartonsForStock(stock, capacity), count)
   }

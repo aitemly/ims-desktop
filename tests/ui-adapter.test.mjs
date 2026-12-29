@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createServer } from 'vite'
 import { IMPORT_FIELDS, OUTCOME_UNKNOWN_MESSAGE } from '@ims/contracts'
+import { normalizeInvokeError } from '../src/preload/invoke-error.ts'
 import { createMockAdapterClient, createMockService } from '@ims/mock-service'
 import {
   buildGoodsInput,
@@ -258,7 +259,7 @@ test('pure form DTO builder, draft validation and error mapping helpers work wit
   assert.equal(mapImportError(new Error('远端写入结果未确认')), OUTCOME_UNKNOWN_MESSAGE)
   assert.equal(goodsErrorFocusSelector('货号已存在'), 'input[aria-label="货号"]')
   assert.equal(goodsErrorFocusSelector('其他错误'), null)
-  assert.equal(extractSwitchErrorMessage(new Error("Error invoking remote method 'dataSource:switch': Error: 存在阻塞项"), 'fallback'), '存在阻塞项')
+  assert.equal(extractSwitchErrorMessage(normalizeInvokeError(new Error("Error invoking remote method 'dataSource:switch': Error: 存在阻塞项")), 'fallback'), '存在阻塞项')
   assert.equal(extractSwitchErrorMessage(null, 'fallback'), 'fallback')
 })
 

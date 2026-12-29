@@ -32,15 +32,15 @@ export async function verifyBaselineFixtures({ parentDir, expected = null }) {
   try {
     const load = harness.load
     const fixtureModules = await loadFixtureModules(load)
-    const databaseModule = await load('/src/main/database.ts')
+    const databaseModule = await load('/tests/helpers/in-process-local.ts')
     const { AuthService, registerAuthHandlers, verifyPassword } = await loadAuthDeps(load)
     const { readSettings } = await load('/src/main/settings/store.ts')
     const { RemoteConnectionConfigStore } = await load('/src/main/remote/config-store.ts')
-    const { handleGoodsImageProtocol } = await load('/src/main/goods-images.ts')
+    const { handleGoodsImageProtocol } = await load('/tests/helpers/in-process-local.ts')
     const { MigrationService } = await load('/src/main/migration/service.ts')
-    const { createLocalGoodsDataAccess } = await load('/src/main/goods.ts')
+    const { createLocalGoodsDataAccess } = await load('/tests/helpers/in-process-local.ts')
     const { createAppMetadataDataSourcePersistence } = await load('/src/main/data-source/store.ts')
-    const { MIGRATION_POINTER_METADATA_KEY } = await load('/src/shared/migration.ts')
+    const { MIGRATION_POINTER_METADATA_KEY } = await import('@ims/contracts')
 
     for (const name of FIXTURE_NAMES) {
       const built = await buildBaselineFixture(name, {
@@ -185,7 +185,7 @@ export async function verifyBaselineFixtures({ parentDir, expected = null }) {
           serviceUrl: 'https://ims-fixture.example.com',
           username: 'fixture-user'
         })
-        assert.equal(createAppMetadataDataSourcePersistence().loadActive(), 'remote')
+        assert.equal(createAppMetadataDataSourcePersistence(databaseModule.getDatabase()).loadActive(), 'remote')
         behaviors.push('persisted remote selection and remote URL config survive reopen')
       } else if (name === 'unfinished-migration') {
         const stagingRootDir = join(built.userData, 'migration-staging')

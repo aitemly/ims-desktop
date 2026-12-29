@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { ApiFailure } from '../../shared/api'
-import type { AppSettings } from '../../shared/settings'
+import type { ApiFailure } from '@ims/contracts'
+import type { AppSettings } from '@ims/contracts'
 import {
   REGISTRY_ENTRIES,
   type SettingsReadContext,

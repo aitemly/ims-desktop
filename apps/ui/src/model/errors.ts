@@ -1,9 +1,9 @@
-import { OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError, stripIpcErrorPrefix } from '@ims/contracts'
+import { OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } from '@ims/contracts'
 
-/** 跨 IPC 异常去掉 Electron 包装前缀后展示；非 Error 对象或空消息回退到 fallback。 */
+/** 展示经宿主通信边界归一化后的错误消息（UI 不解析 IPC 包装前缀）；非 Error 对象或空消息回退到 fallback。 */
 export function extractSwitchErrorMessage(cause: unknown, fallback: string): string {
   if (!cause || typeof cause !== 'object' || typeof (cause as { message?: unknown }).message !== 'string') return fallback
-  const message = stripIpcErrorPrefix((cause as { message: string }).message).trim()
+  const message = (cause as { message: string }).message.trim()
   return message || fallback
 }
 

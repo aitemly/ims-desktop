@@ -159,3 +159,20 @@ export function fromGoodsUndoResult(result: GoodsUndoResult): ContractResult<str
   if (result.ok) return { ok: true, value: result.summary }
   return { ok: false, error: toContractError({ message: result.message }, { code: 'GOODS_UNDO_FAILED' }) }
 }
+
+const GOODS_IMAGE_FILE_NAME_PATTERN = new RegExp(`^[0-9a-f-]{36}\\.(${GOODS_IMAGE_EXTENSIONS.join('|')})$`)
+
+export function goodsImageUrl(fileName: string): string {
+  return `ims-image://local/${fileName}`
+}
+
+export function isGoodsImageFileName(fileName: string): boolean {
+  return GOODS_IMAGE_FILE_NAME_PATTERN.test(fileName)
+}
+
+export function goodsImageFileName(url: string): string {
+  if (!url.startsWith('ims-image://local/')) throw new Error('图片地址无效')
+  const fileName = url.slice('ims-image://local/'.length)
+  if (!GOODS_IMAGE_FILE_NAME_PATTERN.test(fileName)) throw new Error('图片地址无效')
+  return fileName
+}

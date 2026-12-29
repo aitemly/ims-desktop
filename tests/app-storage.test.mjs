@@ -46,7 +46,7 @@ before(async () => {
   })
 
   const load = (p) => vite.ssrLoadModule(p)
-  const { runMigrations } = await load('/src/main/migrations/index.ts')
+  const { runMigrations } = await import('@ims/local-service/migrations')
   const migrationSteps = {}
   const files = [
     '001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods',
@@ -54,7 +54,7 @@ before(async () => {
     '009-round-measurements', '010-add-carton-sizes', '011-goods-packaging', '012-create-auth-user',
     '013-create-app-settings', '014-auth-to-settings'
   ]
-  for (let i = 0; i < files.length; i += 1) migrationSteps[i + 1] = (await load(`/src/main/migrations/${files[i]}.ts`)).up
+  for (let i = 0; i < files.length; i += 1) migrationSteps[i + 1] = (await import('@ims/local-service/migrations/' + `${files[i]}`)).up
 
   mods = {
     runMigrations, migrationSteps,

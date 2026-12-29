@@ -442,9 +442,9 @@ test('the production adapter persists through app_metadata without a migration',
   const directory = await mkdtemp(join(tmpdir(), 'ims-data-source-test-'))
   globalThis.__imsDataSourceTest = { directory }
   try {
-    const databaseModule = await server.ssrLoadModule('/src/main/database.ts')
+    const databaseModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
     databaseModule.initializeDatabase()
-    const persistence = createAppMetadataDataSourcePersistence()
+    const persistence = createAppMetadataDataSourcePersistence(databaseModule.getDatabase())
     assert.equal(persistence.loadActive(), null)
 
     const local = createFakeAccess('local')

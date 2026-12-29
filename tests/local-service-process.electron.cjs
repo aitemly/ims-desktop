@@ -191,8 +191,8 @@ async function main() {
 
   ;({ bootstrapMainServices } = await vite.ssrLoadModule('/src/main/bootstrap.ts'))
   ;({ LocalServiceProcessClient } = await vite.ssrLoadModule('/src/main/local-process/rpc-client.ts'))
-  ;({ handleGoodsImageProtocol } = await vite.ssrLoadModule('/src/main/goods-images.ts'))
-  ;({ isBusinessDatabaseOpen } = await vite.ssrLoadModule('/src/main/database.ts'))
+  ;({ handleGoodsImageProtocol } = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts'))
+  ;({ isBusinessDatabaseOpen } = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts'))
   const chMod = await vite.ssrLoadModule('/src/main/ipc/channels.ts')
   ALL_IPC_CHANNELS = Object.values(chMod).filter((v) => v && typeof v === 'object').flatMap((obj) => Object.values(obj)).filter((v) => typeof v === 'string')
 
