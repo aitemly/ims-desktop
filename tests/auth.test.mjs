@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 
 let server
 let runMigrations
@@ -42,7 +42,7 @@ class FakeSender extends EventEmitter {
 
 before(async () => {
   globalThis.__imsAuthTest = { handlers, exposed, listeners, windows, sender: null }
-  server = await createServer({
+  server = await createTestViteServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },

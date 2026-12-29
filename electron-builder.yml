@@ -8,6 +8,7 @@ publish:
     repo: ims-desktop
 directories:
   output: release
+# out/** 同时包含主入口 index.js、本地服务子进程入口 local-service-child.js 与共享 chunks/，安装包内嵌 ASAR
 files:
   - out/**
 mac:

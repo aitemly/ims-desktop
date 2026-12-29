@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import { registerSharedContract } from './helpers/remote-goods-contract.mjs'
 
 let server
@@ -20,7 +20,7 @@ const context = (generation = 0) => ({ source: 'remote', generation, undoContext
 before(async () => {
   testDirectory = await mkdtemp(join(tmpdir(), 'ims-remote-goods-'))
   globalThis.__imsRemoteGoodsTest = { directory: testDirectory }
-  server = await createServer({
+  server = await createTestViteServer({
     root: new URL('..', import.meta.url).pathname,
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },

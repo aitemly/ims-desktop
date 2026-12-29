@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { after, before, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 
 let server
 let runMigrations
@@ -39,7 +39,7 @@ class FakeSender extends EventEmitter {
 
 before(async () => {
   globalThis.__imsSettingsTest = { handlers, windows }
-  server = await createServer({
+  server = await createTestViteServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },

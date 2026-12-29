@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 
 let directory
 let server
@@ -32,7 +32,7 @@ before(async () => {
   directory = await mkdtemp(join(tmpdir(), 'ims-app-display-test-'))
   state.appData = directory
   globalThis.__imsAppDisplayTest = state
-  server = await createServer({
+  server = await createTestViteServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },

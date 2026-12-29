@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import { createTestLocalMigrationPort } from './helpers/test-migration-port.mjs'
 
 let vite
@@ -19,7 +19,7 @@ let tempRoot
 
 before(async () => {
   tempRoot = await mkdtemp(join(tmpdir(), 'ims-migration-test-'))
-  vite = await createServer({
+  vite = await createTestViteServer({
     root: new URL('..', import.meta.url).pathname,
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },

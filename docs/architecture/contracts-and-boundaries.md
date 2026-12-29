@@ -105,3 +105,22 @@ pnpm run build:contracts   # tsc -p packages/contracts/tsconfig.build.json（.ts
   - `pnpm run test:pure-remote:package`：临时目录复制纯源码（物理不含 `packages/local-service`、`src/main/local-process/`、`bootstrap.ts`、`node_modules`、旧 `out`、锁文件），改写依赖清单移除 `@ims/local-service` 并用全新隔离 `--store-dir` 冷安装；在变体清单下跑 `typecheck`、`build:ui`（独立 UI 产物）、`build:remote-only` 与 `build:no-source`、边界检查，再分别 `electron-builder --dir` 打出纯远端和无源目录包并用 `@electron/asar` 断言 ASAR 内无子进程入口、无 `local-service` 文件、`package.json` 无本地包依赖、主包无本地业务实现标记。
   - `pnpm run test:pure-remote:e2e`（可 `--package-result <result.json>` 复用已打好的包）：启动真实 Docker Postgres + Rust `ims-service`（临时随机数据库与随机账号），通过 CDP 驱动打包的纯远端/无源 `.app` 以及双源/纯远端组合完成全部真实远端验收（见 `TASK-09-LOG.md`）。
   - CI：新增 `.github/workflows/variant-isolation.yml`，跑边界检查、`typecheck:remote-only`、单元测试与物理排除本地包冷安装构建/打包检查。
+
+## 最终依赖图与公共测试装配（Task 10）
+
+```text
+@ims/contracts（纯 DTO / 转换 / 客户端接口 / 纯常量，零 Node/Electron）
+   ├── @ims/ui（React UI，useAdapter 注入，禁止 window.*Api） ← src/renderer（桌面薄壳 desktop-adapter）← Preload Bridge
+   ├── @ims/mock-service（纯内存 Mock，仅测试与浏览器独立入口）
+   ├── @ims/local-service（纯 Node 本地服务：业务库、事务、Excel 解析、图片、撤销、RPC 协议与服务端；仅依赖 contracts 与纯 Node 库）
+   └── src/main（宿主壳）
+        ├── desktop-runner.ts（共享窗口/退出生命周期，零本地依赖）← 四个入口分别装配：
+        │    ├── index.ts → bootstrap.ts（本地子进程 RPC + 远端配置/迁移）—— 标准与双源验证入口共用 bootstrap 装配
+        │    ├── entries/remote-only-main.ts → remote-only/composition.ts（零本地依赖）—— 纯远端入口
+        │    └── entries/no-source-main.ts → remote-only/composition.ts（零本地依赖）—— 无源入口
+        ├── local-process/（utilityProcess.fork、纯传输接口 RPC 客户端、RPC 适配器）—— 仅被 bootstrap.ts 与本地子进程入口引用
+        └── image-protocol.ts / goods.ts / goods-transfer.ts / migration/service.ts（纯宿主通道与协调器，不直连业务 SQL）
+```
+
+- 依赖方向自动门禁：`pnpm run test:boundaries` 执行 `scripts/check-boundaries.mjs`（全边界区域扫描）与 `tests/boundaries.test.mjs`（14 项正反例与四入口 AST 运行时依赖闭包断言）。CI 质量门禁已把 `test:boundaries` 加到 `build-release.yml` 的 test job，并由独立的 `variant-isolation.yml` 工作流检查物理排除本地包后的隔离安装构建。
+- 公共测试工厂：`tests/helpers/test-server.mjs`（`createTestViteServer`）统一测试用 Vite SSR 服务器配置；`tests/helpers/local-test-assembly.mjs`（`createLocalTestAssembly`）集中通过真实模块注册本地测试 Handler；业务单测保留，另以 `pnpm run test:production-smoke` 直接启动四个变体的真实生产入口 `out/main/index.js` 验证零漏注册与真实生命周期。

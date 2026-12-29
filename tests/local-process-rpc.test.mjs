@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import { createLocalRpcServer } from '@ims/local-service/rpc-server'
 import { encodeRpcPayload, RpcPayloadAssembler, RpcProtocolError } from '@ims/local-service/rpc-protocol'
 
@@ -12,7 +12,7 @@ let LocalServiceProcessClient
 const dirs = []
 
 before(async () => {
-  vite = await createServer({
+  vite = await createTestViteServer({
     root: new URL('..', import.meta.url).pathname,
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },

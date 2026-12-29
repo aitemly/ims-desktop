@@ -1,6 +1,6 @@
 # 货品管理
 
-本地货品、颜色与库存管理桌面应用：桌面端使用 Electron + React + TypeScript、SQLite 本地存储，支持批量导入导出、图片管理，并可连接自建的 `ims-service` 远端服务。
+本地货品、颜色与库存管理桌面应用：桌面端使用 Electron + React + TypeScript，本地业务由独立 Utility Process 子进程内的 `@ims/local-service` 与 SQLite（内置 `node:sqlite`）提供，UI 只通过注入的 Adapter 客户端访问业务；支持批量导入导出、图片管理，并可连接自建的 `ims-service` 远端服务（支持首次向远端迁移；日常远端业务切换开放范围由正式开关控制）。
 
 应用、安装包、窗口和“关于”信息显示为“货品管理”。仓库与内部包名为 `ims-desktop`，安装包文件名前缀为 `ims-desktop`；应用标识 `com.ims.local` 保持不变，用户数据和会话目录继续使用 `appData/IMS Local`，数据库文件仍为 `ims-local.db`，数据库及图片无需迁移。
 

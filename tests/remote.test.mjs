@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 
 let server
 let normalizeRemoteServiceUrl
@@ -31,7 +31,7 @@ before(async () => {
     handlers: new Map(),
     windows: []
   }
-  server = await createServer({
+  server = await createTestViteServer({
     root: resolve(fileURLToPath(new URL('..', import.meta.url))),
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },

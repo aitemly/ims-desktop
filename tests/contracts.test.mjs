@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { after, test } from 'node:test'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import * as contracts from '@ims/contracts'
 import {
   OUTCOME_UNKNOWN_MESSAGE,
@@ -44,7 +44,7 @@ function deepFreeze(value) {
 }
 
 test('Electron preload boundary strips nested invoke prefixes and extracts structured error codes before contracts/UI', async () => {
-  const vite = await createServer({
+  const vite = await createTestViteServer({
     root: repoRoot, configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] }, appType: 'custom'
@@ -198,7 +198,7 @@ test('pure domain capabilities, carton and PDF helpers remain identical and envi
 
 test('src/shared legacy forwarders are removed and canonical contracts/channels modules provide the exact symbols', async () => {
   assert.equal(existsSync(join(repoRoot, 'src/shared')), false, 'src/shared legacy forwarder directory must not exist')
-  const vite = await createServer({
+  const vite = await createTestViteServer({
     root: repoRoot,
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },

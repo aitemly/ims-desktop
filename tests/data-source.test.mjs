@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { createUiTestRenderer } from './helpers/ui-render.mjs'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 
 let server
 let DataSourceManager
@@ -19,7 +19,7 @@ let renderUi
 const METHODS = ['list', 'listPage', 'listCartonSizes', 'create', 'update', 'updateStock', 'remove', 'removeMany', 'undo']
 
 before(async () => {
-  server = await createServer({
+  server = await createTestViteServer({
     root: resolve(fileURLToPath(new URL('..', import.meta.url))),
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },

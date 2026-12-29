@@ -87,6 +87,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
+      - run: pnpm run test:boundaries
       - run: pnpm test
 
   build:
@@ -153,6 +154,7 @@ jobs:
           if [ -z "${CSC_LINK:-}" ]; then
             export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
+          # 正式发布只使用标准入口（含本地 Utility Process 子进程包 local-service-child.js）；验证包 --publish never 绝不进入正式更新源
           pnpm run build
           # 通过 extraMetadata 注入版本号，不改动工作区中的 package.json
           pnpm exec electron-builder --${{ matrix.target }} --${{ matrix.arch }} \

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import ExcelJS from 'exceljs'
 
 let vite
@@ -59,7 +59,7 @@ function okImageResponse(bytes = PNG_BYTES, extraHeaders = {}) {
 before(async () => {
   directory = await mkdtemp(join(tmpdir(), 'ims-remote-images-'))
   globalThis.__imsRemoteImagesTest = { directory }
-  vite = await createServer({
+  vite = await createTestViteServer({
     root: join(import.meta.dirname, '..'),
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },

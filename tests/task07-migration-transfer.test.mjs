@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { deflateSync } from 'node:zlib'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import { createLocalService } from '@ims/local-service'
 import { LOCAL_SOURCE_INSTANCE_METADATA_KEY } from '@ims/contracts'
 
@@ -28,7 +28,7 @@ const testState = {
 before(async () => {
   testState.directory = await mkdtemp(join(tmpdir(), 'ims-t07-test-'))
   globalThis.__imsT07State = testState
-  vite = await createServer({
+  vite = await createTestViteServer({
     root: new URL('..', import.meta.url).pathname,
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },

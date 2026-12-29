@@ -41,7 +41,13 @@
     "build:no-source": "electron-vite build --mode no-source",
     "typecheck:remote-only": "tsc --noEmit -p tsconfig.remote-only.json",
     "test:pure-remote:package": "node scripts/verify-pure-remote-package.mjs",
-    "test:pure-remote:e2e": "node scripts/verify-pure-remote-e2e.mjs"
+    "test:pure-remote:e2e": "node scripts/verify-pure-remote-e2e.mjs",
+    "test:utility": "pnpm run test:local-process",
+    "test:desktop:remote-only": "pnpm run test:pure-remote:e2e",
+    "test:production-smoke": "node scripts/verify-production-smoke.mjs",
+    "test:release-artifacts": "node scripts/verify-release-artifacts.mjs",
+    "test:rollback-drills": "node --test tests/rollback-drills.test.mjs",
+    "test:variant-isolation": "pnpm run test:boundaries && pnpm run test:pure-remote:package"
   },
   "dependencies": {
     "@lostelk/nearest-color": "1.0.4",

@@ -5,7 +5,7 @@ import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import { createElement } from 'react'
 import { createUiTestRenderer } from './helpers/ui-render.mjs'
 import { fileURLToPath } from 'node:url'
@@ -53,7 +53,7 @@ before(async () => {
     exposed,
     fetchImage: async (url) => new Response(await readFile(fileURLToPath(url)))
   }
-  server = await createServer({
+  server = await createTestViteServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
@@ -87,38 +87,28 @@ before(async () => {
   renderUi = (await createUiTestRenderer(server)).render
   databaseModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   databaseModule.initializeDatabase()
-  const authModule = await server.ssrLoadModule('/src/main/auth.ts')
-  const authService = new authModule.AuthService(databaseModule.getDatabase())
-  authModule.registerAuthHandlers(authService)
-  const settingsModule = await server.ssrLoadModule('/src/main/settings/index.ts')
-  settingsModule.registerSettingsHandlers(new settingsModule.SettingsService(databaseModule.getDatabase(), authService))
-  // 默认免登录：只设置凭据、不开启登录，业务通道无需会话即可调用
-  const credentials = await handlers.get('auth:set-credentials')(testEvent, {
-    username: 'admin', password: 'goods-test-password', confirmPassword: 'goods-test-password'
-  })
-  assert.equal(credentials.ok, true)
-  assert.equal(credentials.value.settings.auth.loginEnabled, false)
-  assert.equal(credentials.value.auth.loginEnabled, false)
-  const goodsModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
-  const { DataSourceManager } = await server.ssrLoadModule('/src/main/data-source/manager.ts')
-  const { createAppMetadataDataSourcePersistence } = await server.ssrLoadModule('/src/main/data-source/store.ts')
-  const { registerDataSourceHandlers } = await server.ssrLoadModule('/src/main/data-source/ipc.ts')
-  // 与生产一致：只注入本地数据访问，远端后端保持未提供
-  const transferModule = (Object.assign({}, await server.ssrLoadModule('/src/main/goods-transfer.ts'), await server.ssrLoadModule('/tests/helpers/in-process-local.ts')))
-  const dataSourceManager = await DataSourceManager.create({
-    local: goodsModule.createLocalGoodsDataAccess(),
-    transfer: { local: transferModule.createLocalGoodsImportTransfer() },
-    persistence: createAppMetadataDataSourcePersistence(databaseModule.getDatabase())
-  })
-  goodsModule.registerGoodsHandlers(dataSourceManager)
-  registerDataSourceHandlers(dataSourceManager)
+  const { createLocalTestAssembly } = await import('./helpers/local-test-assembly.mjs')
+  const helperExports = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const localExportLoader = async (url) => {
     if (!url || !url.startsWith('ims-image://local/')) return null
     const fileName = url.slice('ims-image://local/'.length)
     const bytes = await readFile(join(directory, 'goods-images', fileName)).catch(() => null)
     return bytes ? { bytes, contentType: 'image/png' } : null
   }
-  transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: localExportLoader, importTemplate: transferModule.importTemplateWorkbook })
+  const assembly = await createLocalTestAssembly({
+    localService: databaseModule.getDefaultLocalService(),
+    load: (p) => server.ssrLoadModule(p),
+    loadImage: localExportLoader,
+    importTemplate: helperExports.importTemplateWorkbook
+  })
+  const authService = assembly.authService
+  // 默认免登录：只设置凭据、不开启登录，业务通道无需会话即可调用
+  const credentials = await handlers.get('auth:set-credentials')(testEvent, {
+    username: 'admin', password: 'test-password-12345', confirmPassword: 'test-password-12345'
+  })
+  assert.equal(credentials.ok, true)
+  assert.equal(credentials.value.settings.auth.loginEnabled, false)
+  assert.equal(credentials.value.auth.loginEnabled, false)
   await server.ssrLoadModule('/src/preload/index.ts')
   ;({ createColorDraft } = await server.ssrLoadModule('/apps/ui/src/components/goods-drafts.ts'))
   ;({ GoodsForm } = await server.ssrLoadModule('/apps/ui/src/components/GoodsForm.tsx'))
@@ -138,7 +128,7 @@ function call(channel, ...args) {
   return handlers.get(`goods:${channel}`)(testEvent, ...args)
 }
 
-const UI_PASSWORD = 'goods-test-password'
+const UI_PASSWORD = 'test-password-12345'
 
 /** 切换登录开关：关闭走密码确认；凭据已清除时按首次开启流程重建。 */
 async function setLoginEnabled(enabled) {

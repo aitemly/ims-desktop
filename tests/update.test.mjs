@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import { mergeChannelManifests } from '../scripts/merge-update-manifests.mjs'
 
 let createInitialUpdateState
@@ -13,7 +13,7 @@ let UpdateService
 let server
 
 test.before(async () => {
-  server = await createServer({
+  server = await createTestViteServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },

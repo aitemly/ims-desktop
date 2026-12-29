@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 
 const FUTURE = '2027-01-20T00:00:00.000Z'
 const NOW = Date.parse('2026-12-29T00:00:00Z')
@@ -21,7 +21,7 @@ const opened = []
 
 before(async () => {
   globalThis.__imsAppStorageTest = { userData: null }
-  vite = await createServer({
+  vite = await createTestViteServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },

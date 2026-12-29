@@ -49,8 +49,8 @@ async function handleCommand(msg) {
 
     if (cmd === 'boot') {
       if (!vite) {
-        const { createServer } = await import('vite')
-        vite = await createServer({
+        const { createTestViteServer } = await import('./test-server.mjs')
+        vite = await createTestViteServer({
           root: path.resolve(__dirname, '../..'),
           configFile: false,
           server: { middlewareMode: true, hmr: false, ws: false, watch: null },

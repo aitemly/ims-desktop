@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import { IMPORT_FIELDS, OUTCOME_UNKNOWN_MESSAGE } from '@ims/contracts'
 import { normalizeInvokeError } from '../src/preload/invoke-error.ts'
 import { createMockAdapterClient, createMockService } from '@ims/mock-service'
@@ -264,7 +264,7 @@ test('pure form DTO builder, draft validation and error mapping helpers work wit
 })
 
 test('desktop adapter factory maps all nine preload bridges without touching globals', async () => {
-  const vite = await createServer({
+  const vite = await createTestViteServer({
     configFile: false, server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] }, appType: 'custom'
   })

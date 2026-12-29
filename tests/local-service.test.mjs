@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import { createLocalService } from '@ims/local-service'
 import { registerSharedContract } from './helpers/remote-goods-contract.mjs'
 
@@ -44,7 +44,7 @@ test('host local adapter delegates to a single LocalService-owned DB connection 
   const userData = await mkdtemp(join(tmpdir(), 'ims-ls-host-'))
   dirsToClean.push(userData)
   globalThis.__imsLocalServiceHostTest = { dir: userData }
-  const vite = await createServer({
+  const vite = await createTestViteServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },

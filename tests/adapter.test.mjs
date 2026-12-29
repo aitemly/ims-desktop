@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import {
   LOCAL_SOURCE_CAPABILITIES,
   NO_SOURCE_CAPABILITIES,
@@ -26,7 +26,7 @@ let remoteHttpClientModule
 before(async () => {
   tempRoot = await mkdtemp(join(tmpdir(), 'ims-t05-adapter-'))
   globalThis.__imsAdapterTest = { fetch: async () => { throw new Error('unexpected fetch') }, userData: tempRoot }
-  vite = await createServer({
+  vite = await createTestViteServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },

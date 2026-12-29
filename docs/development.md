@@ -118,3 +118,12 @@ pnpm run test:pure-remote:e2e
 - 纯远端/无源/双源构建仅验证入口与边界，`out/` 每次构建会覆盖；开发或跑标准 Electron 测试前执行一次 `pnpm run build` 恢复标准产物。
 - 自动化测试在未签名临时打包 `.app` 上通过环境变量 `IMS_REMOTE_SESSION_PERSISTENCE=memory` 显式使用产品既有的“仅内存会话”降级策略，避免 macOS Keychain 对临时签名应用弹出同步授权框阻塞主进程。生产默认（不设置该变量）仍使用 `safeStorage` 钥匙串加密持久化。
 - 纯本地数据库单测夹具集中在 `tests/helpers/in-process-local.ts`（生产代码与边界检查禁止引用）；`src/main` 中不再有任何同进程业务库单例。
+
+## 测试公共工厂与生产入口冒烟（Task 10）
+
+- `tests/helpers/test-server.mjs` 的 `createTestViteServer(overrides?)`：公共 Vite SSR 测试服务器工厂（统一关闭 HMR/WS/watch、固定根目录与 `appType: 'custom'`，合并各测试覆盖项），已有 19 个单元测试文件从手写 `createServer` 样板迁入。
+- `tests/helpers/local-test-assembly.mjs` 的 `createLocalTestAssembly(options)`：公共本地测试装配工厂，接收一个 `LocalService` 实例与 `load` 函数，通过真实模块一次性创建并注册 Auth/Settings/Goods/DataSource/Transfer Handler（支持 `registerIpcHandlers: false` 纯后端模式与显式 `inspectorFactory`/`loadImage`/`importTemplate`）。`tests/goods.test.mjs` 的主装配已迁入该工厂。
+- 纯本地实例夹具在 `tests/helpers/in-process-local.ts`（仅供纯本地单测）；真实 `ims-service` 临时库启停与 HTTP 助手在 `tests/helpers/real-ims-service.mjs`；CDP/隔离家目录驱动在 `scripts/lib/cdp-e2e-helpers.mjs`。
+- **产品实际入口桌面冒烟**：`pnpm run test:production-smoke`（脚本 `scripts/verify-production-smoke.mjs`）对 standard / remote-only / dual-source / no-source 四个变体分别构建，随后直接以 `out/main/index.js` 真实入口启动 Electron（走 `runDesktopApplication` 与各生产装配工厂，**零手工注册 Handler**），通过真实窗口 Preload Bridge 验证全部关键 IPC 通道无 `No handler registered`、本地 CRUD/导出与重启持久化、纯远端无本地子进程、无源 `active: null` 门禁均符合预期，结束后自动恢复标准 `out/` 构建。
+- **回退演练**：`pnpm run test:rollback-drills`（同时包含在 `pnpm test` 中，`tests/rollback-drills.test.mjs`）覆盖：配置首次迁移写入失败回滚原库哈希不变与重试恢复、`password_version` 保留、配置分离后改密码重启不复活旧业务库密码、全连接关闭后的整目录离线备份兼容恢复（不混用半套快照）、超版本业务 schema 拒绝降级写库。另有子进程异常演练见 `test:local-process`（或别名 `test:utility`）。
+- 计划建议命令别名：`pnpm run test:utility` → `test:local-process`；`pnpm run test:desktop:remote-only` → `test:pure-remote:e2e`。打包产物验证命令：`pnpm run test:release-artifacts`。

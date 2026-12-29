@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -25,7 +25,7 @@ function deferred() {
 }
 
 before(async () => {
-  vite = await createServer({
+  vite = await createTestViteServer({
     root: resolve(fileURLToPath(new URL('..', import.meta.url))),
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
