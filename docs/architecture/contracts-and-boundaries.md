@@ -70,6 +70,22 @@ pnpm run build:contracts   # tsc -p packages/contracts/tsconfig.build.json（.ts
 
 - `scripts/lib/boundary-check.mjs` 新增两个显式目录边界：`migration-coordinator`（`src/main/migration/service.ts`）与 `transfer-orchestrator`（`src/main/goods-transfer.ts`）。
   - 迁移协调器只依赖 `LocalMigrationStagingPort` 受限数据接口与远端 HTTP 请求器获取器，禁止导入 Electron、`node:fs`/`node:fs/promises`/`node:path`/`node:sqlite`、本地数据库或本地业务读写实现，禁止调用兼容全局 `getDatabase()`。
-  - 导入导出编排只做窗口/来源/generation/有效期令牌管理、文件选择、20 MB 受限读取、Excel/PDF 生成与 Chromium PDF 打印、文件保存对话框；解析、归档限制、图片检查调度、业务校验与事务确认全部通过 `DataSourceManager` 路由到对应数据源实现（本地由 `LocalService.createImportTransfer` 承载）。禁止导入 `database`/`goods`/`goods-images`/`goods-import` 或调用 `getDatabase()`。
+  - 导入导出编排只做窗口/来源/generation/有效期令牌管理、文件选择、20 MB 受限读取、Excel/PDF 生成与 Chromium PDF 打印、文件保存对话框；解析、归档限制、图片检查调度、业务校验与事务确认全部通过 `DataSourceManager` 路由到对应数据源实现（Task 08 起本地由子进程内 `LocalService` 承载，宿主经 `createRpcLocalImportTransfer` RPC 调用）。禁止导入 `database`/`goods`/`goods-images`/`goods-import` 或调用 `getDatabase()`。
   - 导出函数 `prepareExportDocument` 强制要求显式传入 `goods`（活动源快照）与 `loadImage`（图片读取器），删除默认读取本地目录的路径。
 - 面向进程外的纯数据接口（Task 08 Utility Process RPC 直接复用）：本地迁移端口所有方法与图片读取 `readImageData({ fileName })` 的入参和返回值均为可 `structuredClone` 的数据；带图 Excel 导入在进程外场景走“`inspectImportWorkbookPictures(bytes)` 返回图片字节与定位键 → 宿主/解码端解码取色 → `buildImportPreview({ buffer, current, inspections })` 回传纯数据检查结果”的两阶段纯数据流程，跨进程不传递函数、数据库句柄、窗口或任意文件路径。
+
+
+### 本地服务 Utility Process 边界（Task 08）
+
+- **子进程入口与构建**：`electron.vite.config.ts` 的 main `rollupOptions.input` 配置多入口，单独构建 `src/main/local-process/child-entry.ts` → `out/main/local-service-child.js`（CJS，共享 chunk 在 `out/main/chunks/`，`@ims/local-service` 内联进该产物；`exceljs` 等纯 Node 依赖由 electron-builder 随 ASAR 一起打包）。`utilityProcess.fork` 默认入口路径经多候选解析定位到应用 `out/main` 同级（生产 `__dirname` 优先），可信 `dataDir` 由宿主 Electron 主进程在 `init` 消息中传入。
+- **纯 Node 协议与服务端（`@ims/local-service` 内）**：
+  - `rpc-protocol.ts`：协议版本 `LOCAL_RPC_PROTOCOL_VERSION = 1`、显式操作白名单 `LOCAL_RPC_OPERATIONS`（每个操作声明 `kind: 'read' | 'write' | 'meta'`、超时、`maxRequestBytes`、`maxResponseBytes`）、`v8.serialize` 分块编码（>1 MiB 内联阈值切为 2 MiB 块）与带总数/总字节/下标去重/TTL 限制的 `RpcPayloadAssembler`。
+  - `rpc-server.ts`：纯 Node 服务端 `createLocalRpcServer({ postMessage, serviceFactory, onExit, ... })`，不依赖 Electron 或 `process.parentPort`（入口 wrapper 注入传输函数）。只接受 `instanceId` 匹配的请求和显式白名单 `op`；持有子进程内 `LocalService` 实例、读取取消 `AbortController` 表、在途写集合、有界导入 `scanCache`（2 个）与预览 `previewCache`（4 个，15 分钟 TTL）。`shutdown` 流程：停止接单 → 取消在途读 → `Promise.allSettled` 排空写 → 关闭本地库并清撤销栈 → 回 `shutdown-ack` 后退出。父进程断开（`process.on('disconnect')`）亦取消读、限时排空写并关库退出，杜绝主进程崩溃后的孤儿写库进程。
+- **纯 Node 宿主客户端与监督器**：`src/main/local-process/rpc-client.ts`（边界区 `local-process-rpc-client`，禁止导入 Electron、本地数据库或同进程兜底模块）只依赖注入的 `LocalProcessTransport` 接口与 `dataDir`（宿主适配在 `electron-transport.ts` 用 `utilityProcess.fork` 实现，持续消费子进程 stdout/stderr 管道防堵并在进程退出时清理句柄）。状态机：`not-started | starting | ready | stopping | stopped | crashed | failed` 与独立原因 `reason`（`start-failed`、`crashed`、`protocol-incompatible`、`recovery-failed`、`crash-loop` 等区分上报）。
+- **生产装配映射**（`src/main/local-process/runtime.ts` 与 `bootstrap.ts`）：
+  - `goods` 后端 → RPC `goods.*`（读操作传 `context.signal` 由客户端按 `requestId` 发 `cancel` 帧，不传 `AbortSignal` 本身；写操作不传 signal）。
+  - 本地 Excel 导入 → `import.scan`（子进程归档/结构校验并缓存 Excel 字节）→ 宿主注入的 Chromium 解码器解码缩略图/主色 → `import.buildPreview`（子进程把完整 `inputs` 留在预览缓存，只回传 `previewHandle`、baseline 与预览行）→ `import.confirm { previewHandle, baseline }`（仅句柄与基线跨进程确认）。
+  - 本地图片与导出图片读取 → RPC `image.read`；首次迁移本地端口 → `LocalMigrationStagingPort` RPC 代理（所有入参/返回纯数据，协调器 `await` 异步端口）。
+  - 崩溃与恢复：进程断开时立即清空待处理读、把已发出的在途写按 `OUTCOME_UNKNOWN` 拒绝，清空当前实例预览/传输缓存并广播状态；只有收到旧子进程 `'exit'` 事件确认进程已终止后才拉起新子进程（生命周期串行链保证任意时刻只有一个写者实例），重启后执行 `control.health { verifyDatabase: true }`（`PRAGMA quick_check` + 重开业务库）核对业务状态。原实例撤销栈随进程消亡，新实例撤销为空。`DataSourceManager.notifyStateChanged()` 触发窗口数据源推送，本地工作区在不改变 `generation`、不重挂载组件的前提下后台重查列表（保留未提交表单草稿）；活动为远端时本地进程失败不影响远端读取。
+  - 停机与更新：`MainServicesComposition.closeBusinessDatabase()` / `closeAll()` 均为可等待的 Promise；`UpdateService.beforeInstall` 支持 `async` 并 `await` 子进程 `stop()`，停机失败时阻止 `quitAndInstall`、自动恢复本地子进程供当前仍运行的应用继续使用。生产 `index.ts` 的 `before-quit` 使用 `shutdownStarted`/`shutdownFinished` 双标志拦截重复退出，等待 `closeAll()` 完成后再次 `app.quit()`。
+  - 生产主进程**没有任何**打开业务库或本地失败时回退同进程读写路径；`enableLocalService: false`（纯远端）完全不启动本地子进程。

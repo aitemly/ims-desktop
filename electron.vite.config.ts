@@ -28,7 +28,15 @@ const contentSecurityPolicy: Plugin = {
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ['@ims/contracts', '@ims/local-service'] })]
+    plugins: [externalizeDepsPlugin({ exclude: ['@ims/contracts', '@ims/local-service'] })],
+    build: {
+      rollupOptions: {
+        input: {
+          index: 'src/main/index.ts',
+          'local-service-child': 'src/main/local-process/child-entry.ts'
+        }
+      }
+    }
   },
   preload: {
     plugins: [externalizeDepsPlugin({ exclude: ['@ims/contracts', '@ims/local-service'] })]

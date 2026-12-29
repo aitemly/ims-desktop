@@ -69,17 +69,30 @@ async function startApplication(): Promise<void> {
 
   composition.appStorage.database.prepare('SELECT 1').get()
 
-  app.on('before-quit', () => {
-    try {
-      composition.updateService.dispose()
-    } catch (error) {
-      console.error('Failed to dispose update service:', error)
-    }
-    try {
-      composition.closeAll()
-    } catch (error) {
-      console.error('Failed to close databases:', error)
-    }
+  // 普通退出与更新安装共用可等待的关停路径：先阻止默认退出，停机完成后重新 app.quit()
+  // shutdownStarted/shutdownFinished 分离保证重复 before-quit 不会绕过在途停机而直接退出并遗留子进程。
+  let shutdownStarted = false
+  let shutdownFinished = false
+  app.on('before-quit', (event) => {
+    if (shutdownFinished) return
+    event.preventDefault()
+    if (shutdownStarted) return
+    shutdownStarted = true
+    void (async () => {
+      try {
+        composition.updateService.dispose()
+      } catch (error) {
+        console.error('Failed to dispose update service:', error)
+      }
+      try {
+        await composition.closeAll()
+      } catch (error) {
+        console.error('Failed to close local service cleanly on quit:', error)
+      } finally {
+        shutdownFinished = true
+        app.quit()
+      }
+    })()
   })
 
   createWindow()

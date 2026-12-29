@@ -81,6 +81,11 @@ pnpm run test:ui:isolated # 在只有 contracts/mock-service/ui 三包的隔离�
 
 内部验证环境变量：`IMS_ENABLE_REMOTE_DATA=1` 使 `src/main/index.ts` 装配内部远端业务后端（默认未设置时正式生产行为不变，远端仍不可切换）；`IMS_LOCAL_SERVICE=disabled` 为纯远端装配（不注入本地后端）。两者仅供内部构建与验收使用。
 
+本地服务子进程相关新增验证命令（均在隔离临时目录运行，不读取真实业务数据）：
+- `pnpm run test:local-process`：构建后使用真实 Electron `utilityProcess` 子进程运行 11 个端到端场景（握手与懒开库、并发读写与 UI 响应、按 requestId 取消读、写超时 OUTCOME_UNKNOWN 与切换屏障、分块大图导入与 `previewHandle`、崩溃丢弃预览缓存、写入中崩溃单写者恢复/撤销清空/UI 草稿保留与重查、窗口重开、停机排空与重复停机幂等、`beforeInstall` 阻止与恢复、停机超时强杀恢复与纯远端零子进程停机）。
+- `pnpm run test:local-service:asar`：执行 `electron-builder --dir` 打包并直接启动 `.app` 二进制（通过 `HOME`/`CFFIXED_USER_HOME` 指向临时家目录隔离用户数据，并断言真实默认库 mtime 不变），用 CDP 验证 ASAR 内子进程模块/chunk/`exceljs`/`node:sqlite` 解析、图片与业务读写、子进程崩溃恢复、优雅退出回收无僵尸与业务库重开、主进程被 SIGKILL 后子进程 disconnect 自清理。
+- `pnpm run bench:local-process`：同 Task 01 基准数据集与采样口径测量生产 Utility Process 链路性能（含主进程+子进程总 RSS）。
+
 `test:app-storage` 构建后通过独立 Electron 子进程验证应用存储与本地业务库分离（纯远端装配零业务文件创建、旧库锁迁移、业务库损坏后应用锁与设置/远端配置仍可用、迁移后应用库丢失保持锁定不回退）。
 
 `test:ui` 构建后使用 Electron 隔离窗口验证分页、滚动加载、拖动多选、当前页全选、右键批量删除与撤销、不同窗口尺寸、字段选择、导出预览、取消保存、Excel/PDF 文件生成及导入校验和确认。测试使用临时数据库，截图、生成文件和结果保存在命令输出的临时目录中。

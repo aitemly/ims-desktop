@@ -24,7 +24,7 @@ import { DataSourceError } from './errors'
 /** 活动数据源的导入能力；未实现导入的数据源绝不回退到本地导入 */
 export interface GoodsImportTransfer {
   previewImport(bytes: Uint8Array): Promise<GoodsImportParseResult>
-  confirmImport(inputs: readonly GoodsInput[], baseline: string): Promise<ImportResult>
+  confirmImport(inputs: readonly GoodsInput[], baseline: string, previewHandle?: string): Promise<ImportResult>
 }
 
 function isThenable<T>(value: MaybePromise<T>): value is Promise<T> {
@@ -314,8 +314,13 @@ export class DataSourceManager implements GoodsDataDispatcher {
     return this.read((_access, context) => this.resolveImportTransfer(context.source).previewImport(bytes))
   }
 
-  confirmImport(inputs: readonly GoodsInput[], baseline: string) {
-    return this.write((_access, context) => this.resolveImportTransfer(context.source).confirmImport(inputs, baseline))
+  confirmImport(inputs: readonly GoodsInput[], baseline: string, previewHandle?: string) {
+    return this.write((_access, context) => this.resolveImportTransfer(context.source).confirmImport(inputs, baseline, previewHandle))
+  }
+
+  /** 外部状态变化（如本地服务进程恢复）时向订阅窗口重新广播当前数据源快照（不改变 active 或 generation） */
+  notifyStateChanged(): void {
+    this.publish()
   }
 
   private read<T>(run: (access: GoodsDataAccess, context: DataAccessContext) => MaybePromise<T>): MaybePromise<T> {

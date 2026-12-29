@@ -32,7 +32,10 @@
     "test:adapter:desktop": "pnpm run build && node scripts/test-internal-remote-desktop.mjs",
     "test:local-service": "node --test packages/local-service/test/*.test.mjs",
     "dev:local-service": "node packages/local-service/src/cli.ts",
-    "test:local-service:isolated": "node scripts/verify-isolated-local-service.mjs"
+    "test:local-service:isolated": "node scripts/verify-isolated-local-service.mjs",
+    "test:local-process": "pnpm run build && electron tests/local-service-process.electron.cjs",
+    "test:local-service:asar": "node scripts/verify-asar-local-service.mjs",
+    "bench:local-process": "pnpm run build && electron scripts/benchmark-local-process.cjs"
   },
   "dependencies": {
     "@lostelk/nearest-color": "1.0.4",

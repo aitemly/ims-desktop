@@ -1,6 +1,6 @@
 // Task 04 Electron boot acceptance: real BrowserWindow + real Preload IPC + production bootstrapMainServices.
 // Parent spawns isolated child Electron processes so each scenario gets a clean module/handler state.
-const { app, BrowserWindow, ipcMain, net, protocol, nativeImage, dialog, shell, safeStorage } = require('electron')
+const { app, BrowserWindow, ipcMain, net, protocol, nativeImage, dialog, shell, safeStorage, utilityProcess } = require('electron')
 const assert = require('node:assert/strict')
 const { spawnSync } = require('node:child_process')
 const { createHash, randomFillSync } = require('node:crypto')
@@ -87,7 +87,7 @@ async function runChild(scenario, userData) {
   await app.whenReady()
 
   const { EventEmitter } = require('node:events')
-  globalThis.__imsT04Electron = { app, BrowserWindow, ipcMain, net, protocol, nativeImage, dialog, shell, safeStorage }
+  globalThis.__imsT04Electron = { app, BrowserWindow, ipcMain, net, protocol, nativeImage, dialog, shell, safeStorage, utilityProcess }
   const { createServer } = await import('vite')
   const vite = await createServer({
     root: repoRoot, configFile: false,
@@ -99,7 +99,7 @@ async function runChild(scenario, userData) {
       resolveId(id) { return id === 'electron' ? '\0t04-real-electron' : null },
       load(id) {
         if (id !== '\0t04-real-electron') return null
-        return 'export const { app, BrowserWindow, ipcMain, net, protocol, nativeImage, dialog, shell, safeStorage } = globalThis.__imsT04Electron'
+        return 'export const { app, BrowserWindow, ipcMain, net, protocol, nativeImage, dialog, shell, safeStorage, utilityProcess } = globalThis.__imsT04Electron'
       }
     }]
   })
@@ -152,9 +152,10 @@ async function runChild(scenario, userData) {
         assert.equal(isBusinessDatabaseOpen(), false, 'business DB connection never opened')
       } finally {
         window.destroy()
-        comp.closeAll()
+        await comp.closeAll()
       }
 
+      assert.equal(comp.localServiceProcess, null, 'pure remote assembly never spawns local utility process')
       assert.equal(fs.existsSync(path.join(userData, 'ims-app.db')), true)
       assert.equal(fs.existsSync(path.join(userData, 'ims-local.db')), false, 'ims-local.db must NOT exist')
       assert.equal(fs.existsSync(path.join(userData, 'goods-images')), false, 'goods-images must NOT exist')
@@ -187,7 +188,7 @@ async function runChild(scenario, userData) {
       assert.equal(row.username, 'keeper')
       assert.equal(row.password_version, 3)
       assert.equal(isBusinessDatabaseOpen(), false, 'legacy business DB opened read-only only by compat reader and never left open')
-      comp.closeAll()
+      await comp.closeAll()
 
       // 确认业务行还在 ims-local.db 中且 ims-local.db 未被修改业务
       const legacyCheck = new DatabaseSync(legacyPath, { readOnly: true })
@@ -237,9 +238,13 @@ async function runChild(scenario, userData) {
         const configured = await window.webContents.executeJavaScript(`window.remoteApi.configure({ serviceUrl: 'http://127.0.0.1:55433', username: 'keeper-remote' })`)
         assert.equal(configured.ok, true, JSON.stringify(configured))
         assert.equal(isBusinessDatabaseOpen(), false, 'ims-local.db connection never opened even when local-enabled app runs settings/remote')
+        assert.ok(comp.localServiceProcess, 'local-enabled assembly exposes supervised utility process client')
+        const childStat = await comp.localServiceProcess.request('control.status')
+        assert.equal(childStat.businessDatabaseOpen, false, 'child process never opened business DB during settings/remote-only session')
+        assert.equal(comp.localServiceProcess.getStatus().pid !== process.pid, true)
       } finally {
         window.destroy()
-        comp.closeAll()
+        await comp.closeAll()
       }
       assert.equal(sha256Path(legacyPath), corruptedHash, 'corrupted ims-local.db bytes unchanged by all settings/remote operations')
       summary = 'corrupted ims-local.db ignored; app lock (ims-app.db) + settings + remote config work via real UI/IPC'
@@ -280,7 +285,7 @@ async function runChild(scenario, userData) {
         assert.equal(await window.webContents.executeJavaScript(`window.settingsApi.get().then(r => r.error.code)`), 'UNAUTHENTICATED')
       } finally {
         window.destroy()
-        comp.closeAll()
+        await comp.closeAll()
       }
       assert.equal(fs.existsSync(path.join(userData, 'ims-app.db')), false, 'ims-app.db not recreated from legacy while completion marker present')
       assert.equal(sha256Path(legacyPath), legacyHash, 'legacy bait DB untouched')

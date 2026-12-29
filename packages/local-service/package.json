@@ -39,6 +39,14 @@
     "./import-excel": {
       "types": "./src/import-excel.ts",
       "default": "./src/import-excel.ts"
+    },
+    "./rpc-protocol": {
+      "types": "./src/rpc-protocol.ts",
+      "default": "./src/rpc-protocol.ts"
+    },
+    "./rpc-server": {
+      "types": "./src/rpc-server.ts",
+      "default": "./src/rpc-server.ts"
     }
   },
   "bin": {

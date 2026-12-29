@@ -13,6 +13,7 @@ export const DESKTOP_BRIDGE_ADAPTER_FILE = 'src/renderer/src/desktop-adapter.ts'
 export function boundaryForPath(relPath) {
   const normalized = relPath.replaceAll(path.sep, '/')
   if (normalized.startsWith('packages/contracts/src/')) return 'contracts'
+  if (normalized === 'src/main/local-process/rpc-client.ts') return 'local-process-rpc-client'
   if (normalized === 'src/main/migration/service.ts') return 'migration-coordinator'
   if (normalized === 'src/main/goods-transfer.ts') return 'transfer-orchestrator'
   if (normalized.startsWith('src/main/app-storage/')) return 'app-storage'
@@ -266,6 +267,10 @@ export function checkAnalyzedFiles(analyses) {
         } else if (spec.startsWith('@ims/adapter-remote') || (resolveRelative(relPath, spec)?.startsWith('packages/adapter-remote'))) {
           fail(item.kind, `local-service 禁止${tag}远端适配器：${spec}`, item.line)
         }
+      } else if (boundary === 'local-process-rpc-client') {
+        const resolved = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
+        if (isElectronImport(spec)) fail(item.kind, `本地 RPC 客户端核心只依赖传输接口，禁止导入 Electron：${spec}`, item.line)
+        else if (resolved === 'src/main/database' || resolved === 'src/main/local-service-host' || resolved === 'src/main/goods') fail(item.kind, `本地 RPC 客户端禁止依赖主进程同进程数据库兜底：${spec}`, item.line)
       } else if (boundary === 'migration-coordinator') {
         const resolved = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
         const localTargets = new Set(['src/main/database', 'src/main/goods', 'src/main/goods-images', 'src/main/goods-import'])

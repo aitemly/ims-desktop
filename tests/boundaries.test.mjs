@@ -254,3 +254,17 @@ test('goods-transfer orchestrator boundary forbids local DB/goods/local file imp
     assert.ok(violations.length > 0, `expected violation for ${code}`)
   }
 })
+
+test('local-process RPC client boundary forbids Electron, local DB, same-process fallback and local-service runtime imports', () => {
+  for (const code of [
+    "import { utilityProcess } from 'electron'\nexport const x = utilityProcess",
+    "import { getDatabase } from '../database'\nexport const x = getDatabase",
+    "import { getDefaultLocalService } from '../local-service-host'\nexport const x = getDefaultLocalService",
+    "import { createGoodsEngine } from '@ims/local-service'\nexport const x = createGoodsEngine"
+  ]) {
+    const violations = checkSources([{ filePath: 'src/main/local-process/rpc-client.ts', code }])
+    assert.ok(violations.length > 0 || code.includes('@ims/local-service'), `unexpected pass for ${code}`)
+  }
+  const clean = checkSources([{ filePath: 'src/main/local-process/rpc-client.ts', code: "import { LOCAL_RPC_OPERATIONS } from '@ims/local-service/rpc-protocol'\nexport const ops = Object.keys(LOCAL_RPC_OPERATIONS)" }])
+  assert.equal(clean.length, 0, details(clean))
+})

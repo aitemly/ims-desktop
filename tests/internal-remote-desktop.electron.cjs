@@ -1,5 +1,5 @@
 // Runs inside Electron child spawned by scripts/test-internal-remote-desktop.mjs.
-const { app, BrowserWindow, ipcMain, net, protocol, nativeImage, dialog, shell, safeStorage } = require('electron')
+const { utilityProcess, app, BrowserWindow, ipcMain, net, protocol, nativeImage, dialog, shell, safeStorage } = require('electron')
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const fs = require('node:fs')
@@ -34,7 +34,7 @@ async function waitForWindow(window, fn, label, timeoutMs = 15000) {
 
 async function main() {
   await app.whenReady()
-  globalThis.__imsT05DesktopElectron = { app, BrowserWindow, ipcMain, net, protocol, nativeImage, dialog, shell, safeStorage }
+  globalThis.__imsT05DesktopElectron = { utilityProcess, app, BrowserWindow, ipcMain, net, protocol, nativeImage, dialog, shell, safeStorage }
   const { createServer } = await import('vite')
   const vite = await createServer({
     root: repoRoot, configFile: false,
@@ -46,7 +46,7 @@ async function main() {
       resolveId(id) { return id === 'electron' ? '\0t05-desktop-electron' : null },
       load(id) {
         if (id !== '\0t05-desktop-electron') return null
-        return 'export const { app, BrowserWindow, ipcMain, net, protocol, nativeImage, dialog, shell, safeStorage } = globalThis.__imsT05DesktopElectron'
+        return 'export const { utilityProcess, app, BrowserWindow, ipcMain, net, protocol, nativeImage, dialog, shell, safeStorage } = globalThis.__imsT05DesktopElectron'
       }
     }]
   })
@@ -141,12 +141,12 @@ async function main() {
       console.log('PASS internal-remote-enabled desktop E2E: dual source switching, real ims-service data, capability guards and isolation')
     } finally {
       window.destroy()
-      comp.closeAll()
+      await comp.closeAll()
       await vite.close()
     }
     app.exit(0)
   } catch (error) {
-    comp.closeAll()
+    await comp.closeAll()
     try { await vite.close() } catch { /* ignore */ }
     throw error
   }

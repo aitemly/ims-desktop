@@ -23,3 +23,17 @@ export type {
   GoodsImportParseResult
 } from './import-excel.ts'
 export type { SnapshotManifest } from './migration/snapshot.ts'
+export {
+  LOCAL_RPC_PROTOCOL_VERSION,
+  RPC_INLINE_MAX_BYTES,
+  RPC_CHUNK_BYTES,
+  LOCAL_RPC_OPERATIONS,
+  isLocalRpcOperation,
+  isValidRpcRequestId,
+  encodeRpcPayload,
+  RpcPayloadAssembler,
+  RpcProtocolError
+} from './rpc-protocol.ts'
+export type { LocalRpcKind, LocalRpcOperationSpec, LocalRpcOperationName, RpcErrorPayload, RpcRequestContext } from './rpc-protocol.ts'
+export { createLocalRpcServer } from './rpc-server.ts'
+export type { LocalRpcServerOptions } from './rpc-server.ts'

@@ -96,6 +96,18 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
     setQuery((current) => ({ ...current, page: current.viewMode === 'grid' ? 1 : current.page, revision: current.revision + 1 }))
   }, [])
 
+  // 本地服务子进程崩溃恢复或外部数据源通知时后台重查列表；不递增 generation、不重挂载，未提交表单草稿保留。
+  const lastDataSourcePushRef = useRef<{ generation: number; active: string | null; transitioning: boolean } | null>(null)
+  useEffect(() => {
+    if (!dataSourceState) return
+    const prev = lastDataSourcePushRef.current
+    lastDataSourcePushRef.current = { generation: dataSourceState.generation, active: dataSourceState.active, transitioning: dataSourceState.transitioning }
+    if (!prev || dataSourceState.active !== 'local' || dataSourceState.transitioning) return
+    if (prev.generation === dataSourceState.generation && prev.active === 'local' && !prev.transitioning) {
+      reload()
+    }
+  }, [dataSourceState, reload])
+
   // 编辑后：默认排序（更新时间倒序）会把货品移到最前，回第 1 页能看到结果；
   // 显式排序时留在当前页，不丢失浏览位置
   function pageAfterEdit(current: CatalogQuery): number {

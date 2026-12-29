@@ -37,7 +37,7 @@ export interface UpdateServiceOptions {
   isPackaged: boolean
   getAutoCheck: () => boolean
   openExternal: (url: string) => Promise<unknown>
-  beforeInstall?: () => void
+  beforeInstall?: () => void | Promise<void>
   /** 仅允许 loopback 地址；用于本地端到端验证 */
   feedUrlOverride?: string | null
   autoCheckDelayMs?: number
@@ -177,13 +177,13 @@ export class UpdateService {
     }
   }
 
-  install(): ApiResult<null> {
+  async install(): Promise<ApiResult<null>> {
     if (this.state.status !== 'downloaded' || this.installing) {
       return this.failure('请等待更新包下载完成后再重启安装。')
     }
     this.installing = true
     try {
-      this.options.beforeInstall?.()
+      await this.options.beforeInstall?.()
       this.options.updater.quitAndInstall(false, true)
       return { ok: true, value: null }
     } catch (error) {

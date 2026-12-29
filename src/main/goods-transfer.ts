@@ -24,7 +24,7 @@ export type ExportImageLoader = (url: string) => Promise<ExportImageData | null>
 
 type Snapshot = { owner: number; expires: number; generation: number; source: DataSource } & (
   | { kind: 'export'; document: ExportDocument; html: string }
-  | { kind: 'import'; inputs: GoodsInput[]; baseline: string }
+  | { kind: 'import'; inputs: GoodsInput[]; baseline: string; previewHandle?: string }
 )
 const snapshots = new Map<string, Snapshot>()
 const pendingImports = new Set<string>()
@@ -275,7 +275,7 @@ export function registerGoodsTransferHandlers(options: GoodsTransferHandlerOptio
     if (after.generation !== state.generation || after.active !== state.active) {
       throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新生成导入预览')
     }
-    const token = parsed.preview.issues.length === 0 ? remember(event.sender.id, after.generation, after.active, { kind: 'import', inputs: parsed.inputs, baseline: parsed.baseline }) : null
+    const token = parsed.preview.issues.length === 0 ? remember(event.sender.id, after.generation, after.active, { kind: 'import', inputs: parsed.previewHandle ? [] : parsed.inputs, baseline: parsed.baseline, ...(parsed.previewHandle ? { previewHandle: parsed.previewHandle } : {}) }) : null
     return { ...parsed.preview, fileName: basename(filePath), token }
   }))
 
@@ -285,7 +285,7 @@ export function registerGoodsTransferHandlers(options: GoodsTransferHandlerOptio
     if (snapshot.kind !== 'import' || pendingImports.has(token)) throw new Error('该批次正在导入或已完成，请重新预览')
     pendingImports.add(token)
     try {
-      const imported = await manager.confirmImport(snapshot.inputs, snapshot.baseline)
+      const imported = await manager.confirmImport(snapshot.previewHandle ? [] : snapshot.inputs, snapshot.baseline, snapshot.previewHandle)
       snapshots.delete(token)
       return imported
     } finally { pendingImports.delete(token) }

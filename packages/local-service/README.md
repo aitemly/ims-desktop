@@ -66,3 +66,10 @@ node packages/local-service/src/cli.ts stats --data-dir /tmp/ims-ls-demo
 - 首次迁移：`service.migration` 实现 `LocalMigrationStagingPort`：
   - `captureMigrationSnapshot(sourceInstanceId)` 在实例写互斥队列内完成一次性一致业务数据捕获和图片暂存（与本地导入及其他本地写入串行，不与正在异步暂存图片的单条写入交错），返回 `{ snapshotId, manifest }`；后续分片上传只通过 `readMigrationStagedFile`（带文件名白名单、SHA-256 与大小核验）读取暂存文件，不占用业务写锁。
   - `getMigrationStats` / `getSourceInstanceId` / `loadMigrationPointer` / `saveMigrationPointer` / `loadMigrationManifest` / `hasMigrationSnapshotFiles` / `readMigrationProgress` / `writeMigrationProgress` / `discardMigrationSnapshot` 封装全部业务库元数据 SQL 与暂存目录读写（来源实例 ID 与迁移指针沿用 `app_metadata` 中 `migration_source_instance_id` / `first_migration_pointer` 键）。`snapshotId` 强制白名单 UUID 校验，内部暂存根目录为 `<dataDir>/migration-staging`，绝不接受外部传入路径。
+
+## RPC 协议与服务端模块（Task 08）
+
+包内新增两个纯 Node 模块（子路径导出 `./rpc-protocol` 与 `./rpc-server`），不包含任何 Electron 依赖：
+
+- `@ims/local-service/rpc-protocol`：协议版本常量、`LOCAL_RPC_OPERATIONS` 白名单与每操作超时/大小上限、`encodeRpcPayload`（大于 1 MiB 用 `node:v8` 序列化切为 2 MiB 字节块）和 `RpcPayloadAssembler` 重组器。跨进程载荷只传结构化数据，不支持传函数、`AbortSignal`、SQL 或任意路径执行指令。
+- `@ims/local-service/rpc-server`：`createLocalRpcServer(options)` 在子进程内驱动一个 `LocalService` 实例，通过注入的 `postMessage` 收发消息。支持握手 `hello`/`init`/`init-ack`、按 `requestId` 的 `cancel`（仅作用于读）、`import.*` 预览句柄缓存、`image.read`、`migration.*` 端口、`control.health`/`control.status`/`control.closeDatabase` 以及优雅 `shutdown`（排空写、关库、ACK 后退出）和 `handleParentDisconnect()` 自清理。

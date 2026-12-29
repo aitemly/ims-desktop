@@ -26,6 +26,8 @@ export interface GoodsImportParseResult {
   inputs: GoodsInput[]
   baseline: string
   preview: Omit<ImportPreview, 'token' | 'fileName'>
+  /** 跨进程预览句柄：预览 inputs 留在服务侧，确认时只传句柄与 baseline */
+  previewHandle?: string
 }
 
 export class ImportImageDecoderUnavailableError extends Error {
@@ -67,6 +69,7 @@ interface ImportWorkbookStructure {
   sheet: ExcelJS.Worksheet
   headers: Map<string, number>
   issues: ImportIssue[]
+  pictureColumns: Map<string, number>
   pictures: Map<string, { image: Extract<GoodsImageChange, { kind: 'replace' }>; inspection?: ImportImageInspection }>
 }
 
@@ -92,6 +95,7 @@ async function loadWorkbookStructure(
     if (!headers.has(label)) throw new Error(`缺少必填列：${label}，请下载导入模板`)
   }
   const issues: ImportIssue[] = []
+  const pictureColumns = new Map<string, number>()
   const pictures = new Map<string, { image: Extract<GoodsImageChange, { kind: 'replace' }>; inspection?: ImportImageInspection }>()
   const inspections = new Map<number, { image: Extract<GoodsImageChange, { kind: 'replace' }>; inspection?: ImportImageInspection }>()
   let imageBytes = 0
@@ -119,23 +123,29 @@ async function loadWorkbookStructure(
           inspections.set(id, loaded)
         }
         pictures.set(key, loaded)
+        pictureColumns.set(key, column)
       } catch (error) {
         issues.push({ row: Number.isFinite(row) ? row : 0, message: `第 ${column} 列：${error instanceof Error ? error.message : '图片无效，请重新插入图片'}` })
       }
     }
-  return { sheet, headers, issues, pictures }
+  return { sheet, headers, issues, pictureColumns, pictures }
 }
 
 function assembleImportPreview(
   structure: ImportWorkbookStructure,
   current: readonly Goods[],
   inspections: Readonly<Record<string, ImportImageInspection>>,
-  unchangedImage: (change: GoodsImageChange | undefined, imageUrl: string | null | undefined) => boolean
+  unchangedImage: (change: GoodsImageChange | undefined, imageUrl: string | null | undefined) => boolean,
+  pictureErrors: Readonly<Record<string, string>> = {}
 ): GoodsImportParseResult {
   const { sheet, headers } = structure
   const issues: ImportIssue[] = [...structure.issues]
   const pictures = new Map<string, { image: Extract<GoodsImageChange, { kind: 'replace' }>; inspection: ImportImageInspection }>()
   for (const [key, entry] of structure.pictures) {
+    if (Object.prototype.hasOwnProperty.call(pictureErrors, key)) {
+      issues.push({ row: Number(key.split(':')[0]) || 0, message: `第 ${structure.pictureColumns.get(key) ?? 0} 列：${pictureErrors[key]}` })
+      continue
+    }
     const inspected = entry.inspection ?? inspections[key]
     if (!inspected) throw new ImportImageDecoderUnavailableError()
     pictures.set(key, { image: entry.image, inspection: inspected })
@@ -262,9 +272,11 @@ export async function buildImportPreview(options: {
   readonly buffer: Uint8Array
   readonly current: readonly Goods[]
   readonly inspections?: Readonly<Record<string, ImportImageInspection>>
+  /** 外部解码失败的单元格图片错误（key → 错误消息），记入预览 issues 且不纳入导入图片 */
+  readonly pictureErrors?: Readonly<Record<string, string>>
 }): Promise<GoodsImportParseResult> {
   const structure = await loadWorkbookStructure(options.buffer)
-  return assembleImportPreview(structure, options.current, options.inspections ?? {}, (change) => !change || change.kind === 'keep')
+  return assembleImportPreview(structure, options.current, options.inspections ?? {}, (change) => !change || change.kind === 'keep', options.pictureErrors ?? {})
 }
 
 /**
