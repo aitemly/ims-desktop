@@ -2,13 +2,11 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { deflateSync } from 'node:zlib'
 import { createLocalService } from '../src/index.ts'
-import { hashPasswordSync } from '../src/password.ts'
 
 const dirs = []
 
@@ -87,7 +85,7 @@ test('constructor has no filesystem side effects and lifecycle initialize/ready/
   assert.throws(() => service.listGoods(), /not ready|initialize/)
 
   const info1 = service.initialize()
-  assert.equal(info1.schemaVersion, 14)
+  assert.equal(info1.schemaVersion, 1)
   assert.equal(info1.filePath, join(dataDir, 'ims-local.db'))
   assert.equal(service.status, 'ready')
   assert.equal(service.ready(), service)
@@ -111,7 +109,7 @@ test('constructor has no filesystem side effects and lifecycle initialize/ready/
   assert.equal(service.isOpen, false)
   assert.equal(service.status, 'closed')
   assert.throws(() => service.ready())
-  assert.throws(() => service.goods.list(ctx))
+  await assert.rejects(() => service.goods.list(ctx))
 
   service.initialize()
   assert.equal(service.isOpen, true)
@@ -197,68 +195,6 @@ test('image staging compensation cleans orphans on failed write, and delete/undo
   }
 })
 
-test('migrates legacy v11 and v13 databases without treating historical auth rows as authority, and migrates legacy images on startup', async () => {
-  for (const targetVersion of [11, 13]) {
-    const dir = await tempDir(`legacy-v${targetVersion}`)
-    const dbPath = join(dir, 'ims-local.db')
-    const db = new DatabaseSync(dbPath)
-    const files = [
-      '001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods',
-      '005-rename-colors', '006-add-color-images', '007-add-color-hex-source', '008-add-color-name-source',
-      '009-round-measurements', '010-add-carton-sizes', '011-goods-packaging', '012-create-auth-user', '013-create-app-settings'
-    ]
-    db.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-    for (let i = 0; i < targetVersion; i += 1) {
-      const mod = await import(`../src/migrations/${files[i]}.ts`)
-      mod.up(db)
-      db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(i + 1, files[i], '2026-01-01T00:00:00.000Z')
-    }
-
-    const imgName = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.png'
-    const legacyBytes = makePng(99)
-    db.prepare(`INSERT INTO goods (id, name, article_number, image_file, unit_price_cents, carton_size, volume, capacity, weight, created_at, updated_at)
-      VALUES (1, '历史货品', 'HIST-1', ?, 3456, '30*20*10', 0.006, 8, 1.2, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`).run(imgName)
-    db.prepare(`INSERT INTO goods_colors (id, goods_id, code, color_name, color_name_source, color_hex, color_hex_source, stock, unit_price_cents, weight, sort_order)
-      VALUES (5, 1, 'HIST-1-A', '红', 'input', '#FF0000', 'input', 14, 3456, 1.2, 0)`).run()
-    if (targetVersion === 13) {
-      db.prepare('UPDATE auth_user SET username = ?, password_hash = ?, must_change_password = 0, password_version = 4 WHERE id = 1')
-        .run('admin', hashPasswordSync('LegacyPass-1234'))
-    }
-    db.close()
-
-    // 预置旧图片目录和垃圾回收目录
-    const { mkdir } = await import('node:fs/promises')
-    await mkdir(join(dir, 'product-images'), { recursive: true })
-    await writeFile(join(dir, 'product-images', imgName), legacyBytes)
-
-    const service = createLocalService({ dataDir: dir })
-    // 尚未 initialize 时不读取或迁移旧库
-    assert.equal(existsSync(join(dir, 'goods-images')), false)
-    service.initialize()
-    try {
-      assert.equal(service.database.prepare('SELECT MAX(version) AS v FROM schema_migrations').get().v, 14)
-      assert.equal(existsSync(join(dir, 'product-images')), false, 'legacy product-images renamed at startup')
-      assert.equal(existsSync(join(dir, 'goods-images', imgName)), true)
-      assert.equal(pngSha(service.images.readSync(imgName).bytes), pngSha(legacyBytes), 'migrated image bytes identical')
-
-      const summary = service.listGoodsPage({ page: 1, pageSize: 20 })
-      assert.equal(summary.total, 1)
-      assert.equal(summary.overview.stock, 14)
-      assert.equal(summary.overview.totalValueCents, String(14 * 3456))
-      assert.equal(summary.items[0].imageUrl, `ims-image://local/${imgName}`)
-
-      // 服务不读取本地库内历史 auth_user 作为应用锁（即便历史表有登录凭据，本地业务照常工作且无认证 API）
-      assert.equal('auth' in service, false)
-      assert.equal(typeof service.login, 'undefined')
-      const goods = await service.goods.list({ source: 'local', generation: 0, undoContextId: 'hist' })
-      assert.equal(goods.length, 1)
-      assert.equal(goods[0].stock, 14)
-    } finally {
-      service.close()
-    }
-  }
-})
-
 test('batch import preview, baseline conflict detection and import write work in pure local service', async () => {
   const dir = await tempDir('batch')
   const service = createLocalService({ dataDir: dir })
@@ -283,4 +219,28 @@ test('batch import preview, baseline conflict detection and import write work in
   } finally {
     service.close()
   }
+})
+
+test('catalog contains only business tables and undo cannot cross workspaces', async () => {
+  const service = createLocalService({ dataDir: await tempDir('undo-context') })
+  service.initialize()
+  try {
+    const tables = service.database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
+    assert.deepEqual(tables.map((row) => row.name), ['app_metadata', 'goods', 'goods_colors'])
+    const ctx = { source: 'local', generation: 0, undoContextId: 'first' }
+    const created = await service.goods.create(ctx, inputFor('DELETE-ME', 1))
+    await service.goods.remove(ctx, created.goods.id)
+    assert.equal((await service.goods.undo({ ...ctx, generation: 2, undoContextId: 'next' })).ok, false)
+    assert.equal(service.listGoods().length, 0)
+  } finally {
+    service.close()
+  }
+})
+
+test('RPC accepts a full 10 MiB staged image with serialization overhead', async () => {
+  const { encodeRpcPayload, LOCAL_RPC_OPERATIONS } = await import('../src/rpc-protocol.ts')
+  const limit = LOCAL_RPC_OPERATIONS['migration.readStagedFile'].maxResponseBytes
+  const encoded = encodeRpcPayload(new Uint8Array(10 * 1024 * 1024), limit)
+  assert.ok(encoded.chunks.length > 1)
+  assert.throws(() => encodeRpcPayload(new Uint8Array(limit + 1), limit), { code: 'LOCAL_RPC_PAYLOAD_TOO_LARGE' })
 })

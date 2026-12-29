@@ -32,12 +32,12 @@ before(async () => {
     optimizeDeps: { noDiscovery: true, include: [] },
     appType: 'custom'
   })
-  ;({ DataSourceManager } = await vite.ssrLoadModule('/src/main/data-source/manager.ts'))
+  ;({ DataSourceManager } = await vite.ssrLoadModule('/packages/adapter/src/router.ts'))
   ;({ SwitchPrecheckBroker } = await vite.ssrLoadModule('/src/main/data-source/precheck.ts'))
   ;({ SwitchGuardRegistry } = await vite.ssrLoadModule('/apps/ui/src/components/switch-guard.tsx'))
   ;({ extractSwitchErrorMessage } = await vite.ssrLoadModule('/apps/ui/src/components/DataSourceSwitcher.tsx'))
   ;({ normalizeInvokeError } = await vite.ssrLoadModule('/src/preload/invoke-error.ts'))
-  ;({ RemoteGoodsDataAccess } = await vite.ssrLoadModule('/src/main/data-access/remote-goods.ts'))
+  ;({ RemoteGoodsDataAccess } = await vite.ssrLoadModule('/packages/adapter/src/remote-goods.ts'))
   ;({ OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } = await import('@ims/contracts'))
 })
 
@@ -142,7 +142,7 @@ test('DataSourceManager precheck blocks dirty windows without committing or drop
   const persistence = fakePersistence()
   const precheckCalls = []
   const manager = await DataSourceManager.create({
-    local, remote, persistence,
+    backends: { local, remote }, persistence,
     precheck: async (request) => {
       precheckCalls.push(request)
       return { ok: false, reason: 'blocked', blockers: ['辅助窗口：库存弹窗有未保存的修改', '主窗口：货品编辑表单未保存'] }
@@ -167,8 +167,7 @@ test('DataSourceManager precheck blocks dirty windows without committing or drop
 
   // precheck 回调挂起不返回时，管理器兜底超时取消切换
   const hungManager = await DataSourceManager.create({
-    local: fakeAccess('local'),
-    remote: fakeAccess('remote'),
+    backends: { local: fakeAccess('local'), remote: fakeAccess('remote') },
     persistence: fakePersistence(),
     precheckTimeoutMs: 20,
     precheck: () => new Promise(() => {})
@@ -189,7 +188,7 @@ test('switch drains abort old generation reads via AbortSignal and convert abort
     context.signal.addEventListener('abort', () => reject(new Error('HTTP aborted by signal')), { once: true })
   })
   const persistence = fakePersistence()
-  const manager = await DataSourceManager.create({ local, remote, persistence })
+  const manager = await DataSourceManager.create({ backends: { local, remote }, persistence })
 
   const oldRead = manager.list()
   const switchPromise = manager.switchSource('remote')
@@ -206,7 +205,7 @@ test('switch drains abort old generation reads via AbortSignal and convert abort
   const local2 = fakeAccess('local')
   const remote2 = fakeAccess('remote')
   persistence2.saveActive = () => { throw new Error('disk full') }
-  const manager2 = await DataSourceManager.create({ local: local2, remote: remote2, persistence: persistence2 })
+  const manager2 = await DataSourceManager.create({ backends: { local: local2, remote: remote2 }, persistence: persistence2 })
   const firstRead = manager2.list()
   const firstReadCheck = assert.rejects(firstRead, { code: 'STALE_DATA_SOURCE' })
   await assert.rejects(() => manager2.switchSource('remote'), { code: 'DATA_SOURCE_SWITCH_FAILED' })
@@ -224,7 +223,7 @@ test('validateTarget runs after write drain and its failure preserves original s
   local.handlers.create = async () => { await writeGate.promise; order.push('write-settled'); return { ok: true } }
   const persistence = fakePersistence()
   const manager = await DataSourceManager.create({
-    local, remote: fakeAccess('remote'), persistence,
+    backends: { local, remote: fakeAccess('remote') }, persistence,
     precheck: async () => { order.push('precheck'); return { ok: true } },
     validateTarget: async (target) => { order.push(`validate-${target}`); throw new Error('session expired during precheck') }
   })
@@ -244,14 +243,14 @@ test('OUTCOME_UNKNOWN writes are counted and surfaced for review without blockin
   const local = fakeAccess('local')
   const remote = fakeAccess('remote')
   const persistence = fakePersistence()
-  const unknownError = Object.assign(new Error('远端写入结果未确认，请恢复连接后核对'), { code: 'OUTCOME_UNKNOWN' })
+  const unknownError = Object.assign(new Error('写入结果未确认，请恢复连接后核对'), { code: 'OUTCOME_UNKNOWN' })
   local.handlers.create = async () => { throw unknownError }
   local.handlers.update = async () => { throw new Error('普通业务校验失败') }
-  const manager = await DataSourceManager.create({ local, remote, persistence })
+  const manager = await DataSourceManager.create({ backends: { local, remote }, persistence })
 
   assert.equal(isOutcomeUnknownError(unknownError), true)
-  assert.equal(isOutcomeUnknownError(new Error(OUTCOME_UNKNOWN_MESSAGE)), true)
-  assert.equal(isOutcomeUnknownError(new Error('Error invoking remote method: 远端写入结果未确认，请恢复连接后核对')), true)
+  assert.equal(isOutcomeUnknownError(new Error(OUTCOME_UNKNOWN_MESSAGE)), false)
+  assert.equal(isOutcomeUnknownError(new Error('Error invoking remote method: 写入结果未确认，请恢复连接后核对')), false)
   assert.equal(isOutcomeUnknownError(new Error('普通失败')), false)
 
   await assert.rejects(manager.create({}), (error) => error.code === 'OUTCOME_UNKNOWN')
@@ -270,7 +269,7 @@ test('remote session invalidation keeps active remote, bumps generation and canc
   const local = fakeAccess('local')
   const remote = fakeAccess('remote')
   const persistence = fakePersistence()
-  const manager = await DataSourceManager.create({ local, remote, persistence })
+  const manager = await DataSourceManager.create({ backends: { local, remote }, persistence })
   manager.handleRemoteSessionInvalidated()
   assert.equal(manager.getState().generation, 0, 'ignored while local is active')
 

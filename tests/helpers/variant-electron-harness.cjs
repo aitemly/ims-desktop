@@ -71,7 +71,7 @@ async function handleCommand(msg) {
           }]
         })
         const bootstrapMod = await vite.ssrLoadModule('/src/main/bootstrap.ts')
-        const remoteCompMod = await vite.ssrLoadModule('/src/main/remote-only/composition.ts')
+        const remoteCompMod = await vite.ssrLoadModule('/src/main/composition.ts')
         const imageProtocolMod = await vite.ssrLoadModule('/src/main/image-protocol.ts')
         mods = { bootstrapMod, remoteCompMod, imageProtocolMod }
       }
@@ -93,8 +93,7 @@ async function handleCommand(msg) {
           registerProtocol
         })
       } else {
-        comp = await mods.remoteCompMod.bootstrapRemoteComposition({
-          variant: args.kind === 'no-source' ? 'no-source' : 'remote-only',
+        comp = await mods.remoteCompMod.composeDesktop({
           userDataDir: args.userDataDir,
           updater: new NoopUpdater(),
           appVersion: '0.10.1',

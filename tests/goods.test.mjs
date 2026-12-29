@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 let server
 let renderUi
 let databaseModule
-let runMigrations
+let assembly
 let createColorDraft
 let GoodsForm
 let GoodsTable
@@ -83,7 +83,6 @@ before(async () => {
       }
     }]
   })
-  ;({ runMigrations } = await import('@ims/local-service/migrations'))
   renderUi = (await createUiTestRenderer(server)).render
   databaseModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   databaseModule.initializeDatabase()
@@ -95,7 +94,7 @@ before(async () => {
     const bytes = await readFile(join(directory, 'goods-images', fileName)).catch(() => null)
     return bytes ? { bytes, contentType: 'image/png' } : null
   }
-  const assembly = await createLocalTestAssembly({
+  assembly = await createLocalTestAssembly({
     localService: databaseModule.getDefaultLocalService(),
     load: (p) => server.ssrLoadModule(p),
     loadImage: localExportLoader,
@@ -118,6 +117,7 @@ before(async () => {
 })
 
 after(async () => {
+  assembly?.close()
   databaseModule?.closeDatabase()
   await server?.close()
   delete globalThis.__imsGoodsTest
@@ -177,166 +177,6 @@ function imageFilePath(url) {
   return join(directory, 'goods-images', new URL(url).pathname.slice(1))
 }
 
-test('version 2 data survives migration with zero defaults; migrations are repeatable', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    const { up: createMetadata } = await import('@ims/local-service/migrations/001-create-app-metadata')
-    const { up: createGoods } = await import('@ims/local-service/migrations/002-create-products')
-    createMetadata(database)
-    createGoods(database)
-    database.exec(`
-      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (1, 'create-app-metadata', '2026-10-19'), (2, 'create-products', '2026-10-19');
-      INSERT INTO products VALUES (1, '旧货品', 'OLD-001', 'old.png', '2026-10-19', '2026-10-19');
-      INSERT INTO product_skus VALUES (1, 1, 'OLD-SKU', '红色', '#FF0000', 0);
-    `)
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    const goods = database.prepare('SELECT * FROM goods').get()
-    const color = database.prepare('SELECT * FROM goods_colors').get()
-    assert.equal(goods.name, '旧货品')
-    assert.equal(goods.image_file, 'old.png')
-    assert.equal(color.code, 'OLD-SKU')
-    for (const row of [goods, color]) {
-      assert.equal(row.unit_price_cents, 0)
-      assert.equal(row.weight, 0)
-    }
-    assert.equal(goods.volume, 0)
-    assert.equal(goods.capacity, 0)
-    assert.equal('volume' in color, false)
-    assert.equal('carton_size' in color, false)
-    assert.equal(color.stock, 0)
-    assert.equal(color.image_file, null)
-    assert.throws(() => database.prepare('UPDATE goods_colors SET stock = -1').run())
-    assert.throws(() => database.prepare('UPDATE goods_colors SET stock = 1.5').run())
-  } finally {
-    database.close()
-  }
-})
-
-test('version 3 upgrades preserve values, identifiers, constraints, foreign keys and indexes', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    database.exec('PRAGMA foreign_keys = ON')
-    const { up: createMetadata } = await import('@ims/local-service/migrations/001-create-app-metadata')
-    const { up: createLegacyTables } = await import('@ims/local-service/migrations/002-create-products')
-    const { up: addLegacyAttributes } = await import('@ims/local-service/migrations/003-add-product-attributes')
-    createMetadata(database)
-    createLegacyTables(database)
-    addLegacyAttributes(database)
-    database.exec(`
-      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES
-        (1, 'create-app-metadata', '2026-10-19'),
-        (2, 'create-products', '2026-10-19'),
-        (3, 'add-product-attributes', '2026-10-19');
-      INSERT INTO products (id, name, article_number, image_file, created_at, updated_at, unit_price_cents, volume, weight)
-        VALUES (41, '历史名称', 'LEGACY-001', 'kept.png', '2026-10-18', '2026-10-19', 1299, 0.002, 0.35);
-      INSERT INTO product_skus (id, product_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight)
-        VALUES (72, 41, 'LEGACY-SKU', '绿色', '#28876C', 0, 17, 1399, 0.003, 0.45);
-    `)
-    const previousGoods = database.prepare('SELECT * FROM products').get()
-    const previousColor = database.prepare('SELECT * FROM product_skus').get()
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods').get() }, { ...previousGoods, volume: 0, capacity: 0, carton_size: '' })
-    const { product_id: legacyId, volume: removedVolume, ...previousColorFields } = previousColor
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId, image_file: null, color_hex_source: 'input', color_name_source: 'input' })
-    assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
-    const foreignKey = database.prepare('PRAGMA foreign_key_list(goods_colors)').get()
-    assert.equal(foreignKey.table, 'goods')
-    assert.equal(foreignKey.from, 'goods_id')
-    assert.equal(foreignKey.on_delete, 'CASCADE')
-    assert.ok(database.prepare('PRAGMA index_list(goods_colors)').all().some((index) => index.name === 'idx_goods_colors_goods_id'))
-    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name IN ('products', 'product_skus', 'idx_product_skus_product_id')").get().count, 0)
-    assert.throws(() => database.prepare("INSERT INTO goods (name, article_number, created_at, updated_at) VALUES ('重复', 'LEGACY-001', '', '')").run())
-    const inserted = database.prepare("INSERT INTO goods (name, article_number, created_at, updated_at) VALUES ('新货品', 'AFTER-MIGRATION', '', '')").run()
-    assert.ok(Number(inserted.lastInsertRowid) > 41)
-    database.prepare('DELETE FROM goods WHERE id = ?').run(41)
-    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM goods_colors').get().count, 0)
-  } finally {
-    database.close()
-  }
-})
-
-test('version 4 color migration preserves records, order, stock, code uniqueness and cascading deletion', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    database.exec(`
-      PRAGMA foreign_keys = ON;
-      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
-    `)
-    const legacyMigrations = [
-      ['001-create-app-metadata', 'create-app-metadata'],
-      ['002-create-products', 'create-products'],
-      ['003-add-product-attributes', 'add-product-attributes'],
-      ['004-rename-goods', 'rename-goods']
-    ]
-    for (const [index, [file, name]] of legacyMigrations.entries()) {
-      const { up } = await import('@ims/local-service/migrations/' + `${file}`)
-      up(database)
-      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, name, '2026-10-19')
-    }
-    database.exec(`
-      INSERT INTO goods (id, name, article_number, image_file, created_at, updated_at, unit_price_cents, volume, weight)
-        VALUES (41, '历史货品', 'BEFORE-COLORS', 'retained.png', '2026-10-18', '2026-10-19', 1299, 0.002, 0.35);
-      INSERT INTO goods_skus (id, goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight) VALUES
-        (72, 41, 'LEGACY-SKU-A', '绿色', '#28876C', 3, 17, 1399, 0.003, 0.45),
-        (73, 41, 'LEGACY-SKU-B', '黑色', '#000000', 1, 3, 1499, 0.004, 0.55);
-    `)
-    const previousGoods = database.prepare('SELECT * FROM goods').get()
-    const previousColors = database.prepare('SELECT * FROM goods_skus ORDER BY sort_order').all()
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods').get() }, { ...previousGoods, volume: 0, capacity: 0, carton_size: '' })
-    assert.deepEqual(
-      database.prepare('SELECT * FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })),
-      previousColors.map((row) => ({ ...withoutPackaging(row), image_file: null, color_hex_source: 'input', color_name_source: 'input' }))
-    )
-    assert.equal(database.prepare('SELECT SUM(stock) AS stock FROM goods_colors WHERE goods_id = 41').get().stock, 20)
-    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name IN ('goods_skus', 'idx_goods_skus_goods_id')").get().count, 0)
-    assert.ok(database.prepare('PRAGMA index_list(goods_colors)').all().some((index) => index.name === 'idx_goods_colors_goods_id'))
-    assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
-    assert.throws(() => database.prepare("INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order) VALUES (41, 'LEGACY-SKU-A', '重复', '#FFFFFF', 4)").run())
-    const nextColor = database.prepare("INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order) VALUES (41, 'NEW-COLOR', '白色', '#FFFFFF', 4)").run()
-    assert.ok(Number(nextColor.lastInsertRowid) > 73)
-    database.prepare('DELETE FROM goods WHERE id = 41').run()
-    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM goods_colors').get().count, 0)
-  } finally {
-    database.close()
-  }
-})
-
-test('version 5 color image migration keeps existing colors and defaults the new field to null', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-    const files = [
-      ['001-create-app-metadata', 'create-app-metadata'],
-      ['002-create-products', 'create-products'],
-      ['003-add-product-attributes', 'add-product-attributes'],
-      ['004-rename-goods', 'rename-goods'],
-      ['005-rename-colors', 'rename-colors']
-    ]
-    for (const [index, [file, name]] of files.entries()) {
-      const { up } = await import('@ims/local-service/migrations/' + `${file}`)
-      up(database)
-      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, name, '2026-10-19')
-    }
-    database.exec(`
-      INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '旧货品', 'BEFORE-IMAGES', '', '');
-      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight)
-        VALUES (1, 'EXISTING-COLOR', '原有颜色', '#28876C', 2, 11, 299, 0.002, 0.25);
-    `)
-    const previous = database.prepare('SELECT * FROM goods_colors').get()
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...withoutPackaging(previous), image_file: null, color_hex_source: 'input', color_name_source: 'input' })
-  } finally {
-    database.close()
-  }
-})
-
 test('every goods, transfer and data source IPC channel rejects unauthenticated callers while login is enabled', async () => {
   const channels = [...handlers.keys()].filter((name) =>
     name.startsWith('goods:') || name.startsWith('goods-transfer:') || name.startsWith('dataSource:'))
@@ -344,7 +184,7 @@ test('every goods, transfer and data source IPC channel rejects unauthenticated 
   const sender = new FakeSender(2)
   const event = { sender }
   // 默认免登录：任何窗口都能调用
-  assert.ok(Array.isArray(handlers.get('goods:list')(event)))
+  assert.ok(Array.isArray(await handlers.get('goods:list')(event)))
   await setLoginEnabled(true)
   try {
     for (const channel of channels) {
@@ -352,14 +192,14 @@ test('every goods, transfer and data source IPC channel rejects unauthenticated 
     }
     const login = await handlers.get('auth:login')(event, { username: 'admin', password: UI_PASSWORD })
     assert.equal(login.ok, true)
-    assert.ok(Array.isArray(handlers.get('goods:list')(event)))
+    assert.ok(Array.isArray(await handlers.get('goods:list')(event)))
   } finally {
     await setLoginEnabled(false)
     handlers.get('auth:logout')(event)
   }
 })
 
-test('image protocol serves restricted bytes without creating or renaming directories; startup migrates legacy dir', async () => {
+test('image protocol serves restricted bytes without creating or renaming directories', async () => {
   const images = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const freshDir = await mkdtemp(join(tmpdir(), 'ims-proto-pure-'))
   const pathExists = async (p) => { try { await access(p); return true } catch { return false } }
@@ -367,25 +207,14 @@ test('image protocol serves restricted bytes without creating or renaming direct
     const { createLocalService } = await import('@ims/local-service')
     const freshService = createLocalService({ dataDir: freshDir })
     freshService.initialize()
-    await mkdir(join(freshDir, 'product-images'), { recursive: true })
-    await writeFile(join(freshDir, 'product-images', '00000000-0000-4000-8000-000000000001.png'), 'legacy-image-bytes')
     const targetFile = '00000000-0000-4000-8000-000000000001.png'
     handleProtocol(images, freshService)
-    assert.equal(await pathExists(join(freshDir, 'product-images')), true, 'protocol registration must not rename legacy directory')
-    assert.equal(await pathExists(join(freshDir, 'goods-images')), false, 'protocol registration must not create goods-images directory')
     const handler = imageHandlers.get('ims-image')
-    assert.equal(await (await handler({ url: images.goodsImageUrl(targetFile) })).text(), 'legacy-image-bytes')
-    assert.equal(await pathExists(join(freshDir, 'product-images')), true, 'protocol read must not rename legacy directory')
-    assert.equal(await pathExists(join(freshDir, 'goods-images')), false, 'protocol read must not create directories')
+    assert.equal((await handler({ url: images.goodsImageUrl(targetFile) })).status, 404)
+    assert.equal(await pathExists(join(freshDir, 'goods-images')), false)
     assert.equal((await handler({ url: 'ims-image://local/%E0%A4%A.png' })).status, 404)
 
-    // 本地服务启动（initialize）时才执行旧目录迁移
     freshService.close()
-    const restarted = createLocalService({ dataDir: freshDir })
-    restarted.initialize()
-    assert.equal(await pathExists(join(freshDir, 'product-images')), false)
-    assert.equal(await readFile(join(freshDir, 'goods-images', targetFile), 'utf8'), 'legacy-image-bytes')
-    restarted.close()
   } finally {
     await rm(freshDir, { recursive: true, force: true })
   }
@@ -490,28 +319,6 @@ test('image protocol routes by host without cross-source fallback and guards rem
   }
 })
 
-test('color provenance migration preserves existing black and custom values as manual and validates source values', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images']
-    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-    for (const [index, file] of files.entries()) {
-      const { up } = await import('@ims/local-service/migrations/' + `${file}`)
-      up(database)
-      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
-    }
-    database.exec(`INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '', 'OLD-SOURCE', '', '');
-      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, image_file) VALUES
-        (1, 'OLD-BLACK', '', '#000000', 0, 'kept.png'), (1, 'OLD-RED', '', '#FF0000', 1, NULL)`)
-    const before = database.prepare('SELECT * FROM goods_colors ORDER BY id').all()
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    assert.deepEqual(database.prepare('SELECT * FROM goods_colors ORDER BY id').all().map((row) => ({ ...row })), before.map((row) => ({ ...withoutPackaging(row), color_hex_source: 'input', color_name_source: 'auto' })))
-    assert.throws(() => database.prepare("UPDATE goods_colors SET color_hex_source = 'invalid'").run())
-  } finally { database.close() }
-})
-
-// 必须排在所有会写入撤销栈的用例之前：撤销栈是模块级共享的，这里依赖它一开始为空。
 test('undo history keeps only the most recent 100 operations', async () => {
   assert.equal((await call('undo')).ok, false, 'this test must run before any other undoable operation')
 
@@ -673,51 +480,6 @@ test('Excel hex-only imports generate automatic names and preserve manual or exp
       await call('remove', goods.id)
     }
   }
-})
-
-test('color name source migration preserves existing names and allows automatic filling for empty names', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images', '007-add-color-hex-source']
-    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-    for (const [index, file] of files.entries()) {
-      const { up } = await import('@ims/local-service/migrations/' + `${file}`)
-      up(database)
-      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
-    }
-    database.exec(`INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '', 'OLD-NAMES', '', '');
-      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order) VALUES
-        (1, 'CUSTOM-NAME', '客户指定色', '#FF0000', 0), (1, 'EMPTY-NAME', '', '#000000', 1)`)
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    assert.deepEqual(database.prepare('SELECT color_name, color_name_source FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })), [
-      { color_name: '客户指定色', color_name_source: 'input' }, { color_name: '', color_name_source: 'auto' }
-    ])
-    assert.throws(() => database.prepare("UPDATE goods_colors SET color_name_source = 'invalid'").run())
-  } finally { database.close() }
-})
-
-test('measurement migration rounds goods and color values to four decimal places', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images', '007-add-color-hex-source', '008-add-color-name-source']
-    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-    for (const [index, file] of files.entries()) {
-      const { up } = await import('@ims/local-service/migrations/' + `${file}`)
-      up(database)
-      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
-    }
-    database.exec(`
-      INSERT INTO goods (id, name, article_number, created_at, updated_at, volume, weight)
-        VALUES (1, '', 'OLD-MEASUREMENTS', '', '', 1.23456, 2.34567);
-      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, volume, weight)
-        VALUES (1, 'OLD-COLOR', '', '#000000', 0, 3.45678, 4.56789);
-    `)
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    assert.deepEqual({ ...database.prepare('SELECT volume, weight FROM goods').get() }, { volume: 0, weight: 2.3457 })
-    assert.deepEqual({ ...database.prepare('SELECT weight FROM goods_colors').get() }, { weight: 4.5679 })
-  } finally { database.close() }
 })
 
 test('color thumbnails persist, survive edits and renames, and clean up on replacement or deletion', async () => {
@@ -904,8 +666,8 @@ test('data source bridge reports local mode and refuses remote while no remote b
     { active: 'local', generation: 0, transitioning: false, availableSources: { local: true, remote: false } }
   )
   assert.equal(typeof initial.undoContextId, 'string')
-  await assert.rejects(() => api.switch({ target: 'remote' }), /远端数据暂未开放/)
-  await assert.rejects(() => api.switch({ target: 'cloud' }), /未知的数据源/)
+  await assert.rejects(() => api.switch({ target: 'remote' }), { code: 'REMOTE_DATA_UNAVAILABLE', message: '远端数据暂未开放' })
+  await assert.rejects(() => api.switch({ target: 'cloud' }), { code: 'INVALID_DATA_SOURCE', message: '未知的数据源' })
   const after = await api.getState()
   assert.equal(after.active, 'local')
   assert.equal(after.generation, initial.generation)
@@ -1618,7 +1380,7 @@ test('paged queries have stable ordering, complete colors, global totals and rec
     for (const goods of created) {
       database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run('2026-10-20T00:00:00.000Z', goods.id)
     }
-    const pages = [1, 2, 3].map((page) => call('list-page', { page, pageSize: 3, keyword: ' paging- ' }))
+    const pages = await Promise.all([1, 2, 3].map((page) => call('list-page', { page, pageSize: 3, keyword: ' paging- ' })))
     assert.deepEqual(pages.map((page) => page.items.length), [3, 3, 1])
     assert.ok(pages.every((page) => page.total === 7 && page.pageSize === 3))
     assert.deepEqual(pages.flatMap((page) => page.items.map((goods) => goods.id)), created.map((goods) => goods.id).reverse())
@@ -1637,7 +1399,7 @@ test('paged queries have stable ordering, complete colors, global totals and rec
       totalValueCents: allGoods.flatMap((goods) => goods.colors).reduce((sum, color) => sum + BigInt(Math.round(color.unitPrice * 100)) * BigInt(color.stock), 0n).toString()
     })
     await call('remove', created[0].id)
-    const clamped = call('list-page', { page: 3, pageSize: 3, keyword: 'PAGING-' })
+    const clamped = await call('list-page', { page: 3, pageSize: 3, keyword: 'PAGING-' })
     assert.equal(clamped.page, 2)
     assert.equal(clamped.total, 6)
     assert.equal(clamped.items.length, 3)
@@ -1647,7 +1409,7 @@ test('paged queries have stable ordering, complete colors, global totals and rec
 })
 
 test('catalog valuation uses color prices, stays global through search and paging, and follows stock, price, deletion and undo', async () => {
-  const baseline = BigInt(call('list-page', { page: 1, pageSize: 1 }).overview.totalValueCents)
+  const baseline = BigInt((await call('list-page', { page: 1, pageSize: 1 })).overview.totalValueCents)
   const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const value = input('VALUATION', { unitPrice: 999, colors: [
     { code: 'VALUATION-A', colorName: '红色', colorHex: '#FF0000', unitPrice: 10.01, stock: 3 },
@@ -1657,34 +1419,34 @@ test('catalog valuation uses color prices, stays global through search and pagin
   ] })
   const created = await call('create', value)
   assert.equal(created.ok, true)
-  const read = (keyword = '', page = 1) => BigInt(call('list-page', { page, pageSize: 1, keyword }).overview.totalValueCents) - baseline
+  const read = async (keyword = '', page = 1) => BigInt((await call('list-page', { page, pageSize: 1, keyword })).overview.totalValueCents) - baseline
   try {
-    assert.equal(read(), 3073n)
-    assert.equal(read('VALUATION'), 3073n)
-    assert.equal(read('missing-valuation'), 3073n)
-    assert.equal(read('', 2), 3073n)
+    assert.equal(await read(), 3073n)
+    assert.equal(await read('VALUATION'), 3073n)
+    assert.equal(await read('missing-valuation'), 3073n)
+    assert.equal(await read('', 2), 3073n)
     const stocks = created.goods.colors.map((color, index) => ({ id: color.id, stock: index === 0 ? 4 : color.stock }))
     assert.equal((await call('update-stock', created.goods.id, stocks)).ok, true)
-    assert.equal(read(), 4074n)
+    assert.equal(await read(), 4074n)
     assert.equal((await call('undo')).ok, true)
-    assert.equal(read(), 3073n)
+    assert.equal(await read(), 3073n)
     await importGoodsBatch([{ ...value, colors: [{ ...value.colors[0], unitPrice: 20.02 }] }])
-    assert.equal(read(), 6076n)
+    assert.equal(await read(), 6076n)
     await call('remove', created.goods.id)
-    assert.equal(read(), 0n)
+    assert.equal(await read(), 0n)
     assert.equal((await call('undo')).ok, true)
-    assert.equal(read(), 6076n)
+    assert.equal(await read(), 6076n)
   } finally { await call('remove', created.goods.id) }
 })
 
 test('catalog valuation preserves cents beyond the JavaScript safe range and SQLite integer range', async () => {
-  const baseline = BigInt(call('list-page', { page: 1, pageSize: 1 }).overview.totalValueCents)
+  const baseline = BigInt((await call('list-page', { page: 1, pageSize: 1 })).overview.totalValueCents)
   const created = await call('create', input('VALUATION-LARGE', { colors: [
     { code: 'VALUATION-LARGE-A', colorName: '', colorHex: '#000000', unitPrice: 90071992547409, stock: Number.MAX_SAFE_INTEGER }
   ] }))
   assert.equal(created.ok, true)
   try {
-    const result = call('list-page', { page: 1, pageSize: 1 }).overview.totalValueCents
+    const result = (await call('list-page', { page: 1, pageSize: 1 })).overview.totalValueCents
     assert.equal(BigInt(result) - baseline, 9007199254740900n * 9007199254740991n)
     const { formatPriceCents } = await server.ssrLoadModule('/apps/ui/src/components/GoodsAttributes.tsx')
     assert.equal(formatPriceCents('0'), '0.00')
@@ -1705,11 +1467,11 @@ test('paged search matches names and color codes across pages and treats wildcar
   assert.equal(result.ok, true)
   try {
     for (const keyword of ['分页搜索名称', 'match-', '%_\\']) {
-      const page = call('list-page', { page: 1, pageSize: 1, keyword })
+      const page = await call('list-page', { page: 1, pageSize: 1, keyword })
       assert.equal(page.total, 1)
       assert.deepEqual(page.items, [result.goods])
     }
-    const empty = call('list-page', { page: 50, pageSize: 20, keyword: 'nonexistent-paging-search' })
+    const empty = await call('list-page', { page: 50, pageSize: 20, keyword: 'nonexistent-paging-search' })
     assert.equal(empty.total, 0)
     assert.equal(empty.page, 1)
     assert.deepEqual(empty.items, [])
@@ -1719,14 +1481,14 @@ test('paged search matches names and color codes across pages and treats wildcar
   }
 })
 
-test('paged queries validate IPC input and bound page size', () => {
+test('paged queries validate IPC input and bound page size', async () => {
   for (const query of [
     null, {}, { page: 0, pageSize: 20 }, { page: 1.5, pageSize: 20 },
     { page: Infinity, pageSize: 20 }, { page: '1', pageSize: 20 },
     { page: 1, pageSize: 0 }, { page: 1, pageSize: 101 }, { page: 1, pageSize: 2.5 },
     { page: 1, pageSize: 20, keyword: 123 }
   ]) {
-    assert.throws(() => call('list-page', query))
+    await assert.rejects(() => call('list-page', query))
   }
 })
 
@@ -1763,7 +1525,8 @@ test('carton size suggestions normalize and deduplicate all valid database value
   const { listCartonSizes } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const database = new DatabaseSync(':memory:')
   try {
-    runMigrations(database)
+    const { initializeCatalog } = await import('../packages/local-service/src/database.ts')
+    initializeCatalog(database)
     assert.deepEqual(listCartonSizes(database), [])
     const insert = database.prepare("INSERT INTO goods (name, article_number, created_at, updated_at, carton_size) VALUES ('箱规', ?, '', '', ?)")
     const sizes = ['', ' ', '75*44*74', '75*44*74', ' 75 × 44 x 74 ', '10*20*30', '2*3*4', '.5*2.1234*3',
@@ -1885,32 +1648,6 @@ test('goods packaging derives cubic meters, ignores obsolete color fields and su
   assert.deepEqual((await call('list')).find((goods) => goods.id === blank.goods.id), blank.goods)
   await call('remove', created.goods.id)
   await call('remove', blank.goods.id)
-})
-
-test('legacy blank carton sizes preserve historical volumes until a size is provided or cleared', async () => {
-  const created = await call('create', input('CARTON-LEGACY'))
-  databaseModule.getDatabase().prepare('UPDATE goods SET carton_size = ?, volume = ? WHERE id = ?').run('', 12.5, created.goods.id)
-  const legacy = (await call('list')).find((goods) => goods.id === created.goods.id)
-  const preserved = await call('update', legacy.id, {
-    ...legacy, name: '历史体积保留', image: { kind: 'keep' }, volume: 999,
-    colors: legacy.colors.map((color) => ({ ...color, volume: 999 }))
-  })
-  assert.equal(preserved.ok, true)
-  assert.equal(preserved.goods.volume, 12.5)
-  assert.equal('volume' in preserved.goods.colors[0], false)
-  const calculated = await call('update', legacy.id, {
-    ...preserved.goods, image: { kind: 'keep' }, cartonSize: '75*44*74',
-    colors: preserved.goods.colors.map((color) => ({ ...color, cartonSize: '10*20*30' }))
-  })
-  assert.equal(calculated.goods.volume, 0.2442)
-  assert.equal('volume' in calculated.goods.colors[0], false)
-  const cleared = await call('update', legacy.id, {
-    ...calculated.goods, image: { kind: 'keep' }, cartonSize: '',
-    colors: calculated.goods.colors.map((color) => ({ ...color, cartonSize: '' }))
-  })
-  assert.equal(cleared.goods.volume, 0)
-  assert.equal('volume' in cleared.goods.colors[0], false)
-  await call('remove', legacy.id)
 })
 
 test('article numbers are required and unique, while goods names may repeat', async () => {
@@ -2305,34 +2042,6 @@ test('names are optional and article numbers and color codes freeze after creati
   await call('remove', created.goods.id)
 })
 
-
-test('version 10 packaging migration converts cubic meters once and removes color packaging only', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    database.exec('PRAGMA foreign_keys = ON')
-    const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images', '007-add-color-hex-source', '008-add-color-name-source', '009-round-measurements', '010-add-carton-sizes']
-    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-    for (const [index, file] of files.entries()) {
-      const { up } = await import('@ims/local-service/migrations/' + file)
-      up(database)
-      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
-    }
-    database.exec(`INSERT INTO goods (id, name, article_number, created_at, updated_at, carton_size, volume, weight)
-      VALUES (1, '包装箱', 'PACKAGING-MIGRATION', '', '', '75*44*74', 244200, 300);
-      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, stock, carton_size, volume, weight)
-      VALUES (1, 'PACKAGING-MIGRATION-A', '红色', '#FF0000', 0, 13, '10*20*30', 6000, 12);`)
-    const color = database.prepare('SELECT * FROM goods_colors').get()
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    const goods = database.prepare('SELECT * FROM goods').get()
-    assert.equal(goods.volume, 0.2442)
-    assert.equal(goods.capacity, 0)
-    assert.equal(goods.carton_size, '75*44*74')
-    assert.equal(goods.weight, 300)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, withoutPackaging(color))
-    assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
-  } finally { database.close() }
-})
 
 test('carton counts use total goods stock, round up, handle unset capacity and follow stock undo', async () => {
   const { cartonsForStock } = await import('@ims/contracts')

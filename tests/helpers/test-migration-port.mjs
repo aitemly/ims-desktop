@@ -29,7 +29,7 @@ export function createTestLocalMigrationPort({
     return target.startsWith(root + sep) ? target : null
   }
   return {
-    getMigrationStats: () => {
+    getMigrationStats: async () => {
       const items = getGoods()
       const urls = new Set()
       for (const item of items) {
@@ -38,9 +38,9 @@ export function createTestLocalMigrationPort({
       }
       return { goodsCount: items.length, colorCount: items.reduce((s, i) => s + i.colors.length, 0), imageCount: urls.size }
     },
-    getSourceInstanceId: () => sourceInstanceId,
-    loadMigrationPointer: () => pointerStore.load(),
-    saveMigrationPointer: (value) => { pointerStore.save(value) },
+    getSourceInstanceId: async () => sourceInstanceId,
+    loadMigrationPointer: async () => pointerStore.load(),
+    saveMigrationPointer: async (value) => { pointerStore.save(value) },
     captureMigrationSnapshot: async (srcId) => {
       const snapshotId = randomUUID()
       const dir = dirFor(snapshotId)
@@ -54,33 +54,33 @@ export function createTestLocalMigrationPort({
         throw error
       }
     },
-    loadMigrationManifest: (snapshotId) => {
+    loadMigrationManifest: async (snapshotId) => {
       const dir = dirFor(snapshotId)
       if (!dir || !existsSync(dir)) return null
       const manifest = readSnapshotManifestSync(dir)
       return manifest && manifest.snapshotId === snapshotId ? manifest : null
     },
-    hasMigrationSnapshotFiles: (manifest) => {
+    hasMigrationSnapshotFiles: async (manifest) => {
       const dir = manifest && dirFor(manifest.snapshotId)
       if (!dir || !existsSync(dir)) return false
       return manifest.chunks.every((c) => basename(c.fileName) === c.fileName && existsSync(join(dir, c.fileName))) &&
         manifest.images.every((i) => basename(i.fileName) === i.fileName && existsSync(join(dir, i.fileName)))
     },
-    readMigrationStagedFile: (req) => {
+    readMigrationStagedFile: async (req) => {
       const dir = dirFor(req.snapshotId)
       if (!dir) throw new Error('invalid snapshotId')
       return new Uint8Array(readVerifiedStagedFile(dir, req.fileName, req.sha256, req.sizeBytes))
     },
-    readMigrationProgress: (snapshotId) => {
+    readMigrationProgress: async (snapshotId) => {
       const dir = dirFor(snapshotId)
       return dir ? [...readSnapshotProgressSync(dir)] : []
     },
-    writeMigrationProgress: (req) => {
+    writeMigrationProgress: async (req) => {
       const dir = dirFor(req.snapshotId)
       if (!dir) throw new Error('invalid snapshotId')
       writeSnapshotProgressSync(dir, new Set(req.uploadedImageIds))
     },
-    discardMigrationSnapshot: (snapshotId) => {
+    discardMigrationSnapshot: async (snapshotId) => {
       const dir = dirFor(snapshotId)
       if (dir && existsSync(dir)) rmSync(dir, { recursive: true, force: true })
     }

@@ -187,14 +187,17 @@ test('LocalService Excel import supports replaceable inspector, pure-data inspec
 
     // 确认导入经本地服务事务执行；确认前基线复核拒绝过期基线
     const transfer = service.createImportTransfer({ inspectorFactory: fakeFactory })
-    const confirmed = await transfer.confirmImport(preview.inputs, preview.baseline)
+    const current = await transfer.previewImport(bytes)
+    const stale = await transfer.previewImport(bytes)
+    const confirmed = await transfer.confirmImport(current.previewHandle)
+    await assert.rejects(transfer.confirmImport(current.previewHandle), { code: 'IMPORT_PREVIEW_EXPIRED' })
     assert.equal(confirmed.goodsCount, 1)
     const afterImport = service.listGoods()
     assert.equal(afterImport.length, 1)
     assert.equal(afterImport[0].colors.length, 2)
     assert.ok(afterImport[0].imageUrl)
     assert.equal(afterImport[0].colors.filter((c) => c.imageUrl).length, 1, '只有插入了缩略图的颜色行拥有颜色图片')
-    await assert.rejects(transfer.confirmImport(preview.inputs, preview.baseline), '过期基线确认必须被拒绝')
+    await assert.rejects(transfer.confirmImport(stale.previewHandle), '过期基线确认必须被拒绝')
     assert.equal(service.listGoods().length, 1, '过期基线拒绝后业务目录不被重复写入')
   } finally {
     service.close()
@@ -221,14 +224,14 @@ test('LocalService migration restricted port captures snapshot atomically, verif
     assert.equal(r2.ok, true, r2.ok === false ? r2.message : '')
 
     const port = service.migration
-    const sourceId = port.getSourceInstanceId()
+    const sourceId = await port.getSourceInstanceId()
     assert.match(sourceId, /^[0-9a-f-]{36}$/i)
-    assert.equal(port.getSourceInstanceId(), sourceId, '来源实例 ID 持久化稳定')
+    assert.equal(await port.getSourceInstanceId(), sourceId, '来源实例 ID 持久化稳定')
 
-    port.saveMigrationPointer('{"version":1}')
-    assert.equal(port.loadMigrationPointer(), '{"version":1}')
-    port.saveMigrationPointer(null)
-    assert.equal(port.loadMigrationPointer(), null)
+    await port.saveMigrationPointer('{"version":1}')
+    assert.equal(await port.loadMigrationPointer(), '{"version":1}')
+    await port.saveMigrationPointer(null)
+    assert.equal(await port.loadMigrationPointer(), null)
 
     const captured = await port.captureMigrationSnapshot(sourceId)
     const { snapshotId, manifest } = captured
@@ -239,9 +242,9 @@ test('LocalService migration restricted port captures snapshot atomically, verif
     assert.doesNotThrow(() => structuredClone(captured), '快照返回必须是纯可序列化数据（不含路径或句柄）')
     assert.deepEqual(Object.keys(captured).sort(), ['manifest', 'snapshotId'])
 
-    assert.deepEqual(port.loadMigrationManifest(snapshotId), manifest)
-    assert.equal(port.hasMigrationSnapshotFiles(manifest), true)
-    const chunkBytes = port.readMigrationStagedFile({
+    assert.deepEqual(await port.loadMigrationManifest(snapshotId), manifest)
+    assert.equal(await port.hasMigrationSnapshotFiles(manifest), true)
+    const chunkBytes = await port.readMigrationStagedFile({
       snapshotId,
       fileName: manifest.chunks[0].fileName,
       sha256: manifest.chunks[0].sha256,
@@ -250,27 +253,27 @@ test('LocalService migration restricted port captures snapshot atomically, verif
     assert.ok(chunkBytes instanceof Uint8Array)
     assert.equal(Buffer.from(chunkBytes).toString('utf8').trim().split('\n').length, 2, 'NDJSON 行数与快照货品数一致')
 
-    port.writeMigrationProgress({ snapshotId, uploadedImageIds: [manifest.images[0].id] })
-    assert.deepEqual(port.readMigrationProgress(snapshotId), [manifest.images[0].id])
+    await port.writeMigrationProgress({ snapshotId, uploadedImageIds: [manifest.images[0].id] })
+    assert.deepEqual(await port.readMigrationProgress(snapshotId), [manifest.images[0].id])
 
     // 目录穿越防护：非法 snapshotId 不解析到暂存根之外
     const outsideSentinel = join(dir, 'sentinel.txt')
     await writeFile(outsideSentinel, 'keep')
-    assert.equal(port.loadMigrationManifest('../../..'), null)
-    assert.throws(() => port.readMigrationStagedFile({ snapshotId: '../', fileName: 'sentinel.txt', sha256: '', sizeBytes: 0 }))
-    port.discardMigrationSnapshot('..')
+    assert.equal(await port.loadMigrationManifest('../../..'), null)
+    await assert.rejects(() => port.readMigrationStagedFile({ snapshotId: '../', fileName: 'sentinel.txt', sha256: '', sizeBytes: 0 }))
+    await port.discardMigrationSnapshot('..')
     assert.equal(existsSync(outsideSentinel), true)
 
     // 暂存文件被外部篡改后 SHA/大小核验拒绝
     const stagingChunkPath = join(dir, 'migration-staging', snapshotId, manifest.chunks[0].fileName)
     await writeFile(stagingChunkPath, Buffer.from('{"tampered":true}\n'))
-    assert.throws(() => port.readMigrationStagedFile({
+    await assert.rejects(() => port.readMigrationStagedFile({
       snapshotId, fileName: manifest.chunks[0].fileName, sha256: manifest.chunks[0].sha256, sizeBytes: manifest.chunks[0].sizeBytes
     }), /摘要|缺失/)
 
-    port.discardMigrationSnapshot(snapshotId)
-    assert.equal(port.loadMigrationManifest(snapshotId), null)
-    assert.equal(port.hasMigrationSnapshotFiles(manifest), false)
+    await port.discardMigrationSnapshot(snapshotId)
+    assert.equal(await port.loadMigrationManifest(snapshotId), null)
+    assert.equal(await port.hasMigrationSnapshotFiles(manifest), false)
   } finally {
     service.close()
   }

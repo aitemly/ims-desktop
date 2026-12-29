@@ -124,7 +124,7 @@ before(async () => {
     }]
   })
   ;({ RemoteHttpClient } = await viteServer.ssrLoadModule('/src/main/remote/client.ts'))
-  ;({ RemoteGoodsDataAccess } = await viteServer.ssrLoadModule('/src/main/data-access/remote-goods.ts'))
+  ;({ RemoteGoodsDataAccess } = await viteServer.ssrLoadModule('/packages/adapter/src/remote-goods.ts'))
   ;({ RemoteImageResolver } = await viteServer.ssrLoadModule('/src/main/remote/image-resolver.ts'))
   ;({ MigrationService } = await viteServer.ssrLoadModule('/src/main/migration/service.ts'))
   const client = new RemoteHttpClient({
@@ -360,7 +360,7 @@ test('real service completes first migration end-to-end with image mapping, veri
   assert.equal(started.value.phase, 'completed')
   assert.deepEqual(started.value.result, { goodsCount: 2, colorCount: 3, imageCount: 2 })
   assert.equal(metadataPointer, null)
-  assert.equal(service.switchBlockReason(), null)
+  assert.equal(await service.switchBlockReason(), null)
   assert.equal(JSON.stringify(localSnapshot), snapshotCopy, 'local snapshot input objects unchanged')
 
   // 查询真实远端目录核对字段、来源与图片可读性

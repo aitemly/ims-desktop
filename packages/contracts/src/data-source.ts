@@ -21,16 +21,9 @@ export type DataSourceErrorCode = typeof DATA_SOURCE_ERROR_CODES[number]
 
 export type DataSourcePhase = 'idle' | 'checking' | 'draining' | 'committing'
 
-/** 判断跨 IPC 或直连抛出的错误是否为切换屏障拒绝或世代过期读取（兼容 code 与历史提示语） */
 export function isDataSourceTransitionReadError(value: unknown): boolean {
-  if (!value || typeof value !== 'object') return false
-  const record = value as { code?: unknown; message?: unknown }
-  if (record.code === 'STALE_DATA_SOURCE' || record.code === 'DATA_SOURCE_BUSY') return true
-  if (typeof record.message !== 'string') return false
-  return record.message.includes('STALE_DATA_SOURCE') ||
-    record.message.includes('DATA_SOURCE_BUSY') ||
-    record.message.includes('数据源已切换，请重新加载') ||
-    record.message.includes('正在切换数据源，请稍后重试')
+  return typeof value === 'object' && value !== null && 'code' in value &&
+    (value.code === 'STALE_DATA_SOURCE' || value.code === 'DATA_SOURCE_BUSY')
 }
 
 export function isDataSource(value: unknown): value is DataSource {

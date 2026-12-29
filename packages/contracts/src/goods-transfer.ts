@@ -110,5 +110,9 @@ export interface GoodsImportParseResult {
   inputs: GoodsInput[]
   baseline: string
   preview: Omit<ImportPreview, 'token' | 'fileName'>
-  previewHandle?: string
+}
+
+export interface GoodsImportSession {
+  previewHandle: string
+  preview: GoodsImportParseResult['preview']
 }

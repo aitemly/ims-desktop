@@ -265,3 +265,29 @@ sha512: ccc
     /sha512 不一致/
   )
 })
+
+test('failed installation restores the local service once and allows retry', async () => {
+  let recoveries = 0
+  const { service, updater } = makeService({ service: {
+    onInstallFailure: async () => { recoveries += 1 }
+  } })
+  updater.checkResult = { version: '0.11.0' }
+  await service.check()
+  await service.download()
+  updater.emit('update-downloaded', { version: '0.11.0' })
+  const install = updater.quitAndInstall.bind(updater)
+  updater.quitAndInstall = () => {
+    const error = new Error('installation failed')
+    updater.emit('error', error)
+    throw error
+  }
+  assert.equal((await service.install()).ok, false)
+  assert.equal(recoveries, 1)
+  updater.quitAndInstall = install
+  assert.equal((await service.install()).ok, true)
+  updater.emit('error', new Error('installer exited'))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(recoveries, 2)
+  assert.equal((await service.install()).ok, true)
+  service.dispose()
+})

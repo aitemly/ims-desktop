@@ -4,15 +4,14 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { DataSource } from '@ims/contracts'
-import type { Color, Goods, GoodsInput } from '@ims/contracts'
+import type { Color, Goods } from '@ims/contracts'
 import { TRANSFER_CHANNELS } from './ipc/channels'
 import { EXPORT_FIELDS, exportValue, type ExportRequest, type TransferResult } from '@ims/contracts'
-import type { GoodsImportParseResult } from '@ims/contracts'
 import { protectedHandle } from './auth-guard'
 import { documentHtml, documentWorkbook, exportFileBaseName, isImageField, type ExportDocument } from './goods-transfer-document'
 import { decoratePdfHtml, normalizePdfOptions, pdfExportTime, type PdfExportOptions } from '@ims/contracts'
-import { DataSourceError } from './data-source/errors'
-import type { DataSourceManager, GoodsImportTransfer } from './data-source/manager'
+import { DataSourceError } from '@ims/adapter/errors'
+import type { DataSourceManager } from '@ims/adapter/router'
 
 export interface ExportImageData {
   readonly bytes: Uint8Array
@@ -22,7 +21,7 @@ export type ExportImageLoader = (url: string) => Promise<ExportImageData | null>
 
 type Snapshot = { owner: number; expires: number; generation: number; source: DataSource } & (
   | { kind: 'export'; document: ExportDocument; html: string }
-  | { kind: 'import'; inputs: GoodsInput[]; baseline: string; previewHandle?: string }
+  | { kind: 'import'; previewHandle: string }
 )
 const snapshots = new Map<string, Snapshot>()
 const pendingImports = new Set<string>()
@@ -267,12 +266,14 @@ export function registerGoodsTransferHandlers(options: GoodsTransferHandlerOptio
     if ((await stat(filePath)).size > 20 * 1024 * 1024) throw new Error('Excel 文件不能超过 20 MB')
     const bytes = await readFile(filePath)
     if (bytes.byteLength > 20 * 1024 * 1024) throw new Error('Excel 文件不能超过 20 MB')
-    const parsed: GoodsImportParseResult = await manager.previewImport(bytes)
+    const parsed = await manager.previewImport(bytes)
     const after = activeNonNull()
     if (after.generation !== state.generation || after.active !== state.active) {
       throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新生成导入预览')
     }
-    const token = parsed.preview.issues.length === 0 ? remember(event.sender.id, after.generation, after.active, { kind: 'import', inputs: parsed.previewHandle ? [] : parsed.inputs, baseline: parsed.baseline, ...(parsed.previewHandle ? { previewHandle: parsed.previewHandle } : {}) }) : null
+    const token = parsed.preview.issues.length === 0
+      ? remember(event.sender.id, after.generation, after.active, { kind: 'import', previewHandle: parsed.previewHandle })
+      : null
     return { ...parsed.preview, fileName: basename(filePath), token }
   }))
 
@@ -282,7 +283,7 @@ export function registerGoodsTransferHandlers(options: GoodsTransferHandlerOptio
     if (snapshot.kind !== 'import' || pendingImports.has(token)) throw new Error('该批次正在导入或已完成，请重新预览')
     pendingImports.add(token)
     try {
-      const imported = await manager.confirmImport(snapshot.previewHandle ? [] : snapshot.inputs, snapshot.baseline, snapshot.previewHandle)
+      const imported = await manager.confirmImport(snapshot.previewHandle)
       snapshots.delete(token)
       return imported
     } finally { pendingImports.delete(token) }

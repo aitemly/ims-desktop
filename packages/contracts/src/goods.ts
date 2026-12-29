@@ -1,13 +1,3 @@
-import {
-  OUTCOME_UNKNOWN_CODE,
-  OUTCOME_UNKNOWN_MESSAGE,
-  isOutcomeUnknownError,
-  toContractError,
-  type ContractResult
-} from './api.ts'
-
-export { OUTCOME_UNKNOWN_CODE, OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError }
-
 export interface ColorAttributes {
   readonly unitPrice: number
   readonly weight: number
@@ -35,7 +25,7 @@ export interface Color extends ColorAttributes {
   readonly imageUrl: string | null
 }
 
-/** UI 使用的货品视图 DTO（版本字段仅远端存在，本地保持可选兼容） */
+/** UI 使用的货品视图 DTO（版本字段仅远端提供） */
 export interface Goods extends GoodsAttributes {
   readonly id: number
   readonly version?: string
@@ -146,18 +136,6 @@ export function volumeFromCartonSize(value: string): number | null {
 export function cartonsForStock(stock: number, capacity: number): number | null {
   if (!Number.isSafeInteger(stock) || stock < 0 || !Number.isSafeInteger(capacity) || capacity <= 0) return null
   return Math.floor(stock / capacity) + (stock % capacity === 0 ? 0 : 1)
-}
-
-/** 旧 GoodsMutationResult → 统一 ContractResult<Goods> */
-export function fromGoodsMutationResult(result: GoodsMutationResult): ContractResult<Goods> {
-  if (result.ok) return { ok: true, value: result.goods }
-  return { ok: false, error: toContractError({ message: result.message }, { code: 'GOODS_MUTATION_FAILED' }) }
-}
-
-/** 旧 GoodsUndoResult → 统一 ContractResult<string>（value 为撤销摘要） */
-export function fromGoodsUndoResult(result: GoodsUndoResult): ContractResult<string> {
-  if (result.ok) return { ok: true, value: result.summary }
-  return { ok: false, error: toContractError({ message: result.message }, { code: 'GOODS_UNDO_FAILED' }) }
 }
 
 const GOODS_IMAGE_FILE_NAME_PATTERN = new RegExp(`^[0-9a-f-]{36}\\.(${GOODS_IMAGE_EXTENSIONS.join('|')})$`)

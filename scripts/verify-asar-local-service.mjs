@@ -248,12 +248,12 @@ async function main() {
     const pngB64 = png.toString('base64')
     const pngLen = png.length
 
-    const realDefaultDb = path.join(os.homedir(), 'Library/Application Support/IMS Local/ims-local.db')
+    const realDefaultDb = path.join(os.homedir(), 'Library/Application Support/IMS Desktop/ims-local.db')
     const realDefaultMtimeBefore = fs.existsSync(realDefaultDb) ? fs.statSync(realDefaultDb).mtimeMs : null
 
     const fakeHome1 = fs.mkdtempSync(path.join(tempRoot, 'home1-'))
     fs.mkdirSync(path.join(fakeHome1, 'Library/Application Support'), { recursive: true })
-    const userDataDir = path.join(fakeHome1, 'Library/Application Support/IMS Local')
+    const userDataDir = path.join(fakeHome1, 'Library/Application Support/IMS Desktop')
     const run1 = await spawnPackaged(binaryPath, userDataDir, fakeHome1)
     let cdp1 = null
     try {
@@ -373,7 +373,7 @@ async function main() {
     // 第二轮：SIGKILL 主进程验证 utility 子进程通过 disconnect 自清理，不留孤儿
     const fakeHome2 = fs.mkdtempSync(path.join(tempRoot, 'home2-'))
     fs.mkdirSync(path.join(fakeHome2, 'Library/Application Support'), { recursive: true })
-    const run2 = await spawnPackaged(binaryPath, path.join(fakeHome2, 'Library/Application Support/IMS Local'), fakeHome2)
+    const run2 = await spawnPackaged(binaryPath, path.join(fakeHome2, 'Library/Application Support/IMS Desktop'), fakeHome2)
     try {
       const kids2 = await waitForChild(run2.pid, [], 15000, 'local utility child of second packaged run')
       const child2 = kids2.find((c) => c.cmd.includes('local-service-child')) || kids2[0]

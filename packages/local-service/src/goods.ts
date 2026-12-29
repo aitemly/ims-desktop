@@ -8,7 +8,7 @@ import {
 } from '@ims/contracts'
 import { goodsImageUrl, type LocalImageStore } from './image-store.ts'
 import { planGoodsImport } from './import-plan.ts'
-import type { GoodsDataAccess } from './types.ts'
+import type { GoodsDataAccess } from '@ims/contracts'
 
 export interface GoodsRow {
   id: number
@@ -274,8 +274,7 @@ function requireNumber(value: unknown, label: string, decimals: number, max = Nu
 
 function normalizeAttributes(
   input: Partial<Record<keyof GoodsAttributes, unknown>> | null,
-  label: string,
-  legacyVolume = 0
+  label: string
 ): GoodsAttributes {
   const cartonSize = normalizeCartonSize(input?.cartonSize === undefined ? '' : input.cartonSize)
   if (cartonSize === null) {
@@ -288,7 +287,7 @@ function normalizeAttributes(
   return {
     unitPrice: requireNumber(input?.unitPrice, `${label}单价`, 2, Number.MAX_SAFE_INTEGER / 100),
     cartonSize,
-    volume: cartonSize === '' ? requireNumber(legacyVolume, `${label}单箱体积`, MEASUREMENT_DECIMALS) : calculatedVolume,
+    volume: calculatedVolume,
     capacity: requireNumber(input?.capacity, `${label}容量`, 0),
     weight: requireNumber(input?.weight, `${label}重量`, MEASUREMENT_DECIMALS)
   }
@@ -354,7 +353,7 @@ function normalizeInput(value: unknown, existing?: Goods): GoodsInput {
     cartonSize: input?.cartonSize === undefined ? existing?.cartonSize ?? '' : input.cartonSize,
     capacity: input?.capacity === undefined ? existing?.capacity ?? 0 : input.capacity,
     weight: input?.weight === undefined ? existing?.weight : input.weight
-  }, '货品', existing?.cartonSize === '' ? existing.volume : 0)
+  }, '货品')
   return {
     name: optionalText(input?.name === undefined ? existing?.name ?? '' : input.name, '货品名称', 200),
     articleNumber: requireText(input?.articleNumber, '货号', 100),
@@ -493,358 +492,352 @@ export function createGoodsEngine(deps: { getDatabase: () => DatabaseSync; image
   const planImport = (inputs: readonly GoodsInput[], current: readonly Goods[]) =>
     planGoodsImport(inputs, current, (change, url) => imageStore.unchanged(change, url))
 
-const UNDO_HISTORY_LIMIT = 100
+  const UNDO_HISTORY_LIMIT = 100
+  const undoStack: UndoOperation[] = []
 
-const undoStack: UndoOperation[] = []
+  function previewGoodsBatch(values: unknown[]) {
+    const current = listGoods(getDatabase())
+    return planImport(validateGoodsBatch(values, current), current)
+  }
 
-function previewGoodsBatch(values: unknown[]) {
-  const current = listGoods(getDatabase())
-  return planImport(validateGoodsBatch(values, current), current)
-}
+  async function importGoodsBatch(values: unknown[], expectedBaseline?: string): Promise<ImportResult> {
+    const database = getDatabase()
+    const plan = previewGoodsBatch(values)
+    const baseline = expectedBaseline ?? plan.baseline
+    if (plan.baseline !== baseline) throw new GoodsValidationError('相关货品在预览后发生变化，请重新选择文件并核对变化后导入')
+    const staged: Awaited<ReturnType<typeof stageImages>>[] = []
+    const obsolete: string[] = []
+    try {
+      for (const item of plan.items) staged.push(await stageImages({ ...item.input, colors: item.colors.map((color) => color.input) }))
+      const result = inTransaction(database, () => {
+        // Staging yields to other mutations. Recheck the entire snapshot inside the transaction.
+        if (previewGoodsBatch(values).baseline !== baseline) {
+          throw new GoodsValidationError('相关货品在预览后发生变化，请重新选择文件并核对变化后导入')
+        }
+        const now = new Date().toISOString()
+        const insert = database.prepare(`INSERT INTO goods
+          (name, article_number, image_file, unit_price_cents, carton_size, volume, capacity, weight, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        const updateGoods = database.prepare('UPDATE goods SET name = ?, unit_price_cents = ?, carton_size = ?, volume = ?, capacity = ?, weight = ?, updated_at = ?, image_file = ? WHERE id = ?')
+        const updateColor = database.prepare('UPDATE goods_colors SET color_name = ?, color_name_source = ?, color_hex = ?, color_hex_source = ?, stock = ?, unit_price_cents = ?, weight = ?, image_file = ? WHERE id = ?')
+        const insertColor = database.prepare(`INSERT INTO goods_colors (goods_id, code, color_name, color_name_source, color_hex, color_hex_source, sort_order, stock, unit_price_cents, weight, image_file)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        for (const [index, { input, existing, goodsChanged, colors }] of plan.items.entries()) {
+          const images = staged[index]
+          if (!existing) {
+            const result = insert.run(input.name, input.articleNumber, images.main, Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.capacity, input.weight, now, now)
+            insertColors(database, Number(result.lastInsertRowid), colors.map(({ input: color }, i) => ({ ...color, imageFile: images.colors[i] })))
+            continue
+          }
+          if (!goodsChanged && colors.every((color) => !color.changed)) continue
+          const mainFile = input.image.kind === 'replace' ? images.main : existing.imageUrl ? imageStore.fileNameFromUrl(existing.imageUrl) : null
+          if (input.image.kind === 'replace' && existing.imageUrl) obsolete.push(imageStore.fileNameFromUrl(existing.imageUrl))
+          if (goodsChanged) updateGoods.run(input.name, Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.capacity, input.weight, now, mainFile, existing.id)
+          else database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(now, existing.id)
+          let sortOrder = (database.prepare('SELECT COALESCE(MAX(sort_order), -1) AS last FROM goods_colors WHERE goods_id = ?').get(existing.id) as { last: number }).last
+          for (const [i, { input: color, existing: previous, changed }] of colors.entries()) {
+            if (!changed) continue
+            const imageFile = color.image?.kind === 'replace' ? images.colors[i] : previous?.imageUrl ? imageStore.fileNameFromUrl(previous.imageUrl) : null
+            if (color.image?.kind === 'replace' && previous?.imageUrl) obsolete.push(imageStore.fileNameFromUrl(previous.imageUrl))
+            if (previous) updateColor.run(color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, color.stock, Math.round(color.unitPrice * 100), color.weight, imageFile, previous.id)
+            else insertColor.run(existing.id, color.code, color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, ++sortOrder, color.stock, Math.round(color.unitPrice * 100), color.weight, imageFile)
+          }
+        }
+        return { ...plan.summary, goodsCount: plan.summary.createdGoodsCount + plan.summary.updatedGoodsCount, colorCount: plan.summary.createdColorCount + plan.summary.updatedColorCount }
+      })
+      await deleteImages(obsolete)
+      return result
+    } catch (error) {
+      await deleteImages(staged.flatMap((images) => images.files))
+      throw error
+    }
+  }
 
-async function importGoodsBatch(values: unknown[], expectedBaseline?: string): Promise<ImportResult> {
-  const database = getDatabase()
-  const plan = previewGoodsBatch(values)
-  const baseline = expectedBaseline ?? plan.baseline
-  if (plan.baseline !== baseline) throw new GoodsValidationError('相关货品在预览后发生变化，请重新选择文件并核对变化后导入')
-  const staged: Awaited<ReturnType<typeof stageImages>>[] = []
-  const obsolete: string[] = []
-  try {
-    for (const item of plan.items) staged.push(await stageImages({ ...item.input, colors: item.colors.map((color) => color.input) }))
-    const result = inTransaction(database, () => {
-      // Staging yields to other mutations. Recheck the entire snapshot inside the transaction.
-      if (previewGoodsBatch(values).baseline !== baseline) {
-        throw new GoodsValidationError('相关货品在预览后发生变化，请重新选择文件并核对变化后导入')
-      }
-      const now = new Date().toISOString()
-      const insert = database.prepare(`INSERT INTO goods
-        (name, article_number, image_file, unit_price_cents, carton_size, volume, capacity, weight, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      const updateGoods = database.prepare('UPDATE goods SET name = ?, unit_price_cents = ?, carton_size = ?, volume = ?, capacity = ?, weight = ?, updated_at = ?, image_file = ? WHERE id = ?')
-      const updateColor = database.prepare('UPDATE goods_colors SET color_name = ?, color_name_source = ?, color_hex = ?, color_hex_source = ?, stock = ?, unit_price_cents = ?, weight = ?, image_file = ? WHERE id = ?')
-      const insertColor = database.prepare(`INSERT INTO goods_colors (goods_id, code, color_name, color_name_source, color_hex, color_hex_source, sort_order, stock, unit_price_cents, weight, image_file)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      for (const [index, { input, existing, goodsChanged, colors }] of plan.items.entries()) {
-        const images = staged[index]
+  async function deleteImages(files: Iterable<string | null>): Promise<void> {
+    await Promise.all([...new Set(files)].filter((file): file is string => file !== null).map(imageStore.delete))
+  }
+
+  async function stageImages(input: GoodsInput) {
+    const files: string[] = []
+    async function stage(image: GoodsImageChange | undefined): Promise<string | null> {
+      if (image?.kind !== 'replace') return null
+      const file = await imageStore.save(image.extension, image.data)
+      files.push(file)
+      return file
+    }
+    try {
+      const main = await stage(input.image)
+      const colors: Array<string | null> = []
+      for (const color of input.colors) colors.push(await stage(color.image))
+      return { main, colors, files }
+    } catch (error) {
+      await deleteImages(files)
+      throw error
+    }
+  }
+
+  async function createGoods(input: GoodsInput): Promise<Goods> {
+    const database = getDatabase()
+    const staged = await stageImages(input)
+    let id: number
+
+    try {
+      id = inTransaction(database, () => {
+        assertNoConflicts(database, input, null)
+        const colors = resolveColors(input.colors, staged.colors, [])
+        const now = new Date().toISOString()
+        const result = database
+          .prepare(
+            `INSERT INTO goods (name, article_number, image_file, unit_price_cents, carton_size, volume, capacity, weight, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            input.name, input.articleNumber, staged.main,
+            Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.capacity, input.weight, now, now
+          )
+        const goodsId = Number(result.lastInsertRowid)
+        insertColors(database, goodsId, colors)
+        return goodsId
+      })
+    } catch (error) {
+      await deleteImages(staged.files)
+      throw error
+    }
+
+    return getGoods(database, id)
+  }
+
+  async function updateGoods(id: number, input: GoodsInput): Promise<Goods> {
+    const database = getDatabase()
+    const staged = await stageImages(input)
+    let obsoleteImages: Array<string | null>
+
+    try {
+      // 旧图在事务内读取，避免与并发保存交错时误删或遗留文件
+      obsoleteImages = inTransaction(database, () => {
+        const existing = database.prepare('SELECT image_file, article_number FROM goods WHERE id = ?').get(id) as unknown as
+          | Pick<GoodsRow, 'image_file' | 'article_number'>
+          | undefined
         if (!existing) {
-          const result = insert.run(input.name, input.articleNumber, images.main, Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.capacity, input.weight, now, now)
-          insertColors(database, Number(result.lastInsertRowid), colors.map(({ input: color }, i) => ({ ...color, imageFile: images.colors[i] })))
-          continue
+          throw new GoodsValidationError('货品不存在或已被删除')
         }
-        if (!goodsChanged && colors.every((color) => !color.changed)) continue
-        const mainFile = input.image.kind === 'replace' ? images.main : existing.imageUrl ? imageStore.fileNameFromUrl(existing.imageUrl) : null
-        if (input.image.kind === 'replace' && existing.imageUrl) obsolete.push(imageStore.fileNameFromUrl(existing.imageUrl))
-        if (goodsChanged) updateGoods.run(input.name, Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.capacity, input.weight, now, mainFile, existing.id)
-        else database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(now, existing.id)
-        let sortOrder = (database.prepare('SELECT COALESCE(MAX(sort_order), -1) AS last FROM goods_colors WHERE goods_id = ?').get(existing.id) as { last: number }).last
-        for (const [i, { input: color, existing: previous, changed }] of colors.entries()) {
-          if (!changed) continue
-          const imageFile = color.image?.kind === 'replace' ? images.colors[i] : previous?.imageUrl ? imageStore.fileNameFromUrl(previous.imageUrl) : null
-          if (color.image?.kind === 'replace' && previous?.imageUrl) obsolete.push(imageStore.fileNameFromUrl(previous.imageUrl))
-          if (previous) updateColor.run(color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, color.stock, Math.round(color.unitPrice * 100), color.weight, imageFile, previous.id)
-          else insertColor.run(existing.id, color.code, color.colorName, color.colorNameSource!, color.colorHex, color.colorHexSource!, ++sortOrder, color.stock, Math.round(color.unitPrice * 100), color.weight, imageFile)
+        if (input.articleNumber !== existing.article_number) {
+          throw new GoodsValidationError('货号创建后不可修改')
         }
-      }
-      return { ...plan.summary, goodsCount: plan.summary.createdGoodsCount + plan.summary.updatedGoodsCount, colorCount: plan.summary.createdColorCount + plan.summary.updatedColorCount }
-    })
-    await deleteImages(obsolete)
-    return result
-  } catch (error) {
-    await deleteImages(staged.flatMap((images) => images.files))
-    throw error
-  }
-}
+        assertNoConflicts(database, input, id)
+        const previousColors = database.prepare(`SELECT ${COLOR_COLUMNS} FROM goods_colors WHERE goods_id = ?`)
+          .all(id) as unknown as ColorRow[]
+        const colors = resolveColors(input.colors, staged.colors, previousColors)
 
-async function deleteImages(files: Iterable<string | null>): Promise<void> {
-  await Promise.all([...new Set(files)].filter((file): file is string => file !== null).map(imageStore.delete))
-}
+        const nextImageFile =
+          input.image.kind === 'replace' ? staged.main : input.image.kind === 'remove' ? null : existing.image_file
+        database
+          .prepare(`UPDATE goods SET name = ?, article_number = ?, image_file = ?, unit_price_cents = ?,
+                    carton_size = ?, volume = ?, capacity = ?, weight = ?, updated_at = ? WHERE id = ?`)
+          .run(
+            input.name, input.articleNumber, nextImageFile,
+            Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.capacity, input.weight, new Date().toISOString(), id
+          )
+        database.prepare('DELETE FROM goods_colors WHERE goods_id = ?').run(id)
+        insertColors(database, id, colors)
 
-async function stageImages(input: GoodsInput) {
-  const files: string[] = []
-  async function stage(image: GoodsImageChange | undefined): Promise<string | null> {
-    if (image?.kind !== 'replace') return null
-    const file = await imageStore.save(image.extension, image.data)
-    files.push(file)
-    return file
-  }
-  try {
-    const main = await stage(input.image)
-    const colors: Array<string | null> = []
-    for (const color of input.colors) colors.push(await stage(color.image))
-    return { main, colors, files }
-  } catch (error) {
-    await deleteImages(files)
-    throw error
-  }
-}
+        const retained = new Set([nextImageFile, ...colors.map((color) => color.imageFile)])
+        return [existing.image_file, ...previousColors.map((color) => color.image_file)]
+          .filter((file) => !retained.has(file))
+      })
+    } catch (error) {
+      await deleteImages(staged.files)
+      throw error
+    }
 
-async function createGoods(input: GoodsInput): Promise<Goods> {
-  const database = getDatabase()
-  const staged = await stageImages(input)
-  let id: number
-
-  try {
-    id = inTransaction(database, () => {
-      assertNoConflicts(database, input, null)
-      const colors = resolveColors(input.colors, staged.colors, [])
-      const now = new Date().toISOString()
-      const result = database
-        .prepare(
-          `INSERT INTO goods (name, article_number, image_file, unit_price_cents, carton_size, volume, capacity, weight, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          input.name, input.articleNumber, staged.main,
-          Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.capacity, input.weight, now, now
-        )
-      const goodsId = Number(result.lastInsertRowid)
-      insertColors(database, goodsId, colors)
-      return goodsId
-    })
-  } catch (error) {
-    await deleteImages(staged.files)
-    throw error
+    await deleteImages(obsoleteImages)
+    return getGoods(database, id)
   }
 
-  return getGoods(database, id)
-}
+  function rememberUndo(operation: UndoOperation): void {
+    undoStack.push(operation)
+    if (undoStack.length > UNDO_HISTORY_LIMIT) undoStack.shift()
+  }
 
-async function updateGoods(id: number, input: GoodsInput): Promise<Goods> {
-  const database = getDatabase()
-  const staged = await stageImages(input)
-  let obsoleteImages: Array<string | null>
-
-  try {
-    // 旧图在事务内读取，避免与并发保存交错时误删或遗留文件
-    obsoleteImages = inTransaction(database, () => {
-      const existing = database.prepare('SELECT image_file, article_number FROM goods WHERE id = ?').get(id) as unknown as
-        | Pick<GoodsRow, 'image_file' | 'article_number'>
-        | undefined
+  async function updateColorStocks(id: number, stocks: ColorStockInput[]): Promise<Goods> {
+    const database = getDatabase()
+    // 库存没有变化时不写库、不入撤销栈，空保存不应改变排序或占用撤销步骤
+    const previous = inTransaction(database, () => {
+      const existing = database.prepare('SELECT id FROM goods WHERE id = ?').get(id)
       if (!existing) {
         throw new GoodsValidationError('货品不存在或已被删除')
       }
-      if (input.articleNumber !== existing.article_number) {
-        throw new GoodsValidationError('货号创建后不可修改')
+      const owned = database.prepare('SELECT id, stock FROM goods_colors WHERE goods_id = ?')
+        .all(id) as unknown as Array<Pick<ColorRow, 'id' | 'stock'>>
+      const ownedIds = new Map(owned.map((color) => [color.id, color.stock]))
+      if (stocks.length !== ownedIds.size || stocks.some((item) => !ownedIds.has(item.id))) {
+        throw new GoodsValidationError('颜色不存在或不属于当前货品')
       }
-      assertNoConflicts(database, input, id)
-      const previousColors = database.prepare(`SELECT ${COLOR_COLUMNS} FROM goods_colors WHERE goods_id = ?`)
-        .all(id) as unknown as ColorRow[]
-      const colors = resolveColors(input.colors, staged.colors, previousColors)
-
-      const nextImageFile =
-        input.image.kind === 'replace' ? staged.main : input.image.kind === 'remove' ? null : existing.image_file
-      database
-        .prepare(`UPDATE goods SET name = ?, article_number = ?, image_file = ?, unit_price_cents = ?,
-                  carton_size = ?, volume = ?, capacity = ?, weight = ?, updated_at = ? WHERE id = ?`)
-        .run(
-          input.name, input.articleNumber, nextImageFile,
-          Math.round(input.unitPrice * 100), input.cartonSize, input.volume, input.capacity, input.weight, new Date().toISOString(), id
-        )
-      database.prepare('DELETE FROM goods_colors WHERE goods_id = ?').run(id)
-      insertColors(database, id, colors)
-
-      const retained = new Set([nextImageFile, ...colors.map((color) => color.imageFile)])
-      return [existing.image_file, ...previousColors.map((color) => color.image_file)]
-        .filter((file) => !retained.has(file))
+      if (stocks.every((item) => ownedIds.get(item.id) === item.stock)) return null
+      const update = database.prepare('UPDATE goods_colors SET stock = ? WHERE id = ?')
+      for (const item of stocks) {
+        update.run(item.stock, item.id)
+      }
+      database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), id)
+      return stocks.map((item) => ({ id: item.id, stock: ownedIds.get(item.id) as number }))
     })
-  } catch (error) {
-    await deleteImages(staged.files)
-    throw error
+    if (previous) rememberUndo({ kind: 'stock', goodsId: id, previous, applied: stocks })
+    return getGoods(database, id)
   }
 
-  await deleteImages(obsoleteImages)
-  return getGoods(database, id)
-}
-
-function rememberUndo(operation: UndoOperation): void {
-  undoStack.push(operation)
-  if (undoStack.length > UNDO_HISTORY_LIMIT) undoStack.shift()
-}
-
-async function updateColorStocks(id: number, stocks: ColorStockInput[]): Promise<Goods> {
-  const database = getDatabase()
-  // 库存没有变化时不写库、不入撤销栈，空保存不应改变排序或占用撤销步骤
-  const previous = inTransaction(database, () => {
-    const existing = database.prepare('SELECT id FROM goods WHERE id = ?').get(id)
-    if (!existing) {
-      throw new GoodsValidationError('货品不存在或已被删除')
-    }
-    const owned = database.prepare('SELECT id, stock FROM goods_colors WHERE goods_id = ?')
-      .all(id) as unknown as Array<Pick<ColorRow, 'id' | 'stock'>>
-    const ownedIds = new Map(owned.map((color) => [color.id, color.stock]))
-    if (stocks.length !== ownedIds.size || stocks.some((item) => !ownedIds.has(item.id))) {
-      throw new GoodsValidationError('颜色不存在或不属于当前货品')
-    }
-    if (stocks.every((item) => ownedIds.get(item.id) === item.stock)) return null
-    const update = database.prepare('UPDATE goods_colors SET stock = ? WHERE id = ?')
-    for (const item of stocks) {
-      update.run(item.stock, item.id)
-    }
-    database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), id)
-    return stocks.map((item) => ({ id: item.id, stock: ownedIds.get(item.id) as number }))
-  })
-  if (previous) rememberUndo({ kind: 'stock', goodsId: id, previous, applied: stocks })
-  return getGoods(database, id)
-}
-
-async function removeGoods(ids: number[]): Promise<void> {
-  const database = getDatabase()
-  // 删除保持幂等：货品不存在时不推入撤销栈，直接视为已删除
-  const items = inTransaction(database, () => {
-    const snapshots: DeletedGoods[] = []
-    for (const id of ids) {
-      const goods = database.prepare(`SELECT ${GOODS_COLUMNS} FROM goods WHERE id = ?`).get(id) as unknown as GoodsRow | undefined
-      if (!goods) continue
-      const colors = database.prepare(`SELECT ${COLOR_COLUMNS} FROM goods_colors WHERE goods_id = ? ORDER BY sort_order`)
-        .all(id) as unknown as ColorRow[]
-      database.prepare('DELETE FROM goods WHERE id = ?').run(id)
-      snapshots.push({ goods, colors })
-    }
-    return snapshots
-  })
-  if (items.length === 0) return
-  const imageFiles = items.flatMap(({ goods, colors }) => [goods.image_file, ...colors.map((color) => color.image_file)])
-  await Promise.all(imageFiles.filter((file): file is string => file !== null).map(imageStore.trash))
-  rememberUndo({ kind: 'delete', items })
-}
-
-function undoDelete(operation: Extract<UndoOperation, { kind: 'delete' }>): GoodsUndoResult {
-  const database = getDatabase()
-  inTransaction(database, () => {
-    for (const { goods, colors } of operation.items) {
-      if (database.prepare('SELECT id FROM goods WHERE id = ?').get(goods.id)) {
-        throw new GoodsValidationError('货品已被恢复，无法重复撤销')
+  async function removeGoods(ids: number[]): Promise<void> {
+    const database = getDatabase()
+    // 删除保持幂等：货品不存在时不推入撤销栈，直接视为已删除
+    const items = inTransaction(database, () => {
+      const snapshots: DeletedGoods[] = []
+      for (const id of ids) {
+        const goods = database.prepare(`SELECT ${GOODS_COLUMNS} FROM goods WHERE id = ?`).get(id) as unknown as GoodsRow | undefined
+        if (!goods) continue
+        const colors = database.prepare(`SELECT ${COLOR_COLUMNS} FROM goods_colors WHERE goods_id = ? ORDER BY sort_order`)
+          .all(id) as unknown as ColorRow[]
+        database.prepare('DELETE FROM goods WHERE id = ?').run(id)
+        snapshots.push({ goods, colors })
       }
-      if (database.prepare('SELECT id FROM goods WHERE article_number = ?').get(goods.article_number)) {
-        throw new GoodsValidationError(`货号已被使用，无法撤销删除：${goods.article_number}`)
-      }
-      const findCodeOwner = database.prepare('SELECT id FROM goods_colors WHERE code = ?')
-      for (const color of colors) {
-        if (findCodeOwner.get(color.code)) {
-          throw new GoodsValidationError(`颜色编码已被使用，无法撤销删除：${color.code}`)
+      return snapshots
+    })
+    if (items.length === 0) return
+    const imageFiles = items.flatMap(({ goods, colors }) => [goods.image_file, ...colors.map((color) => color.image_file)])
+    await Promise.all(imageFiles.filter((file): file is string => file !== null).map(imageStore.trash))
+    rememberUndo({ kind: 'delete', items })
+  }
+
+  function undoDelete(operation: Extract<UndoOperation, { kind: 'delete' }>): GoodsUndoResult {
+    const database = getDatabase()
+    inTransaction(database, () => {
+      for (const { goods, colors } of operation.items) {
+        if (database.prepare('SELECT id FROM goods WHERE id = ?').get(goods.id)) {
+          throw new GoodsValidationError('货品已被恢复，无法重复撤销')
         }
+        if (database.prepare('SELECT id FROM goods WHERE article_number = ?').get(goods.article_number)) {
+          throw new GoodsValidationError(`货号已被使用，无法撤销删除：${goods.article_number}`)
+        }
+        const findCodeOwner = database.prepare('SELECT id FROM goods_colors WHERE code = ?')
+        for (const color of colors) {
+          if (findCodeOwner.get(color.code)) {
+            throw new GoodsValidationError(`颜色编码已被使用，无法撤销删除：${color.code}`)
+          }
+        }
+        database.prepare(
+          `INSERT INTO goods (id, name, article_number, image_file, unit_price_cents, carton_size, volume, capacity, weight, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          goods.id, goods.name, goods.article_number, goods.image_file,
+          goods.unit_price_cents, goods.carton_size, goods.volume, goods.capacity, goods.weight, goods.created_at, goods.updated_at
+        )
+        insertColors(database, goods.id, colors.map((color) => ({
+          id: color.id,
+          code: color.code,
+          colorName: color.color_name,
+          colorNameSource: color.color_name_source,
+          colorHex: color.color_hex,
+          colorHexSource: color.color_hex_source,
+          stock: color.stock,
+          unitPrice: color.unit_price_cents / 100,
+          weight: color.weight,
+          imageFile: color.image_file
+        })))
       }
-      database.prepare(
-        `INSERT INTO goods (id, name, article_number, image_file, unit_price_cents, carton_size, volume, capacity, weight, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        goods.id, goods.name, goods.article_number, goods.image_file,
-        goods.unit_price_cents, goods.carton_size, goods.volume, goods.capacity, goods.weight, goods.created_at, goods.updated_at
-      )
-      insertColors(database, goods.id, colors.map((color) => ({
-        id: color.id,
-        code: color.code,
-        colorName: color.color_name,
-        colorNameSource: color.color_name_source,
-        colorHex: color.color_hex,
-        colorHexSource: color.color_hex_source,
-        stock: color.stock,
-        unitPrice: color.unit_price_cents / 100,
-        weight: color.weight,
-        imageFile: color.image_file
-      })))
-    }
-  })
-  if (operation.items.length > 1) return { ok: true, summary: `已撤销删除 ${operation.items.length} 件货品` }
-  const { goods } = operation.items[0]
-  return { ok: true, summary: `已撤销删除货品「${goods.article_number}${goods.name ? `（${goods.name}）` : ''}」` }
-}
-
-function undoStock(operation: Extract<UndoOperation, { kind: 'stock' }>): GoodsUndoResult {
-  const database = getDatabase()
-  inTransaction(database, () => {
-    if (!database.prepare('SELECT id FROM goods WHERE id = ?').get(operation.goodsId)) {
-      throw new GoodsValidationError('货品不存在或已被删除，无法撤销库存修改')
-    }
-    const owned = database.prepare('SELECT id, stock FROM goods_colors WHERE goods_id = ?')
-      .all(operation.goodsId) as unknown as Array<Pick<ColorRow, 'id' | 'stock'>>
-    const ownedStocks = new Map(owned.map((color) => [color.id, color.stock]))
-    if (owned.length !== operation.applied.length || operation.applied.some((item) => !ownedStocks.has(item.id))) {
-      throw new GoodsValidationError('颜色已被编辑，无法撤销库存修改')
-    }
-    // Edits and imports retain color IDs. Only undo while the complete stock
-    // snapshot still matches this operation, before writing any previous value.
-    if (operation.applied.some((item) => ownedStocks.get(item.id) !== item.stock)) {
-      throw new GoodsValidationError('库存已发生变化，无法撤销此前的库存修改')
-    }
-    const update = database.prepare('UPDATE goods_colors SET stock = ? WHERE id = ?')
-    for (const item of operation.previous) {
-      update.run(item.stock, item.id)
-    }
-    database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?')
-      .run(new Date().toISOString(), operation.goodsId)
-  })
-  return { ok: true, summary: '已撤销库存修改' }
-}
-
-async function undoLastOperation(): Promise<GoodsUndoResult> {
-  const operation = undoStack.pop()
-  if (!operation) {
-    return { ok: false, message: '没有可撤销的操作' }
+    })
+    if (operation.items.length > 1) return { ok: true, summary: `已撤销删除 ${operation.items.length} 件货品` }
+    const { goods } = operation.items[0]
+    return { ok: true, summary: `已撤销删除货品「${goods.article_number}${goods.name ? `（${goods.name}）` : ''}」` }
   }
-  try {
-    const result = operation.kind === 'delete' ? undoDelete(operation) : undoStock(operation)
-    if (operation.kind === 'delete') {
-      const imageFiles = operation.items.flatMap(({ goods, colors }) => [goods.image_file, ...colors.map((color) => color.image_file)])
-      await Promise.all(imageFiles.filter((file): file is string => file !== null).map(imageStore.restore))
-    }
-    return result
-  } catch (error) {
-    if (error instanceof GoodsValidationError) {
-      return { ok: false, message: error.message }
-    }
-    throw error
-  }
-}
 
-async function toMutationResult(work: () => Promise<Goods>): Promise<GoodsMutationResult> {
-  try {
-    return { ok: true, goods: await work() }
-  } catch (error) {
-    if (error instanceof GoodsValidationError) {
-      return { ok: false, message: error.message }
-    }
-    throw error
-  }
-}
-
-function createLocalGoodsDataAccess(): GoodsDataAccess {
-  return {
-    list: () => listGoods(getDatabase()),
-    listPage: (_context, query: unknown) => listGoodsPage(getDatabase(), query),
-    listCartonSizes: () => listCartonSizes(getDatabase()),
-    create: (_context, input: unknown) =>
-      toMutationResult(() => createGoods(normalizeInput(input))),
-    update: (_context, id: unknown, input: unknown) =>
-      toMutationResult(async () => {
-        const goodsId = requireId(id)
-        const existing = getGoods(getDatabase(), goodsId)
-        return updateGoods(goodsId, normalizeInput(input, existing))
-      }),
-    updateStock: (_context, id: unknown, stocks: unknown) =>
-      toMutationResult(() => updateColorStocks(requireId(id), normalizeStocks(stocks))),
-    remove: (_context, id: unknown) => removeGoods([requireId(id)]),
-    removeMany: (_context, ids: unknown) => {
-      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100) {
-        throw new GoodsValidationError('每批需选择 1–100 件货品')
+  function undoStock(operation: Extract<UndoOperation, { kind: 'stock' }>): GoodsUndoResult {
+    const database = getDatabase()
+    inTransaction(database, () => {
+      if (!database.prepare('SELECT id FROM goods WHERE id = ?').get(operation.goodsId)) {
+        throw new GoodsValidationError('货品不存在或已被删除，无法撤销库存修改')
       }
-      return removeGoods([...new Set(ids.map((id) => requireId(id)))])
-    },
-    undo: () => undoLastOperation()
+      const owned = database.prepare('SELECT id, stock FROM goods_colors WHERE goods_id = ?')
+        .all(operation.goodsId) as unknown as Array<Pick<ColorRow, 'id' | 'stock'>>
+      const ownedStocks = new Map(owned.map((color) => [color.id, color.stock]))
+      if (owned.length !== operation.applied.length || operation.applied.some((item) => !ownedStocks.has(item.id))) {
+        throw new GoodsValidationError('颜色已被编辑，无法撤销库存修改')
+      }
+      // Edits and imports retain color IDs. Only undo while the complete stock
+      // snapshot still matches this operation, before writing any previous value.
+      if (operation.applied.some((item) => ownedStocks.get(item.id) !== item.stock)) {
+        throw new GoodsValidationError('库存已发生变化，无法撤销此前的库存修改')
+      }
+      const update = database.prepare('UPDATE goods_colors SET stock = ? WHERE id = ?')
+      for (const item of operation.previous) {
+        update.run(item.stock, item.id)
+      }
+      database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?')
+        .run(new Date().toISOString(), operation.goodsId)
+    })
+    return { ok: true, summary: '已撤销库存修改' }
   }
-}
+
+  async function undoLastOperation(): Promise<GoodsUndoResult> {
+    const operation = undoStack.pop()
+    if (!operation) {
+      return { ok: false, message: '没有可撤销的操作' }
+    }
+    try {
+      const result = operation.kind === 'delete' ? undoDelete(operation) : undoStock(operation)
+      if (operation.kind === 'delete') {
+        const imageFiles = operation.items.flatMap(({ goods, colors }) => [goods.image_file, ...colors.map((color) => color.image_file)])
+        await Promise.all(imageFiles.filter((file): file is string => file !== null).map(imageStore.restore))
+      }
+      return result
+    } catch (error) {
+      if (error instanceof GoodsValidationError) {
+        return { ok: false, message: error.message }
+      }
+      throw error
+    }
+  }
+
+  async function toMutationResult(work: () => Promise<Goods>): Promise<GoodsMutationResult> {
+    try {
+      return { ok: true, goods: await work() }
+    } catch (error) {
+      if (error instanceof GoodsValidationError) {
+        return { ok: false, message: error.message }
+      }
+      throw error
+    }
+  }
+
+  function createLocalGoodsDataAccess(): GoodsDataAccess {
+    return {
+      list: async () => listGoods(getDatabase()),
+      listPage: async (_context, query: unknown) => listGoodsPage(getDatabase(), query),
+      listCartonSizes: async () => listCartonSizes(getDatabase()),
+      create: (_context, input: unknown) =>
+        toMutationResult(() => createGoods(normalizeInput(input))),
+      update: (_context, id: unknown, input: unknown) =>
+        toMutationResult(async () => {
+          const goodsId = requireId(id)
+          const existing = getGoods(getDatabase(), goodsId)
+          return updateGoods(goodsId, normalizeInput(input, existing))
+        }),
+      updateStock: (_context, id: unknown, stocks: unknown) =>
+        toMutationResult(() => updateColorStocks(requireId(id), normalizeStocks(stocks))),
+      remove: async (_context, id: unknown) => removeGoods([requireId(id)]),
+      removeMany: async (_context, ids: unknown) => {
+        if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100) {
+          throw new GoodsValidationError('每批需选择 1–100 件货品')
+        }
+        return removeGoods([...new Set(ids.map((id) => requireId(id)))])
+      },
+      undo: () => undoLastOperation()
+    }
+  }
 
   return {
-    access: createLocalGoodsDataAccess() as GoodsDataAccess,
+    access: createLocalGoodsDataAccess(),
     listGoods: () => listGoods(getDatabase()),
     listGoodsPage: (query: unknown) => listGoodsPage(getDatabase(), query),
-    listCartonSizes: () => listCartonSizes(getDatabase()),
-    getGoods: (id: number) => getGoods(getDatabase(), id),
-    previewGoodsBatch: (values: unknown[]) => previewGoodsBatch(values),
-    importGoodsBatch: (values: unknown[], expectedBaseline?: string) => importGoodsBatch(values, expectedBaseline),
-    validateGoodsBatch: (values: unknown[], current: readonly Goods[] = []) => validateGoodsBatch(values, current),
+    previewGoodsBatch,
+    importGoodsBatch,
     clearUndo: () => { undoStack.length = 0 }
   }
 }
-
-export type GoodsEngine = ReturnType<typeof createGoodsEngine>

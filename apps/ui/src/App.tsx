@@ -528,7 +528,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
           {error && (
             <p className="banner-error" role="alert">
               <Icon name="alert" />{error}
-              <button type="button" className="link-button" onClick={retry}>{logoutError ? '重新登录' : isOutcomeUnknownError({ message: error }) ? '刷新核对' : '重试'}</button>
+              <button type="button" className="link-button" onClick={retry}>{logoutError ? '重新登录' : error === OUTCOME_UNKNOWN_MESSAGE ? '刷新核对' : '重试'}</button>
             </p>
           )}
 
@@ -687,7 +687,7 @@ function UnknownOutcomeBanner() {
   if (count === 0) return null
   return (
     <p className="banner-error outcome-unknown-banner" role="status">
-      <Icon name="alert" />有 {count} 笔远端写入结果未确认，请恢复连接并刷新列表核对，确认前请勿重复提交。
+      <Icon name="alert" />有 {count} 笔写入结果未确认，请恢复连接并刷新列表核对，确认前请勿重复提交。
       <button type="button" className="link-button" onClick={() => { void adapter.business.dataSource.acknowledgeUnknownOutcomes?.() }}>已核对</button>
     </p>
   )

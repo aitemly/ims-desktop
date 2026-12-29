@@ -93,7 +93,7 @@ function summarize(service: LocalService) {
   const dir = join(service.dataDir, 'goods-images')
   const imageFiles = existsSync(dir) ? readdirSync(dir).sort() : []
   return {
-    schemaVersion: (service.database.prepare('SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations').get() as { v: number }).v,
+    schemaVersion: service.database.prepare('PRAGMA user_version').get()!.user_version,
     goodsCount: page.overview.total,
     colorCount: page.overview.colors,
     totalStock: page.overview.stock,

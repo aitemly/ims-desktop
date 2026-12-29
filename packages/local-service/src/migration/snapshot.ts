@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { MIGRATION_SOURCE_SCHEMA_VERSION } from '@ims/contracts'
 import type { Goods, SnapshotManifest, SnapshotManifestChunk, SnapshotManifestImage } from '@ims/contracts'
 import {
   MAX_CHUNK_BYTES,
   MAX_CHUNK_GOODS,
   MAX_MIGRATION_IMAGE_BYTES,
-  SOURCE_SCHEMA_VERSION,
   computeManifestSha256,
   decimalText,
   sha256Hex
@@ -190,9 +190,9 @@ export function buildLocalMigrationSnapshotSync(options: {
     formatVersion: 1,
     snapshotId,
     sourceInstanceId: options.sourceInstanceId,
-    sourceSchemaVersion: SOURCE_SCHEMA_VERSION,
+    sourceSchemaVersion: MIGRATION_SOURCE_SCHEMA_VERSION,
     manifestSha256: computeManifestSha256({
-      sourceSchemaVersion: SOURCE_SCHEMA_VERSION,
+      sourceSchemaVersion: MIGRATION_SOURCE_SCHEMA_VERSION,
       goodsCount: goods.length,
       colorCount,
       imageCount: manifestImages.length,

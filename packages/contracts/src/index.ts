@@ -1,25 +1,7 @@
+export type { DataAccessContext, GoodsDataAccess, GoodsDataDispatcher } from './access.ts'
 // 纯类型与纯函数契约层入口：禁止在此文件引入 Electron、Node 内置模块、React 或宿主代码。
-export {
-  API_ERROR_CODES,
-  OUTCOME_UNKNOWN_CODE,
-  OUTCOME_UNKNOWN_MESSAGE,
-  fromApiResult,
-  fromRemoteResult,
-  fromTransferResult,
-  isOutcomeUnknownError,
-  runAsContractResult,
-  toApiFailure,
-  toContractError
-} from './api.ts'
-export type {
-  ApiErrorCode,
-  ApiFailure,
-  ApiResult,
-  AuthResult,
-  ContractError,
-  ContractResult,
-  SettingsResult
-} from './api.ts'
+export { API_ERROR_CODES, OUTCOME_UNKNOWN_CODE, OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } from './api.ts'
+export type { ApiErrorCode, ApiFailure, ApiResult } from './api.ts'
 
 export type {
   DisableLoginRequest,
@@ -44,8 +26,6 @@ export {
   GOODS_IMAGE_MAX_BYTES,
   MEASUREMENT_DECIMALS,
   cartonsForStock,
-  fromGoodsMutationResult,
-  fromGoodsUndoResult,
   goodsImageFileName,
   goodsImageUrl,
   isGoodsImageFileName,
@@ -126,7 +106,7 @@ export type {
   SwitchPrecheckRequest
 } from './data-source.ts'
 
-export { fromMigrationResult, LOCAL_SOURCE_INSTANCE_METADATA_KEY, MIGRATION_POINTER_METADATA_KEY, MIGRATION_SOURCE_SCHEMA_VERSION } from './migration.ts'
+export { LOCAL_SOURCE_INSTANCE_METADATA_KEY, MIGRATION_POINTER_METADATA_KEY, MIGRATION_SOURCE_SCHEMA_VERSION } from './migration.ts'
 export type {
   MigrationPhase,
   MigrationPrecheckInfo,
@@ -181,7 +161,7 @@ export type {
   UpdateClient
 } from './clients.ts'
 
-export type { GoodsImportParseResult, ImportImageInspection, ImportImageInspector } from './goods-transfer.ts'
+export type { GoodsImportSession, GoodsImportParseResult, ImportImageInspection, ImportImageInspector } from './goods-transfer.ts'
 export type {
   LocalMigrationStagingPort,
   SnapshotManifest,

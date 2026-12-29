@@ -72,7 +72,7 @@ pnpm run test:ui:isolated # 在只有 contracts/mock-service/ui 三包的隔离�
 
 浏览器预览可用 URL 参数切换场景：`?scenario=empty`（空目录）、`?scenario=remote-unavailable`（活动源为远端但远端不可用，展示无服务隔离页并可切回本地）。`test:ui` 保持原有 Electron 生产构建语义，不受浏览器入口影响。
 
-`mock.html` 和 `vite.mock.config.mjs` 作为兼容入口保留（加载同一个类型化浏览器入口），不再手写 `window.*Api`。
+浏览器预览统一使用 `pnpm run dev:ui`。
 ```
 
 `build` 会先执行类型检查，再构建主进程、预加载脚本和渲染进程。`start` 使用生产构建启动应用。
@@ -86,7 +86,7 @@ pnpm run test:ui:isolated # 在只有 contracts/mock-service/ui 三包的隔离�
 - `pnpm run test:local-service:asar`：执行 `electron-builder --dir` 打包并直接启动 `.app` 二进制（通过 `HOME`/`CFFIXED_USER_HOME` 指向临时家目录隔离用户数据，并断言真实默认库 mtime 不变），用 CDP 验证 ASAR 内子进程模块/chunk/`exceljs`/`node:sqlite` 解析、图片与业务读写、子进程崩溃恢复、优雅退出回收无僵尸与业务库重开、主进程被 SIGKILL 后子进程 disconnect 自清理。
 - `pnpm run bench:local-process`：同 Task 01 基准数据集与采样口径测量生产 Utility Process 链路性能（含主进程+子进程总 RSS）。
 
-`test:app-storage` 构建后通过独立 Electron 子进程验证应用存储与本地业务库分离（纯远端装配零业务文件创建、旧库锁迁移、业务库损坏后应用锁与设置/远端配置仍可用、迁移后应用库丢失保持锁定不回退）。
+`test:app-storage` 使用独立 Electron 进程验证全新安装、配置持久化、业务库损坏时的应用锁与设置，以及配置库损坏时的锁定页面。
 
 `test:ui` 构建后使用 Electron 隔离窗口验证分页、滚动加载、拖动多选、当前页全选、右键批量删除与撤销、不同窗口尺寸、字段选择、导出预览、取消保存、Excel/PDF 文件生成及导入校验和确认。测试使用临时数据库，截图、生成文件和结果保存在命令输出的临时目录中。
 
@@ -125,5 +125,5 @@ pnpm run test:pure-remote:e2e
 - `tests/helpers/local-test-assembly.mjs` 的 `createLocalTestAssembly(options)`：公共本地测试装配工厂，接收一个 `LocalService` 实例与 `load` 函数，通过真实模块一次性创建并注册 Auth/Settings/Goods/DataSource/Transfer Handler（支持 `registerIpcHandlers: false` 纯后端模式与显式 `inspectorFactory`/`loadImage`/`importTemplate`）。`tests/goods.test.mjs` 的主装配已迁入该工厂。
 - 纯本地实例夹具在 `tests/helpers/in-process-local.ts`（仅供纯本地单测）；真实 `ims-service` 临时库启停与 HTTP 助手在 `tests/helpers/real-ims-service.mjs`；CDP/隔离家目录驱动在 `scripts/lib/cdp-e2e-helpers.mjs`。
 - **产品实际入口桌面冒烟**：`pnpm run test:production-smoke`（脚本 `scripts/verify-production-smoke.mjs`）对 standard / remote-only / dual-source / no-source 四个变体分别构建，随后直接以 `out/main/index.js` 真实入口启动 Electron（走 `runDesktopApplication` 与各生产装配工厂，**零手工注册 Handler**），通过真实窗口 Preload Bridge 验证全部关键 IPC 通道无 `No handler registered`、本地 CRUD/导出与重启持久化、纯远端无本地子进程、无源 `active: null` 门禁均符合预期，结束后自动恢复标准 `out/` 构建。
-- **回退演练**：`pnpm run test:rollback-drills`（同时包含在 `pnpm test` 中，`tests/rollback-drills.test.mjs`）覆盖：配置首次迁移写入失败回滚原库哈希不变与重试恢复、`password_version` 保留、配置分离后改密码重启不复活旧业务库密码、全连接关闭后的整目录离线备份兼容恢复（不混用半套快照）、超版本业务 schema 拒绝降级写库。另有子进程异常演练见 `test:local-process`（或别名 `test:utility`）。
+- `pnpm run test:rollback-drills` 覆盖当前数据目录的离线备份恢复，并检查更高版本的业务库会被拒绝打开。
 - 计划建议命令别名：`pnpm run test:utility` → `test:local-process`；`pnpm run test:desktop:remote-only` → `test:pure-remote:e2e`。打包产物验证命令：`pnpm run test:release-artifacts`。

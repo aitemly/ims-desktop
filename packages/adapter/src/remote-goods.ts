@@ -10,10 +10,10 @@ import type {
   GoodsSortField,
   GoodsUndoResult
 } from '@ims/contracts'
-import type { DataAccessContext, GoodsDataAccess } from './types'
+import type { AdapterContext, GoodsBackend } from './router.ts'
 import { OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } from '@ims/contracts'
-import type { RemoteRequestOptions } from '../remote/client'
-import type { RemoteRequester } from '../remote/service'
+import type { RemoteRequestOptions } from './http.ts'
+import type { RemoteRequester } from './http.ts'
 import { REMOTE_SOURCE_CAPABILITIES } from '@ims/contracts'
 
 const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER
@@ -183,16 +183,16 @@ function safeIntInput(value: unknown, label: string): number {
 }
 
 /**
- * 远端 `GoodsDataAccess`：只负责 API DTO 转换、版本缓存和 HTTP 映射。
+ * 远端 `GoodsBackend`：只负责 API DTO 转换、版本缓存和 HTTP 映射。
  * 写请求绝不重试或访问本地；未缓存版本时拒绝提交，绝不自动查询最新版本绕过乐观锁。
  */
-export class RemoteGoodsDataAccess implements GoodsDataAccess {
+export class RemoteGoodsDataAccess implements GoodsBackend {
   readonly capabilities = { undo: REMOTE_SOURCE_CAPABILITIES.undo, importExcel: REMOTE_SOURCE_CAPABILITIES.importExcel }
   private readonly versions = new Map<string, string>()
 
   constructor(private readonly client: RemoteRequester) {}
 
-  async list(context: DataAccessContext): Promise<Goods[]> {
+  async list(context: AdapterContext): Promise<Goods[]> {
     const first = await this.fetchPage(context, { page: 1, pageSize: 100 })
     const items = [...first.items]
     const pageCount = Math.ceil(first.total / 100)
@@ -203,7 +203,7 @@ export class RemoteGoodsDataAccess implements GoodsDataAccess {
     return items
   }
 
-  async listPage(context: DataAccessContext, query: unknown): Promise<GoodsPage> {
+  async listPage(context: AdapterContext, query: unknown): Promise<GoodsPage> {
     if (!isRecord(query)) throw new RemoteGoodsError('INVALID_INPUT', '分页查询参数格式不正确')
     const page = query.page
     const pageSize = query.pageSize
@@ -234,7 +234,7 @@ export class RemoteGoodsDataAccess implements GoodsDataAccess {
     return this.fetchPage(context, { page, pageSize, keyword, sortField, sortOrder })
   }
 
-  async listCartonSizes(context: DataAccessContext): Promise<string[]> {
+  async listCartonSizes(context: AdapterContext): Promise<string[]> {
     const value = await this.requestValue<unknown>({ path: '/api/v1/goods/carton-sizes', signal: context.signal })
     if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
       throw new RemoteGoodsError('INVALID_SERVER_RESPONSE', '箱规列表格式不正确')
@@ -242,7 +242,7 @@ export class RemoteGoodsDataAccess implements GoodsDataAccess {
     return value
   }
 
-  async create(context: DataAccessContext, input: unknown): Promise<GoodsMutationResult> {
+  async create(context: AdapterContext, input: unknown): Promise<GoodsMutationResult> {
     return this.mutation(async () => {
       const body = await this.toRemoteInput(input, false)
       const response = await this.client.request<unknown>({
@@ -259,7 +259,7 @@ export class RemoteGoodsDataAccess implements GoodsDataAccess {
     })
   }
 
-  async update(context: DataAccessContext, id: unknown, input: unknown): Promise<GoodsMutationResult> {
+  async update(context: AdapterContext, id: unknown, input: unknown): Promise<GoodsMutationResult> {
     const goodsId = safeIntInput(id, '货品 ID')
     const version = this.versions.get(this.key(context, goodsId))
     if (!version) return { ok: false, message: '请重新加载货品后再保存' }
@@ -281,7 +281,7 @@ export class RemoteGoodsDataAccess implements GoodsDataAccess {
     })
   }
 
-  async updateStock(context: DataAccessContext, id: unknown, stocks: unknown): Promise<GoodsMutationResult> {
+  async updateStock(context: AdapterContext, id: unknown, stocks: unknown): Promise<GoodsMutationResult> {
     const goodsId = safeIntInput(id, '货品 ID')
     const version = this.versions.get(this.key(context, goodsId))
     if (!version) return { ok: false, message: '请重新加载货品后再修改库存' }
@@ -309,7 +309,7 @@ export class RemoteGoodsDataAccess implements GoodsDataAccess {
     })
   }
 
-  async remove(context: DataAccessContext, id: unknown): Promise<void> {
+  async remove(context: AdapterContext, id: unknown): Promise<void> {
     const goodsId = safeIntInput(id, '货品 ID')
     const version = this.versions.get(this.key(context, goodsId))
     if (!version) throw new RemoteGoodsError('CONFLICT', '请刷新列表后再删除货品')
@@ -328,7 +328,7 @@ export class RemoteGoodsDataAccess implements GoodsDataAccess {
     this.versions.delete(this.key(context, goodsId))
   }
 
-  async removeMany(context: DataAccessContext, ids: unknown): Promise<void> {
+  async removeMany(context: AdapterContext, ids: unknown): Promise<void> {
     if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100) {
       throw new RemoteGoodsError('INVALID_INPUT', '每批需选择 1–100 件货品')
     }
@@ -353,12 +353,12 @@ export class RemoteGoodsDataAccess implements GoodsDataAccess {
     for (const item of items) this.versions.delete(this.key(context, Number(item.id)))
   }
 
-  async undo(_context: DataAccessContext): Promise<GoodsUndoResult> {
+  async undo(_context: AdapterContext): Promise<GoodsUndoResult> {
     return { ok: false, message: '远端撤销能力尚未开放' }
   }
 
   private async fetchPage(
-    context: DataAccessContext,
+    context: AdapterContext,
     query: {
       page: number
       pageSize: number
@@ -520,11 +520,11 @@ export class RemoteGoodsDataAccess implements GoodsDataAccess {
     }
   }
 
-  private remember(context: DataAccessContext, goods: Goods): void {
+  private remember(context: AdapterContext, goods: Goods): void {
     if (goods.version) this.versions.set(this.key(context, goods.id), goods.version)
   }
 
-  private key(context: DataAccessContext, id: number): string {
+  private key(context: AdapterContext, id: number): string {
     return `${context.generation}:${id}`
   }
 }

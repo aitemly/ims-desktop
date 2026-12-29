@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
 
-export const SOURCE_SCHEMA_VERSION = 14
 export const MAX_CHUNK_BYTES = 8 * 1024 * 1024
 export const MAX_CHUNK_GOODS = 500
 export const MAX_MIGRATION_IMAGE_BYTES = 10 * 1024 * 1024

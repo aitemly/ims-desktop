@@ -82,8 +82,7 @@ function inspectPureRemoteAsar(asarPath, label) {
   assert.equal(asarPkg.devDependencies?.['@ims/local-service'], undefined)
 
   const mainCode = asar.extractFile(asarPath, 'out/main/index.js').toString('utf8')
-  // 注：app-storage 配置迁移兼容读取器可能保留旧库文件名字符串（只读迁移应用锁/设置），此处断言业务服务与子进程实现特征零出现
-  for (const forbidden of ['local-service-child', 'createLocalRpcServer', '@ims/local-service', 'migration-staging', 'product-images', 'CREATE TABLE goods']) {
+  for (const forbidden of ['local-service-child', 'createLocalRpcServer', '@ims/local-service', 'migration-staging', 'ims-local.db', 'createRpcLocalGoodsBackend', 'CREATE TABLE goods']) {
     assert.ok(!mainCode.includes(forbidden), `${label}: main bundle must not contain local-service marker ${forbidden}`)
   }
   return { entriesChecked: entries.length, asarPkgDeps: Object.keys(asarPkg.dependencies ?? {}) }
@@ -113,15 +112,16 @@ function main() {
     if (fs.existsSync(ws)) fs.rmSync(ws, { recursive: true, force: true })
     fs.mkdirSync(ws, { recursive: true })
 
-    // 只复制 contracts 与 mock-service（mock-service 零本地依赖）；绝不复制 packages/local-service
+    // 只复制远端构建所需的包
     fs.mkdirSync(path.join(ws, 'packages'), { recursive: true })
-    for (const pkgName of ['contracts', 'mock-service']) {
+    for (const pkgName of ['adapter', 'contracts', 'mock-service']) {
       copyDirFiltered(path.join(rootDir, 'packages', pkgName), path.join(ws, 'packages', pkgName), (_p, e) => ['node_modules', 'dist', 'out'].includes(e.name))
     }
-    // src 排除本地子进程目录与本地能力组合 bootstrap.ts
+    fs.rmSync(path.join(ws, 'packages/adapter/src/local.ts'))
+    // 同时剥离本地迁移实现、进程管理和装配入口
     copyDirFiltered(path.join(rootDir, 'src'), path.join(ws, 'src'), (full) => {
       const rel = path.relative(rootDir, full).replaceAll(path.sep, '/')
-      return rel === 'src/main/local-process' || rel === 'src/main/bootstrap.ts' || rel.startsWith('src/main/local-process/')
+      return rel === 'src/main/migration' || rel === 'src/main/local-process' || rel === 'src/main/bootstrap.ts' || rel.startsWith('src/main/local-process/')
     })
     copyDirFiltered(path.join(rootDir, 'apps'), path.join(ws, 'apps'), (_p, e) => ['node_modules', 'dist', 'out'].includes(e.name))
     copyDirFiltered(path.join(rootDir, 'scripts'), path.join(ws, 'scripts'), (_p, e) => e.name === 'node_modules')

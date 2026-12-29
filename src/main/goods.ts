@@ -1,6 +1,6 @@
 import { GOODS_CHANNELS } from './ipc/channels'
 import { protectedHandle } from './auth-guard'
-import type { GoodsDataDispatcher } from './data-access/types'
+import type { GoodsDataDispatcher } from '@ims/contracts'
 
 /**
  * 业务通道只注册一次，并始终委托给注入的调度入口（生产环境为 DataSourceManager）。

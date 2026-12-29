@@ -18,7 +18,7 @@ export function boundaryForPath(relPath) {
     normalized === 'src/main/image-protocol.ts' ||
     normalized === 'src/main/desktop-runner.ts' ||
     normalized === 'src/main/goods.ts' ||
-    normalized.startsWith('src/main/remote-only/') ||
+    normalized === 'src/main/composition.ts' ||
     normalized === 'src/main/entries/remote-only-main.ts' ||
     normalized === 'src/main/entries/no-source-main.ts'
   ) return 'remote-only-host'
@@ -26,7 +26,7 @@ export function boundaryForPath(relPath) {
   if (normalized === 'src/main/goods-transfer.ts') return 'transfer-orchestrator'
   if (normalized.startsWith('src/main/app-storage/')) return 'app-storage'
   if (normalized.startsWith('packages/local-service/')) return 'local-service'
-  if (normalized.startsWith('packages/adapter-remote/') || normalized.startsWith('src/main/adapter-remote/')) return 'adapter-remote'
+  if (normalized.startsWith('packages/adapter/')) return 'adapter'
   if (normalized.startsWith('packages/mock-service/src/')) return 'mock-service'
   if (normalized.startsWith('apps/ui/src/') || normalized.startsWith('packages/ui/src/')) return 'ui-workspace'
   if (normalized.startsWith('src/renderer/')) return 'desktop-shell'
@@ -272,7 +272,7 @@ export function checkAnalyzedFiles(analyses) {
         else if (isReactImport(spec)) fail(item.kind, `local-service 禁止${tag} React：${spec}`, item.line)
         else if (isMainImplementationImport(relPath, spec)) {
           fail(item.kind, `local-service 禁止${tag}主进程实现：${spec}`, item.line)
-        } else if (spec.startsWith('@ims/adapter-remote') || (resolveRelative(relPath, spec)?.startsWith('packages/adapter-remote'))) {
+        } else if (spec.startsWith('@ims/adapter') || (resolveRelative(relPath, spec)?.startsWith('packages/adapter'))) {
           fail(item.kind, `local-service 禁止${tag}远端适配器：${spec}`, item.line)
         }
       } else if (boundary === 'local-process-rpc-client') {
@@ -281,7 +281,7 @@ export function checkAnalyzedFiles(analyses) {
         else if (resolved === 'src/main/database' || resolved === 'src/main/local-service-host' || resolved === 'src/main/goods') fail(item.kind, `本地 RPC 客户端禁止依赖主进程同进程数据库兜底：${spec}`, item.line)
       } else if (boundary === 'remote-only-host') {
         const resolved = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
-        if (spec === '@ims/local-service' || spec.startsWith('@ims/local-service/') || (resolved && resolved.startsWith('packages/local-service'))) {
+        if (spec === '@ims/adapter/local' || spec === '@ims/local-service' || spec.startsWith('@ims/local-service/') || (resolved && resolved.startsWith('packages/local-service'))) {
           fail(item.kind, `纯远端/宿主公共模块禁止以任何形式（含类型）解析 @ims/local-service：${spec}`, item.line)
         } else if (resolved && (resolved.startsWith('src/main/local-process') || resolved === 'src/main/bootstrap' || resolved === 'src/main/local-service-host' || resolved === 'src/main/database' || resolved.startsWith('src/main/goods-import') || resolved.startsWith('src/main/migrations') || resolved.startsWith('src/main/migration/') || resolved.startsWith('tests/'))) {
           fail(item.kind, `纯远端/宿主公共模块禁止导入本地服务、子进程或本地测试夹具实现：${spec}`, item.line)
@@ -300,18 +300,17 @@ export function checkAnalyzedFiles(analyses) {
         const localTargets = new Set(['src/main/database', 'src/main/goods', 'src/main/goods-images', 'src/main/goods-import'])
         if (spec === 'node:sqlite' || spec === 'sqlite') fail(item.kind, `导入导出编排禁止直连 SQLite：${spec}`, item.line)
         else if (localTargets.has(resolved) || resolved.startsWith('src/main/migrations')) fail(item.kind, `导入导出编排禁止导入本地数据库或本地业务读写实现：${spec}`, item.line)
-      } else if (boundary === 'adapter-remote') {
+      } else if (boundary === 'adapter') {
         const resolvedAdapter = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
-        if (spec === 'node:sqlite' || spec === 'sqlite' || resolvedAdapter === 'src/main/database' || resolvedAdapter.startsWith('src/main/goods') || resolvedAdapter.startsWith('src/main/migrations')) fail(item.kind, `adapter-remote 禁止直连 SQLite 或本地业务实现：${spec}`, item.line)
-        else if (spec.includes('local-service') || resolveRelative(relPath, spec)?.startsWith('packages/local-service')) {
-          fail(item.kind, `adapter-remote 禁止依赖 local-service：${spec}`, item.line)
+        if (spec !== '@ims/contracts' && spec !== 'node:crypto' && !resolvedAdapter.startsWith('packages/adapter/src/')) {
+          fail(item.kind, `adapter 仅可引用契约、包内模块和 node:crypto：${spec}`, item.line)
         }
       }
     }
 
     if (boundary === 'migration-coordinator' || boundary === 'transfer-orchestrator') {
       for (const call of analysis.globalRefs.filter((r) => r.name === 'getDatabase')) {
-        fail('no-local-db-call', `禁止调用兼容全局 getDatabase()（须使用显式注入的服务快照/端口）`, call.line)
+        fail('no-local-db-call', `禁止调用全局 getDatabase()（须使用显式注入的服务快照/端口）`, call.line)
       }
     }
 

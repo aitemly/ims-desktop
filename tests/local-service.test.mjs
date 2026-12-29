@@ -74,7 +74,7 @@ test('host local adapter delegates to a single LocalService-owned DB connection 
 
     assert.equal(dbModule.isBusinessDatabaseOpen(), false)
     const info = dbModule.initializeDatabase()
-    assert.equal(info.schemaVersion, 14)
+    assert.equal(info.schemaVersion, 1)
     const hostService = hostModule.getDefaultLocalService()
     assert.equal(dbModule.getDatabase(), hostService.database, 'getDatabase returns exact LocalService-owned DatabaseSync connection')
 

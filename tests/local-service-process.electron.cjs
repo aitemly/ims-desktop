@@ -290,7 +290,7 @@ async function main() {
       action: 'create',
       input: input('OUTCOME-LIVE-1', { colors: [{ code: 'OUTCOME-LIVE-C1', colorHex: '#112233', stock: 7 }] })
     }, { timeoutMs: 150 })
-    await assert.rejects(writeP, (e) => e?.code === 'OUTCOME_UNKNOWN' && /OUTCOME_UNKNOWN/.test(e.message))
+    await assert.rejects(writeP, (e) => e?.code === 'OUTCOME_UNKNOWN' && /写入结果未确认/.test(e.message))
     assert.equal(client.hasUnresolvedWrites(), true)
     assert.equal(client.getStatus().state, 'ready', 'live child process continues running after write timeout')
     assert.equal(client.getStatus().pid, pidBefore)
@@ -334,9 +334,9 @@ async function main() {
     const parsed = await mainComp.dataSourceManager.previewImport(xlsxBytes)
     assert.equal(parsed.preview.issues.length, 0, JSON.stringify(parsed.preview.issues.slice(0, 3)))
     assert.ok(parsed.previewHandle, 'previewHandle returned')
-    assert.equal(parsed.inputs.length, 0, 'heavy import inputs stay in child cache instead of crossing back to main')
+    assert.equal('inputs' in parsed, false, 'heavy import inputs stay in child cache instead of crossing back to main')
 
-    const imported = await mainComp.dataSourceManager.confirmImport(parsed.inputs, parsed.baseline, parsed.previewHandle)
+    const imported = await mainComp.dataSourceManager.confirmImport(parsed.previewHandle)
     assert.equal(imported.goodsCount, 1, JSON.stringify(imported))
     const saved = (await mainComp.dataSourceManager.list()).find((g) => g.articleNumber === 'BIG-XLSX-1')
     assert.ok(saved && saved.imageUrl, 'imported goods has saved main picture')
@@ -361,7 +361,7 @@ async function main() {
     client.killChild()
     await waitUntil(() => client.getStatus().state === 'ready' && client.getStatus().pid && client.getStatus().pid !== oldPid, 15000, 'auto restart after crash')
     await assert.rejects(
-      client.request('import.confirm', { previewHandle: parsed.previewHandle, baseline: parsed.baseline }),
+      client.request('import.confirm', { previewHandle: parsed.previewHandle }),
       (e) => e?.code === 'IMPORT_PREVIEW_EXPIRED'
     )
   })
@@ -449,8 +449,8 @@ async function main() {
     void baselineCount
 
     // 本地故障不影响远端：直接用 DataSourceManager 路由验证活动远端时本地进程不在也不影响远端读取
-    const { DataSourceManager } = await vite.ssrLoadModule('/src/main/data-source/manager.ts')
-    const { createRpcLocalGoodsBackend } = await vite.ssrLoadModule('/src/main/local-process/runtime.ts')
+    const { DataSourceManager } = await vite.ssrLoadModule('/packages/adapter/src/router.ts')
+    const { createRpcLocalGoodsBackend } = await vite.ssrLoadModule('/packages/adapter/src/local.ts')
     const fakeRemoteAccess = {
       list: async () => [{ id: 900, articleNumber: 'REMOTE-SAFE-ROW', name: '远端独立行' }],
       listPage: async () => ({ items: [], total: 0, page: 1, pageSize: 10 }),

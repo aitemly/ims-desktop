@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DATA_SOURCE_CHANNELS } from '../ipc/channels'
 import { isDataSource, type DataSource, type SwitchPrecheckOutcome, type SwitchPrecheckReply, type SwitchPrecheckRequest } from '@ims/contracts'
 
-export const DEFAULT_PRECHECK_TIMEOUT_MS = 10_000
+import { DEFAULT_PRECHECK_TIMEOUT_MS } from '@ims/adapter/router'
 const MAX_BLOCKERS = 20
 const MAX_BLOCKER_LENGTH = 200
 

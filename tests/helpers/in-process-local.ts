@@ -18,11 +18,10 @@ import {
   type Goods,
   type GoodsInput
 } from '@ims/contracts'
-import type { GoodsImportChange as _Unused } from '@ims/contracts'
 import { createImportImageInspector } from '../../src/main/local-import-inspector'
 import { handleGoodsImageProtocol as handleProtocolCore, registerGoodsImageScheme, type GoodsImageProtocolOptions } from '../../src/main/image-protocol'
 import { registerGoodsHandlers } from '../../src/main/goods'
-import type { GoodsDataAccess } from '../../src/main/data-access/types'
+import type { GoodsDataAccess } from '@ims/contracts'
 import type { ImportResult } from '@ims/contracts'
 
 export {

@@ -40,14 +40,3 @@ export class RemoteConfigurationError extends Error {
     this.code = code
   }
 }
-
-export interface RemoteApiError {
-  readonly code: string
-  readonly message: string
-  readonly path?: string
-  readonly requestId?: string
-}
-
-export type RemoteApiResult<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: RemoteApiError }

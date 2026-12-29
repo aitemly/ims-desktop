@@ -185,6 +185,9 @@ importers:
       '@babel/parser':
         specifier: 7.29.9
         version: 7.29.9
+      '@ims/adapter':
+        specifier: workspace:*
+        version: link:packages/adapter
       '@ims/contracts':
         specifier: workspace:*
         version: link:packages/contracts
@@ -261,6 +264,12 @@ importers:
       vite:
         specifier: 8.3.4
         version: 8.3.4(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1)
+
+  packages/adapter:
+    dependencies:
+      '@ims/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
   packages/contracts: {}
 

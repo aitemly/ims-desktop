@@ -88,7 +88,7 @@ async function main() {
     execFileSync('pnpm', ['run', 'build'], { cwd: rootDir, stdio: 'inherit' })
   }
 
-  const realDefaultDb = path.join(os.homedir(), 'Library/Application Support/IMS Local/ims-local.db')
+  const realDefaultDb = path.join(os.homedir(), 'Library/Application Support/IMS Desktop/ims-local.db')
   const defaultMtimeBefore = fs.existsSync(realDefaultDb) ? fs.statSync(realDefaultDb).mtimeMs : null
 
   const server = await startRealImsService()
@@ -203,7 +203,7 @@ async function main() {
           assert.equal(reLogin.ok, true)
           const memState = await cdp.evaluate('window.remoteApi.getState()')
           assert.equal(memState.value.sessionPersistence, 'memory-only', 'after login memory policy never persists session to disk')
-          assert.equal(fs.existsSync(path.join(fakeHome1, 'Library/Application Support/IMS Local/remote-session.enc')), false, 'memory policy never writes encrypted session file')
+          assert.equal(fs.existsSync(path.join(fakeHome1, 'Library/Application Support/IMS Desktop/remote-session.enc')), false, 'memory policy never writes encrypted session file')
           postList = await safeListInPage(cdp)
         }
         assert.equal(postList.ok, true, 'remote list works after restart recovery')
@@ -253,8 +253,8 @@ async function main() {
     })
 
     // ================= 2. 旧用户持久化选中本地 + 不可访问旧货品库（0o000） =================
-    const fakeHome2 = path.join(tempRoot, 'home-legacy-local')
-    await check('legacy persisted local choice in pure-remote package is preserved with explicit gate; 0o000 unreadable local DB never opened or touched', async () => {
+    const fakeHome2 = path.join(tempRoot, 'home-saved-local')
+    await check('persisted local choice in pure-remote package is preserved with explicit gate; 0o000 unreadable local DB never opened or touched', async () => {
       const seedApp = await spawnPackagedApp(appBinPure, fakeHome2)
       try {
         const seedCdp = await seedApp.connectCdp()
@@ -275,40 +275,40 @@ async function main() {
       const sentinelHash = sha256(fs.readFileSync(sentinelDb))
       fs.chmodSync(sentinelDb, 0o000)
 
-      const legacyApp = await spawnPackagedApp(appBinPure, fakeHome2)
+      const savedApp = await spawnPackagedApp(appBinPure, fakeHome2)
       try {
-        const legacyCdp = await legacyApp.connectCdp()
-        await waitUntil(() => legacyCdp.evaluate(`typeof window.dataSourceApi !== 'undefined'`), 20000, 'legacy bridges')
-        await waitUntil(() => legacyCdp.evaluate(`document.getElementById('datasource-gate-title')?.textContent === '已选择的数据源不可用'`), 15000, 'legacy unavailable gate shown')
+        const savedCdp = await savedApp.connectCdp()
+        await waitUntil(() => savedCdp.evaluate(`typeof window.dataSourceApi !== 'undefined'`), 20000, 'saved selection bridges')
+        await waitUntil(() => savedCdp.evaluate(`document.getElementById('datasource-gate-title')?.textContent === '已选择的数据源不可用'`), 15000, 'saved selection unavailable gate shown')
 
-        const state1 = await legacyCdp.evaluate('window.dataSourceApi.getState()')
+        const state1 = await savedCdp.evaluate('window.dataSourceApi.getState()')
         assert.equal(state1.active, 'local', 'persisted local choice preserved (not rewritten)')
         assert.equal(state1.availableSources.local, false)
-        const gateText = await legacyCdp.evaluate(`document.querySelector('.auth-card').textContent`)
+        const gateText = await savedCdp.evaluate(`document.querySelector('.auth-card').textContent`)
         assert.match(gateText, /已选择本地数据源/)
         assert.match(gateText, /系统保持原选择，不会自动切换到其他数据源/)
         await delay(400)
         assert.equal(await readActiveSourceFromAppDb(fakeHome2), 'local', 'persisted active_data_source still local after gate display')
-        assert.deepEqual(localUtilityChildren(legacyApp.pid), [], 'pure remote never spawns local child even for legacy local selection')
+        assert.deepEqual(localUtilityChildren(savedApp.pid), [], 'pure remote never spawns local child even for saved local selection')
 
         // 在门禁页通过真实 API 配置登录远端，再点击界面显式按钮“切换到远端数据”
-        const cfg = await legacyCdp.evaluate(`window.remoteApi.configure({ serviceUrl: ${JSON.stringify(server.url)}, username: ${JSON.stringify(server.username)} })`)
+        const cfg = await savedCdp.evaluate(`window.remoteApi.configure({ serviceUrl: ${JSON.stringify(server.url)}, username: ${JSON.stringify(server.username)} })`)
         assert.equal(cfg.ok, true)
-        const login = await legacyCdp.evaluate(`window.remoteApi.login(${JSON.stringify({ username: server.username, password: server.password })})`)
+        const login = await savedCdp.evaluate(`window.remoteApi.login(${JSON.stringify({ username: server.username, password: server.password })})`)
         assert.equal(login.ok, true, JSON.stringify(login))
-        await legacyCdp.evaluate(`(() => { const btn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '切换到远端数据'); btn.click(); return true })()`)
-        await waitUntil(async () => (await legacyCdp.evaluate('window.dataSourceApi.getState()')).active === 'remote', 10000, 'explicit switch to remote succeeded')
+        await savedCdp.evaluate(`(() => { const btn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '切换到远端数据'); btn.click(); return true })()`)
+        await waitUntil(async () => (await savedCdp.evaluate('window.dataSourceApi.getState()')).active === 'remote', 10000, 'explicit switch to remote succeeded')
         assert.equal(await readActiveSourceFromAppDb(fakeHome2), 'remote', 'explicit switch persisted remote choice')
 
-        assert.equal(fs.statSync(sentinelDb).mode & 0o777, 0, 'legacy local DB permissions still 0o000 (app never chmodded it)')
+        assert.equal(fs.statSync(sentinelDb).mode & 0o777, 0, 'saved local DB permissions still 0o000 (app never chmodded it)')
         fs.chmodSync(sentinelDb, 0o644)
-        assert.equal(sha256(fs.readFileSync(sentinelDb)), sentinelHash, 'unreadable legacy local DB bytes completely unchanged')
+        assert.equal(sha256(fs.readFileSync(sentinelDb)), sentinelHash, 'unreadable saved local DB bytes completely unchanged')
         assert.equal(fs.existsSync(path.join(userDataDir, 'goods-images')), false)
         assert.equal(fs.existsSync(path.join(userDataDir, 'migration-staging')), false)
-        assert.equal(isPidAlive(legacyApp.pid), true)
-        legacyCdp.close()
+        assert.equal(isPidAlive(savedApp.pid), true)
+        savedCdp.close()
       } finally {
-        await legacyApp.stopGracefully()
+        await savedApp.stopGracefully()
       }
       fs.chmodSync(sentinelDb, 0o644)
     })

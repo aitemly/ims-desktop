@@ -1,0 +1,11 @@
+{
+  "name": "@ims/adapter",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@ims/contracts": "workspace:*"
+  }
+}

@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createTestViteServer } from './helpers/test-server.mjs'
 
 let server
-let runMigrations
+let initializeAppSchema
 let hashPasswordSync
 let verifyPassword
 let AuthService
@@ -75,7 +75,7 @@ before(async () => {
       }
     }]
   })
-  ;({ runMigrations } = await import('@ims/local-service/migrations'))
+  ;({ initializeAppSchema } = await server.ssrLoadModule('/src/main/app-storage/schema.ts'))
   ;({ hashPasswordSync, verifyPassword } = await server.ssrLoadModule('/src/main/password.ts'))
   ;({ AuthService, registerAuthHandlers } = await server.ssrLoadModule('/src/main/auth.ts'))
   ;({ protectedHandle } = await server.ssrLoadModule('/src/main/auth-guard.ts'))
@@ -92,7 +92,7 @@ after(async () => {
 
 function migratedDatabase() {
   const database = new DatabaseSync(':memory:')
-  assert.equal(runMigrations(database), 14)
+  initializeAppSchema(database)
   return database
 }
 
@@ -211,7 +211,7 @@ test('guarded IPC rejects unauthenticated callers before any side effect', async
     const guarded = (sender) => handlers.get('goods:list')({ sender })
 
     // 免登录时任何窗口都能调用
-    assert.deepEqual(guarded(stranger), ['visible'])
+    assert.deepEqual(await guarded(stranger), ['visible'])
     assert.equal(sideEffects, 1)
 
     await enableLogin(env, owner)
@@ -222,7 +222,7 @@ test('guarded IPC rejects unauthenticated callers before any side effect', async
       channel: AUTH_CHANNELS.stateChanged,
       payload: { loginEnabled: true, username: 'admin', signedIn: false }
     })
-    assert.deepEqual(guarded(owner), ['visible'])
+    assert.deepEqual(await guarded(owner), ['visible'])
     assert.equal(sideEffects, 2)
   } finally {
     env.database.close()
@@ -250,7 +250,7 @@ test('settings channels answer with ApiFailure instead of throwing when a sessio
   }
 })
 
-test('auth sources never log passwords, session ids or the legacy initial password', () => {
+test('auth sources never log passwords, session ids or a default password', () => {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const extensions = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'])
   const files = []
@@ -267,9 +267,7 @@ test('auth sources never log passwords, session ids or the legacy initial passwo
   for (const file of files) {
     const content = readFileSync(join(root, file), 'utf8')
     assert.equal(sensitiveLog.test(content), false, `${file} logs sensitive auth data`)
-    if (!file.endsWith('migrations/012-create-auth-user.ts')) {
-      assert.equal(content.includes('123456'), false, `${file} embeds the legacy initial password`)
-    }
+    assert.equal(content.includes('123456'), false, `${file} embeds a default password`)
   }
 })
 

@@ -5,7 +5,6 @@
  *   1. 干净依赖安装与 tsc 隔离构建（生成 dist/ JS）；
  *   2. 原生 Node 直接执行包测试（无 Vite/无 Electron）；
  *   3. 原生 TS 独立 CLI 与编译后 dist/cli.js 在临时目录上 init/seed/verify/stats；
- *   4. 预置旧版业务库与图片目录后，在隔离工作区内验证迁移后行数、金额汇总与图片 SHA-256 一致。
  *
  * 所有 CLI/服务子进程都自行结束退出（无任何 HTTP 监听保持事件循环）。退出后清理临时目录。
  */
@@ -79,41 +78,7 @@ try {
   assert.equal(verifyResult.ok, true)
   assert.deepEqual(verifyResult.afterReopen, verifyResult.beforeClose, 'dist CLI close/reopen summary identical')
 
-  // 5. 在隔离工作区内预置旧版库与图片目录（通过独立脚本模块），再用编译 CLI init 迁移并校验金额/图片摘要
-  const legacyData = join(tempRoot, 'legacy-data')
-  const prepScript = `
-    import { DatabaseSync } from 'node:sqlite'
-    import { mkdirSync, writeFileSync } from 'node:fs'
-    import { join } from 'node:path'
-        import { runMigrations } from './packages/local-service/src/index.ts'
-    mkdirSync(${JSON.stringify(legacyData)}, { recursive: true })
-    const db = new DatabaseSync(join(${JSON.stringify(legacyData)}, 'ims-local.db'))
-    // 只执行前 11 个迁移模拟 012 之前的旧库
-    const files = ['001-create-app-metadata','002-create-products','003-add-product-attributes','004-rename-goods','005-rename-colors','006-add-color-images','007-add-color-hex-source','008-add-color-name-source','009-round-measurements','010-add-carton-sizes','011-goods-packaging']
-    const steps = await Promise.all(files.map((f) => import('./packages/local-service/src/migrations/' + f + '.ts')))
-    db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-    for (let i = 0; i < steps.length; i++) {
-      steps[i].up(db)
-      db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(i + 1, 'm' + (i+1), '2026-01-01')
-    }
-    db.prepare("INSERT INTO goods (id, name, article_number, unit_price_cents, carton_size, volume, capacity, weight, created_at, updated_at) VALUES (1, '旧库货品', 'OLD-1', 1999, '20*10*5', 0.001, 5, 0.2, '2026-01-01', '2026-01-01')").run()
-    db.prepare("INSERT INTO goods_colors (id, goods_id, code, color_name, color_name_source, color_hex, color_hex_source, stock, unit_price_cents, weight, sort_order) VALUES (10, 1, 'OLD-1-A', '黑', 'input', '#111111', 'input', 17, 1999, 0.2, 0)").run()
-    db.close()
-    mkdirSync(join(${JSON.stringify(legacyData)}, 'product-images'), { recursive: true })
-    writeFileSync(join(${JSON.stringify(legacyData)}, 'product-images', 'legacy.bin.png'), Buffer.from('legacy-image-payload'))
-    console.log('seeded legacy v11 db')
-  `
-  run('node', ['--input-type=module', '-e', prepScript])
-
-  const initLegacy = JSON.parse(run('node', ['packages/local-service/dist/cli.js', 'init', '--data-dir', legacyData]))
-  assert.equal(initLegacy.goodsCount, 1)
-  assert.equal(initLegacy.totalStock, 17)
-  assert.equal(initLegacy.totalValueCents, String(17 * 1999), 'exact totalValueCents preserved from legacy DB')
-  assert.equal(initLegacy.schemaVersion, 14)
-  assert.ok(existsSync(join(legacyData, 'goods-images')), 'legacy product-images migrated to goods-images')
-  assert.equal(existsSync(join(legacyData, 'product-images')), false)
-
-  console.log('PASS isolated local-service verification: zero Electron/React/desktop src, isolated build + native tests + native/compiled CLI + legacy migration passed (all processes exited without HTTP listener).')
+  console.log('PASS isolated local-service verification: zero Electron/React/desktop src, isolated build + native tests + native/compiled CLI passed (all processes exited without HTTP listener).')
 } finally {
   if (!keep) rmSync(tempRoot, { recursive: true, force: true })
   else console.log(`Kept isolated workspace at ${tempRoot}`)

@@ -7,7 +7,6 @@ import type { ApiFailure, ApiResult } from '@ims/contracts'
 import { SETTINGS_CHANNELS } from './ipc/channels'
 import { type SettingsMutation } from '@ims/contracts'
 import { DUMMY_PASSWORD_HASH, hashPassword, verifyPassword } from './password'
-import { getAppDatabase } from './app-storage/connection'
 import { readSettings, setStoredValue } from './settings/store'
 
 const USERNAME_MAX = 64
@@ -421,7 +420,7 @@ export function getActiveAuthService(): AuthService {
   return activeService
 }
 
-export function registerAuthHandlers(service: AuthService = new AuthService(getAppDatabase())): void {
+export function registerAuthHandlers(service: AuthService): void {
   activeService = service
   ipcMain.handle(AUTH_CHANNELS.getState, (event) => service.getAuthState(event.sender))
   ipcMain.handle(AUTH_CHANNELS.login, (event, input: unknown) => service.login(event.sender, input))

@@ -14,6 +14,7 @@ let isRemoteImageId
 let RemoteConnectionService
 let DataSourceManager
 let RemoteGoodsDataAccess
+let appStorage
 let databaseModule
 let transferModule
 let goodsModule
@@ -104,19 +105,22 @@ before(async () => {
 
   ;({ RemoteImageResolver, parseRemoteImageId, isRemoteImageId } = await vite.ssrLoadModule('/src/main/remote/image-resolver.ts'))
   ;({ RemoteConnectionService } = await vite.ssrLoadModule('/src/main/remote/service.ts'))
-  ;({ DataSourceManager } = await vite.ssrLoadModule('/src/main/data-source/manager.ts'))
-  ;({ RemoteGoodsDataAccess } = await vite.ssrLoadModule('/src/main/data-access/remote-goods.ts'))
+  ;({ DataSourceManager } = await vite.ssrLoadModule('/packages/adapter/src/router.ts'))
+  ;({ RemoteGoodsDataAccess } = await vite.ssrLoadModule('/packages/adapter/src/remote-goods.ts'))
   databaseModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
   databaseModule.initializeDatabase()
   const authModule = await vite.ssrLoadModule('/src/main/auth.ts')
   registerAuthHandlers = authModule.registerAuthHandlers
-  registerAuthHandlers(new authModule.AuthService(databaseModule.getDatabase()))
+  const { bootstrapApplicationStorage } = await vite.ssrLoadModule('/src/main/app-storage/bootstrap.ts')
+  appStorage = bootstrapApplicationStorage({ userDataDir: directory })
+  registerAuthHandlers(new authModule.AuthService(appStorage.database))
   goodsModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
   transferModule = (Object.assign({}, await vite.ssrLoadModule('/src/main/goods-transfer.ts'), await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')))
   await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
 })
 
 after(async () => {
+  appStorage?.close()
   databaseModule?.closeDatabase()
   await vite?.close()
   delete globalThis.__imsRemoteImagesTest
@@ -405,17 +409,19 @@ test('DataSourceManager routes export/import by active source, isolates tokens a
     undo: async () => ({ ok: false, message: '未开放' })
   }
 
+  let preparedImport
   let confirmGate = null
   let localConfirmCalls = 0
   const importCalls = []
   const persistence = { value: 'local', loadActive() { return this.value }, saveActive(next) { this.value = next } }
   const manager = await DataSourceManager.create({
-    local: localAccess,
-    remote: fakeRemoteAccess,
+    backends: { local: localAccess, remote: fakeRemoteAccess },
     transfer: {
       local: {
         previewImport: async (bytes) => transferModule.createLocalGoodsImportTransfer().previewImport(bytes),
-        confirmImport: async (inputs, baseline) => {
+        confirmImport: async (handle) => {
+          assert.equal(handle, preparedImport.handle)
+          const { inputs, baseline } = preparedImport
           localConfirmCalls += 1
           if (confirmGate) await confirmGate.promise
           const result = await goodsModule.importGoodsBatch(inputs, baseline)
@@ -469,7 +475,7 @@ test('DataSourceManager routes export/import by active source, isolates tokens a
   // 3. 远端导入未开放时 manager 与 IPC 均明确失败，不弹文件选择框、不调用本地导入
   assert.equal(manager.supportsImport(), false)
   await assert.rejects(async () => manager.previewImport(new Uint8Array([1])), (error) => error.code === 'REMOTE_IMPORT_UNAVAILABLE')
-  await assert.rejects(async () => manager.confirmImport([], ''), (error) => error.code === 'REMOTE_IMPORT_UNAVAILABLE')
+  await assert.rejects(async () => manager.confirmImport('unavailable'), (error) => error.code === 'REMOTE_IMPORT_UNAVAILABLE')
   const remotePreviewIpc = await invoke('preview-import')
   assert.equal(remotePreviewIpc.ok, false)
   assert.match(remotePreviewIpc.message, /远端 Excel 导入尚未开放/)
@@ -481,7 +487,7 @@ test('DataSourceManager routes export/import by active source, isolates tokens a
   await manager.switchSource('local')
   confirmGate = deferred()
   const gate = confirmGate
-  const parsed = await goodsModule.previewGoodsBatch([{
+  const inputs = [{
     articleNumber: 'IMPORT-LEASE',
     name: '租约导入货品',
     image: { kind: 'keep' },
@@ -490,17 +496,10 @@ test('DataSourceManager routes export/import by active source, isolates tokens a
     capacity: 10,
     weight: 0.5,
     colors: [{ code: 'IMP-C1', colorName: '绿', colorHex: '#00FF00', stock: 3, unitPrice: 5, weight: 0.5 }]
-  }])
-  const confirmPromise = manager.confirmImport([{
-    articleNumber: 'IMPORT-LEASE',
-    name: '租约导入货品',
-    image: { kind: 'keep' },
-    unitPrice: 5,
-    cartonSize: '10*10*10',
-    capacity: 10,
-    weight: 0.5,
-    colors: [{ code: 'IMP-C1', colorName: '绿', colorHex: '#00FF00', stock: 3, unitPrice: 5, weight: 0.5 }]
-  }], parsed.baseline)
+  }]
+  const { baseline } = await goodsModule.previewGoodsBatch(inputs)
+  preparedImport = { handle: 'lease', inputs, baseline }
+  const confirmPromise = manager.confirmImport(preparedImport.handle)
   void confirmPromise.catch(() => {})
 
   // 写入已同步登记，switchSource 开始排空等待
@@ -556,8 +555,7 @@ test('image upload via RemoteGoodsDataAccess inside create holds the manager wri
   }
   const remoteAdapter = new RemoteGoodsDataAccess(fakeClient)
   const manager = await DataSourceManager.create({
-    local: goodsModule.createLocalGoodsDataAccess(),
-    remote: remoteAdapter,
+    backends: { local: goodsModule.createLocalGoodsDataAccess(), remote: remoteAdapter },
     persistence: { loadActive: () => 'remote', saveActive: () => {} }
   })
   const contextGeneration = manager.getState().generation

@@ -173,7 +173,7 @@ test('mock update client never fakes installable updates and failure injection s
     assert.equal(result.error.code, 'UPDATE_UNAVAILABLE')
   }
 
-  mock.controls.failNext('goods.create', { code: 'OUTCOME_UNKNOWN', message: '远端写入结果未确认' })
+  mock.controls.failNext('goods.create', { code: 'OUTCOME_UNKNOWN', message: '写入结果未确认' })
   await assert.rejects(() => goods.create(validInput('OUT-1')), (err) => mapSaveError(err).unknownOutcome === true)
   // 仅注入一次，下一次正常成功
   const retry = await goods.create(validInput('OUT-1'))
@@ -255,8 +255,8 @@ test('pure form DTO builder, draft validation and error mapping helpers work wit
   assert.equal(validateGoodsDraftForSubmit({ ...validDraft, stock: Number.MAX_SAFE_INTEGER + 1 }), '货品总库存超出允许范围')
 
   assert.deepEqual(mapSaveError(new Error('库存不足')), { message: '保存失败，请重试', unknownOutcome: false })
-  assert.deepEqual(mapSaveError(new Error('远端写入结果未确认，请核对')), { message: OUTCOME_UNKNOWN_MESSAGE, unknownOutcome: true })
-  assert.equal(mapImportError(new Error('远端写入结果未确认')), OUTCOME_UNKNOWN_MESSAGE)
+  assert.deepEqual(mapSaveError({ code: 'OUTCOME_UNKNOWN' }), { message: OUTCOME_UNKNOWN_MESSAGE, unknownOutcome: true })
+  assert.equal(mapImportError({ code: 'OUTCOME_UNKNOWN' }), OUTCOME_UNKNOWN_MESSAGE)
   assert.equal(goodsErrorFocusSelector('货号已存在'), 'input[aria-label="货号"]')
   assert.equal(goodsErrorFocusSelector('其他错误'), null)
   assert.equal(extractSwitchErrorMessage(normalizeInvokeError(new Error("Error invoking remote method 'dataSource:switch': Error: 存在阻塞项")), 'fallback'), '存在阻塞项')

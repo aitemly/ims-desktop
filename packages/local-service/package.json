@@ -8,18 +8,6 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
-    "./migrations": {
-      "types": "./src/migrations/index.ts",
-      "default": "./src/migrations/index.ts"
-    },
-    "./migrations/*": {
-      "types": "./src/migrations/*.ts",
-      "default": "./src/migrations/*.ts"
-    },
-    "./password": {
-      "types": "./src/password.ts",
-      "default": "./src/password.ts"
-    },
     "./cli": {
       "types": "./src/cli.ts",
       "default": "./src/cli.ts"

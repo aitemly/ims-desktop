@@ -21,7 +21,6 @@
     "dist:linux": "pnpm run build && electron-builder --linux",
     "build:contracts": "tsc -p packages/contracts/tsconfig.build.json",
     "test:boundaries": "node scripts/check-boundaries.mjs && node --test tests/boundaries.test.mjs",
-    "bench:baseline": "pnpm run build && electron scripts/benchmark-baseline.cjs",
     "dev:ui": "pnpm --filter @ims/ui dev",
     "build:ui": "pnpm --filter @ims/ui build",
     "test:ui:browser": "pnpm run build:ui && electron tests/ui-browser.electron.cjs",
@@ -58,6 +57,7 @@
   },
   "devDependencies": {
     "@babel/parser": "7.29.9",
+    "@ims/adapter": "workspace:*",
     "@ims/contracts": "workspace:*",
     "@ims/local-service": "workspace:*",
     "@ims/mock-service": "workspace:*",

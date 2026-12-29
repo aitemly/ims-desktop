@@ -45,7 +45,7 @@ before(async () => {
     }]
   })
   ;({ RemoteHttpClient } = await server.ssrLoadModule('/src/main/remote/client.ts'))
-  ;({ RemoteGoodsDataAccess, RemoteGoodsError } = await server.ssrLoadModule('/src/main/data-access/remote-goods.ts'))
+  ;({ RemoteGoodsDataAccess, RemoteGoodsError } = await server.ssrLoadModule('/packages/adapter/src/remote-goods.ts'))
   databaseModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   databaseModule.initializeDatabase()
   ;({ createLocalGoodsDataAccess } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts'))

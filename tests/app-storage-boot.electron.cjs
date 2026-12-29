@@ -18,7 +18,7 @@ if (process.argv[2] !== 'child') {
   app.whenReady().then(() => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ims-t04-boot-suite-'))
     const dirPure = path.join(root, 'pure-remote')
-    const dirLocked = path.join(root, 'legacy-locked')
+    const dirLocked = path.join(root, 'app-locked')
     const dirRecovery = path.join(root, 'locked-recovery')
     fs.mkdirSync(dirPure, { recursive: true })
     fs.mkdirSync(dirLocked, { recursive: true })
@@ -26,9 +26,8 @@ if (process.argv[2] !== 'child') {
     const results = []
     const steps = [
       ['pure-remote', dirPure],
-      ['legacy-locked-seed', dirLocked],
-      ['corrupt-business-after-migration', dirLocked],
-      ['seed-recovery', dirRecovery],
+      ['app-locked-seed', dirLocked],
+      ['corrupt-business', dirLocked],
       ['locked-recovery', dirRecovery]
     ]
     const finish = (code) => {
@@ -37,11 +36,11 @@ if (process.argv[2] !== 'child') {
       app.exit(code)
     }
     for (const [name, dir] of steps) {
-      if (name === 'corrupt-business-after-migration') {
-        const legacyPath = path.join(dir, 'ims-local.db')
-        fs.rmSync(legacyPath + '-wal', { force: true })
-        fs.rmSync(legacyPath + '-shm', { force: true })
-        fs.writeFileSync(legacyPath, Buffer.from('NOT-A-SQLITE-DATABASE-HEADER'.repeat(200)))
+      if (name === 'corrupt-business') {
+        const businessPath = path.join(dir, 'ims-local.db')
+        fs.rmSync(businessPath + '-wal', { force: true })
+        fs.rmSync(businessPath + '-shm', { force: true })
+        fs.writeFileSync(businessPath, Buffer.from('NOT-A-SQLITE-DATABASE-HEADER'.repeat(200)))
       }
       const child = spawnSync(process.execPath, [__filename, 'child', name, dir], {
         encoding: 'utf8',
@@ -76,6 +75,7 @@ function sha256Path(p) {
 }
 
 async function runChild(scenario, userData) {
+  const { DatabaseSync } = require('node:sqlite')
   app.disableHardwareAcceleration()
   app.setPath('userData', userData)
   app.setPath('sessionData', userData)
@@ -106,9 +106,7 @@ async function runChild(scenario, userData) {
 
   const composition = null
   try {
-    const { DatabaseSync } = require('node:sqlite')
     const { bootstrapMainServices } = await vite.ssrLoadModule('/src/main/bootstrap.ts')
-    const { isBusinessDatabaseOpen } = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
     const updaterStub = new EventEmitter()
 
     let summary = ''
@@ -118,7 +116,6 @@ async function runChild(scenario, userData) {
         userDataDir: userData, enableLocalService: false, updater: updaterStub,
         appVersion: '0.10.1', isPackaged: false
       })
-      assert.equal(comp.appStorage.status, 'fresh')
       assert.equal(comp.dataSourceManager.getState().active, 'remote', 'pure-remote composition starts in remote mode')
       assert.deepEqual(comp.dataSourceManager.getState().availableSources, { local: false, remote: false })
 
@@ -142,6 +139,11 @@ async function runChild(scenario, userData) {
           `window.goodsApi.listPage({ page: 1, pageSize: 20 }).then(() => null).catch((e) => String(e.message || e))`
         )
         assert.match(businessError, /远端数据暂未开放|REMOTE_DATA_UNAVAILABLE/)
+        const code = await window.webContents.executeJavaScript(
+          `window.goodsApi.list().then(() => null, (error) => error.code)`
+        )
+        assert.equal(code, 'REMOTE_DATA_UNAVAILABLE')
+
         // 显式尝试切回本地：本地后端未注册被拒绝，活动源保持 remote，本地库不被创建
         const switchLocalError = await window.webContents.executeJavaScript(
           `window.dataSourceApi.switch({ target: 'local' }).then(() => null).catch((e) => String(e.message || e))`
@@ -149,7 +151,6 @@ async function runChild(scenario, userData) {
         assert.match(switchLocalError, /本地数据暂不可用|LOCAL_DATA_UNAVAILABLE/)
         assert.equal(await window.webContents.executeJavaScript(`window.dataSourceApi.getState().then(s => s.active)`), 'remote')
 
-        assert.equal(isBusinessDatabaseOpen(), false, 'business DB connection never opened')
       } finally {
         window.destroy()
         await comp.closeAll()
@@ -166,45 +167,25 @@ async function runChild(scenario, userData) {
       verifyDb.close()
       assert.equal(JSON.parse(storedUrl.value), 'http://127.0.0.1:55432')
       summary = 'pure remote boot uses ims-app.db only; zero ims-local.db/goods-images/staging created'
-    } else if (scenario === 'legacy-locked-seed') {
-      // 构造真实 014 业务库：含密码保护、版本 3、已选远端、偏好与货品数据
-      const legacyPath = path.join(userData, 'ims-local.db')
-      const { runMigrations } = await import('@ims/local-service/migrations')
+    } else if (scenario === 'app-locked-seed') {
+      const { bootstrapApplicationStorage } = await vite.ssrLoadModule('/src/main/app-storage/bootstrap.ts')
+      const handle = bootstrapApplicationStorage({ userDataDir: userData })
       const { hashPasswordSync } = await vite.ssrLoadModule('/src/main/password.ts')
-      const db = new DatabaseSync(legacyPath)
-      runMigrations(db)
+      const db = handle.database
       db.prepare(`INSERT INTO auth_user (id, username, password_hash, password_version, created_at, updated_at)
         VALUES (1, 'keeper', ?, 3, '2026-06-01T00:00:00.000Z', '2026-06-02T00:00:00.000Z')`).run(hashPasswordSync('KeeperPass-99'))
       db.prepare(`INSERT INTO app_settings (section, "key", value, updated_at) VALUES ('auth', 'loginEnabled', 'true', '2026-06-01'), ('update', 'autoCheck', 'false', '2026-06-01')`).run()
-      db.prepare(`INSERT INTO app_metadata (key, value) VALUES ('active_data_source', 'remote'), ('migration_source_instance_id', '123e4567-e89b-42d3-a456-426614174000')`).run()
-      db.prepare(`INSERT INTO goods (name, article_number, unit_price_cents, created_at, updated_at) VALUES ('保留业务货品', 'KEEP-BIZ-1', 2500, '2026-01-01', '2026-01-01')`).run()
-      db.close()
-
-      const comp = await bootstrapMainServices({
-        userDataDir: userData, enableLocalService: true, updater: updaterStub, appVersion: '0.10.1', isPackaged: false
-      })
-      assert.equal(comp.appStorage.status, 'migrated-legacy')
-      const row = comp.appStorage.database.prepare('SELECT username, password_version FROM auth_user').get()
-      assert.equal(row.username, 'keeper')
-      assert.equal(row.password_version, 3)
-      assert.equal(isBusinessDatabaseOpen(), false, 'legacy business DB opened read-only only by compat reader and never left open')
-      await comp.closeAll()
-
-      // 确认业务行还在 ims-local.db 中且 ims-local.db 未被修改业务
-      const legacyCheck = new DatabaseSync(legacyPath, { readOnly: true })
-      assert.equal(legacyCheck.prepare('SELECT article_number FROM goods').get().article_number, 'KEEP-BIZ-1')
-      legacyCheck.close()
-      summary = 'legacy 014 lock migrated to ims-app.db with password_version=3, goods untouched'
-    } else if (scenario === 'corrupt-business-after-migration') {
+      await handle.dataSourcePersistence.saveActive('remote')
+      handle.close()
+      summary = 'app lock and remote selection saved'
+    } else if (scenario === 'corrupt-business') {
       // 由测试主进程在调用本场景前破坏 ims-local.db；此处只做验证
-      const legacyPath = path.join(userData, 'ims-local.db')
-      const corruptedHash = sha256Path(legacyPath)
-      assert.equal(isBusinessDatabaseOpen(), false)
+      const businessPath = path.join(userData, 'ims-local.db')
+      const corruptedHash = sha256Path(businessPath)
 
       const comp = await bootstrapMainServices({
         userDataDir: userData, enableLocalService: true, updater: updaterStub, appVersion: '0.10.1', isPackaged: false
       })
-      assert.equal(comp.appStorage.status, 'already-migrated')
       const window = await openWindow()
       try {
         await waitForWindow(window, () => !!document.querySelector('input[name="password"]'), 'lock screen shown from ims-app.db')
@@ -237,7 +218,6 @@ async function runChild(scenario, userData) {
         await waitForWindow(window, () => !document.querySelector('.settings-page'), 'settings closed')
         const configured = await window.webContents.executeJavaScript(`window.remoteApi.configure({ serviceUrl: 'http://127.0.0.1:55433', username: 'keeper-remote' })`)
         assert.equal(configured.ok, true, JSON.stringify(configured))
-        assert.equal(isBusinessDatabaseOpen(), false, 'ims-local.db connection never opened even when local-enabled app runs settings/remote')
         assert.ok(comp.localServiceProcess, 'local-enabled assembly exposes supervised utility process client')
         const childStat = await comp.localServiceProcess.request('control.status')
         assert.equal(childStat.businessDatabaseOpen, false, 'child process never opened business DB during settings/remote-only session')
@@ -246,29 +226,13 @@ async function runChild(scenario, userData) {
         window.destroy()
         await comp.closeAll()
       }
-      assert.equal(sha256Path(legacyPath), corruptedHash, 'corrupted ims-local.db bytes unchanged by all settings/remote operations')
+      assert.equal(sha256Path(businessPath), corruptedHash, 'corrupted ims-local.db bytes unchanged by all settings/remote operations')
       summary = 'corrupted ims-local.db ignored; app lock (ims-app.db) + settings + remote config work via real UI/IPC'
-    } else if (scenario === 'seed-recovery') {
-      // 在 ims-app.db 与标记已存在的基础上删除 ims-app.db（模拟升级后配置库丢失），并放一份可免登录的旧业务库作为错误回退诱饵
-      const legacyPath = path.join(userData, 'ims-local.db')
-      const { runMigrations } = await import('@ims/local-service/migrations')
-      const legacy = new DatabaseSync(legacyPath)
-      runMigrations(legacy) // loginEnabled 默认 false（免登录诱饵）
-      legacy.close()
-
-      const { bootstrapApplicationStorage } = await vite.ssrLoadModule('/src/main/app-storage/bootstrap.ts')
-      const first = bootstrapApplicationStorage({ userDataDir: userData })
-      first.close()
-      for (const suffix of ['', '-wal', '-shm']) { try { fs.rmSync(path.join(userData, 'ims-app.db' + suffix)) } catch { /* ignore */ } }
-      assert.equal(fs.existsSync(path.join(userData, 'ims-app.migration.json')), true)
-      summary = 'seeded marker without ims-app.db and passwordless legacy bait'
     } else if (scenario === 'locked-recovery') {
-      const legacyPath = path.join(userData, 'ims-local.db')
-      const legacyHash = sha256Path(legacyPath)
+      fs.writeFileSync(path.join(userData, 'ims-app.db'), 'corrupt')
       const comp = await bootstrapMainServices({
         userDataDir: userData, enableLocalService: true, updater: updaterStub, appVersion: '0.10.1', isPackaged: false
       })
-      assert.equal(comp.appStorage.status, 'locked-recovery-required')
       const window = await openWindow()
       try {
         await waitForWindow(window, () => !!document.querySelector('input[name="password"]'), 'recovery mode shows lock screen instead of passwordless catalog')
@@ -287,9 +251,8 @@ async function runChild(scenario, userData) {
         window.destroy()
         await comp.closeAll()
       }
-      assert.equal(fs.existsSync(path.join(userData, 'ims-app.db')), false, 'ims-app.db not recreated from legacy while completion marker present')
-      assert.equal(sha256Path(legacyPath), legacyHash, 'legacy bait DB untouched')
-      summary = 'missing ims-app.db with marker stays locked with recovery notice, never falls back to passwordless legacy'
+      assert.equal(fs.readFileSync(path.join(userData, 'ims-app.db'), 'utf8'), 'corrupt')
+      summary = 'corrupt settings keep app locked'
     }
 
     await vite.close()

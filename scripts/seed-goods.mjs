@@ -30,8 +30,8 @@ if (!Number.isSafeInteger(count) || count < 1 || count > 5000) throw new Error('
 
 const USER_DATA = dataDirArg ?? (useAppData
   ? (process.platform === 'win32'
-      ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'IMS Local')
-      : join(homedir(), 'Library', 'Application Support', 'IMS Local'))
+      ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'IMS Desktop')
+      : join(homedir(), 'Library', 'Application Support', 'IMS Desktop'))
   : await mkdtemp(join(tmpdir(), 'ims-seed-data-')))
 
 // ---------- 可复现随机数 ----------

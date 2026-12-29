@@ -41,7 +41,7 @@ const report = {
   platforms: {}
 }
 
-const realDefaultDb = path.join(os.homedir(), 'Library/Application Support/IMS Local/ims-local.db')
+const realDefaultDb = path.join(os.homedir(), 'Library/Application Support/IMS Desktop/ims-local.db')
 const defaultMtimeBefore = fs.existsSync(realDefaultDb) ? fs.statSync(realDefaultDb).mtimeMs : null
 
 async function freePort() {

@@ -7,7 +7,7 @@ import {
   LOCAL_SOURCE_INSTANCE_METADATA_KEY,
   MIGRATION_POINTER_METADATA_KEY,
   type Goods,
-  type GoodsInput,
+  type GoodsImportSession,
   type GoodsPage,
   type ImportResult
 } from '@ims/contracts'
@@ -20,16 +20,16 @@ import {
   writeSnapshotProgressSync,
   type SnapshotManifest
 } from './migration/snapshot.ts'
-import type { LocalMigrationStagingPort } from './migration-port.ts'
+import type { LocalMigrationStagingPort } from '@ims/contracts'
 import {
   parseImportWithInspector,
   type GoodsImportParseResult,
   type ImportImageInspector
 } from './import-excel.ts'
-import { runMigrations } from './migrations/index.ts'
+import { initializeCatalog } from './database.ts'
 import { LocalImageStore } from './image-store.ts'
 import { createGoodsEngine } from './goods.ts'
-import type { GoodsDataAccess } from './types.ts'
+import type { DataAccessContext, GoodsDataAccess } from '@ims/contracts'
 
 export type LocalServiceStatus = 'new' | 'ready' | 'closed'
 
@@ -47,10 +47,9 @@ export interface LocalServiceOptions {
 /**
  * 独立 Node.js 本地服务实例：
  * - 实例拥有数据库连接、文件根目录、撤销状态与资源生命周期；实例之间互不影响。
- * - 构造函数不触碰文件系统；initialize() 打开/迁移业务库、迁移旧图片目录并清理图片回收区。
+ * - 构造函数不触碰文件系统；initialize() 打开/迁移业务库、清理图片回收区。
  * - initialize() 幂等（ready 状态重复调用不重建连接、不清撤销）；close() 幂等（关闭连接并清空实例内撤销栈）；
  *   close() 后再次 initialize() 会从磁盘重新打开。
- * - 历史认证表/设置表仅作为迁移兼容留存，实例绝不作为应用锁的权威来源。
  */
 export class LocalService {
   readonly dataDir: string
@@ -62,6 +61,7 @@ export class LocalService {
   private _status: LocalServiceStatus = 'new'
   private readonly engine: ReturnType<typeof createGoodsEngine>
   private readonly stagingRootDir: string
+  private readonly previews = new Map<string, Pick<GoodsImportParseResult, 'inputs' | 'baseline'> & { expiresAt: number }>()
   private writeQueue: Promise<unknown> = Promise.resolve()
 
   constructor(options: LocalServiceOptions) {
@@ -72,7 +72,6 @@ export class LocalService {
     this.databasePath = resolve(this.dataDir, options.databaseFileName ?? 'ims-local.db')
     this.images = new LocalImageStore({
       imagesDir: resolve(this.dataDir, 'goods-images'),
-      legacyImagesDir: resolve(this.dataDir, 'product-images'),
       trashDir: resolve(this.dataDir, 'goods-images-trash')
     })
     this.stagingRootDir = resolve(this.dataDir, 'migration-staging')
@@ -82,16 +81,25 @@ export class LocalService {
     })
     this.migration = this.createMigrationPort()
     const engine = this.engine
+    let undoContextId: string | undefined
+    const write = <T>(ctx: DataAccessContext, operation: () => Promise<T>) =>
+      this.runExclusive(() => {
+        if (ctx.undoContextId !== undoContextId) {
+          engine.clearUndo()
+          undoContextId = ctx.undoContextId
+        }
+        return operation()
+      })
     this.goodsDataAccess = {
       list: (ctx) => engine.access.list(ctx),
       listPage: (ctx, query) => engine.access.listPage(ctx, query),
       listCartonSizes: (ctx) => engine.access.listCartonSizes(ctx),
-      create: (ctx, input) => this.runExclusive(() => engine.access.create(ctx, input)),
-      update: (ctx, id, input) => this.runExclusive(() => engine.access.update(ctx, id, input)),
-      updateStock: (ctx, id, stock) => this.runExclusive(() => engine.access.updateStock(ctx, id, stock)),
-      remove: (ctx, id) => this.runExclusive(() => engine.access.remove(ctx, id)),
-      removeMany: (ctx, ids) => this.runExclusive(() => engine.access.removeMany(ctx, ids)),
-      undo: (ctx) => this.runExclusive(() => engine.access.undo(ctx))
+      create: (ctx, input) => write(ctx, () => engine.access.create(ctx, input)),
+      update: (ctx, id, input) => write(ctx, () => engine.access.update(ctx, id, input)),
+      updateStock: (ctx, id, stock) => write(ctx, () => engine.access.updateStock(ctx, id, stock)),
+      remove: (ctx, id) => write(ctx, () => engine.access.remove(ctx, id)),
+      removeMany: (ctx, ids) => write(ctx, () => engine.access.removeMany(ctx, ids)),
+      undo: (ctx) => write(ctx, () => engine.access.undo(ctx))
     }
   }
 
@@ -112,10 +120,6 @@ export class LocalService {
     return this._db !== null && this._status === 'ready'
   }
 
-  get isReady(): boolean {
-    return this.isOpen
-  }
-
   initialize(): LocalDatabaseInfo {
     if (this._status === 'ready' && this._db) {
       return { filePath: this.databasePath, schemaVersion: this._schemaVersion }
@@ -125,20 +129,8 @@ export class LocalService {
     const database = new DatabaseSync(this.databasePath)
     try {
       database.exec('PRAGMA foreign_keys = ON')
+      const schemaVersion = initializeCatalog(database)
       database.exec('PRAGMA journal_mode = WAL')
-      const schemaVersion = runMigrations(database)
-      const openedAt = new Date().toISOString()
-      database
-        .prepare(`
-          INSERT INTO app_metadata (key, value) VALUES ('last_opened_at', ?)
-          ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        `)
-        .run(openedAt)
-      const stored = database.prepare('SELECT value FROM app_metadata WHERE key = ?').get('last_opened_at') as { value: string } | undefined
-      if (stored?.value !== openedAt) throw new Error('SQLite read-back verification failed')
-
-      // 仅在本地服务启动时执行：旧图片目录改名迁移与上次会话遗留回收区清理
-      this.images.migrateLegacyDirectory()
       this.images.emptyTrash()
 
       this._db = database
@@ -158,7 +150,7 @@ export class LocalService {
     return this
   }
 
-  requireDatabase(): DatabaseSync {
+  private requireDatabase(): DatabaseSync {
     this.ready()
     return this._db!
   }
@@ -221,14 +213,36 @@ export class LocalService {
     return parseImportWithInspector(buffer, options?.inspectorFactory, current, (change, url) => this.images.unchanged(change, url))
   }
 
-  /** 本地导入传输接口（供 DataSourceManager 路由；确认前在实例写队列内复核基线并事务写入） */
-  createImportTransfer(options?: { readonly inspectorFactory?: () => ImportImageInspector }): {
-    previewImport(bytes: Uint8Array): Promise<GoodsImportParseResult>
-    confirmImport(inputs: readonly GoodsInput[], baseline: string): Promise<ImportResult>
-  } {
+  // 预览内容与基线成对留在本地服务，宿主只保管一次性句柄。
+  storeImportPreview({ inputs, baseline, preview }: GoodsImportParseResult): GoodsImportSession {
+    const previewHandle = randomUUID()
+    if (!preview.issues.length) {
+      const now = Date.now()
+      for (const [key, entry] of this.previews) {
+        if (entry.expiresAt <= now || this.previews.size >= 4) this.previews.delete(key)
+      }
+      this.previews.set(previewHandle, { inputs, baseline, expiresAt: now + 15 * 60_000 })
+    }
+    return { previewHandle, preview }
+  }
+
+  get previewCount(): number {
+    return this.previews.size
+  }
+
+  async confirmImport(previewHandle: string): Promise<ImportResult> {
+    const entry = this.previews.get(previewHandle)
+    this.previews.delete(previewHandle)
+    if (!entry || entry.expiresAt <= Date.now()) {
+      throw Object.assign(new Error('导入预览已过期或已使用，请重新预览'), { code: 'IMPORT_PREVIEW_EXPIRED' })
+    }
+    return this.importGoodsBatch(entry.inputs, entry.baseline)
+  }
+
+  createImportTransfer(options?: { readonly inspectorFactory?: () => ImportImageInspector }) {
     return {
-      previewImport: (bytes) => this.previewImportExcel(bytes, options),
-      confirmImport: (inputs, baseline) => this.importGoodsBatch(inputs as unknown[], baseline)
+      previewImport: async (bytes: Uint8Array) => this.storeImportPreview(await this.previewImportExcel(bytes, options)),
+      confirmImport: (previewHandle: string) => this.confirmImport(previewHandle)
     }
   }
 
@@ -244,7 +258,7 @@ export class LocalService {
 
   private createMigrationPort(): LocalMigrationStagingPort {
     return {
-      getMigrationStats: () => {
+      getMigrationStats: async () => {
         this.initialize()
         const goods = listGoodsQuery(this.requireDatabase())
         const imageUrls = new Set<string>()
@@ -258,7 +272,7 @@ export class LocalService {
           imageCount: imageUrls.size
         }
       },
-      getSourceInstanceId: () => {
+      getSourceInstanceId: async () => {
         this.initialize()
         const database = this.requireDatabase()
         const key = LOCAL_SOURCE_INSTANCE_METADATA_KEY
@@ -268,12 +282,12 @@ export class LocalService {
         database.prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, id)
         return id
       },
-      loadMigrationPointer: () => {
+      loadMigrationPointer: async () => {
         this.initialize()
         const row = this.requireDatabase().prepare('SELECT value FROM app_metadata WHERE key = ?').get(MIGRATION_POINTER_METADATA_KEY) as { value: string } | undefined
         return row?.value ?? null
       },
-      saveMigrationPointer: (value) => {
+      saveMigrationPointer: async (value) => {
         this.initialize()
         const database = this.requireDatabase()
         if (value === null) {
@@ -306,13 +320,13 @@ export class LocalService {
           }
         })
       },
-      loadMigrationManifest: (snapshotId) => {
+      loadMigrationManifest: async (snapshotId) => {
         const dir = this.stagingDirForId(snapshotId)
         if (!dir || !existsSync(dir)) return null
         const manifest = readSnapshotManifestSync(dir)
         return manifest && manifest.snapshotId === snapshotId ? manifest : null
       },
-      hasMigrationSnapshotFiles: (manifest: SnapshotManifest) => {
+      hasMigrationSnapshotFiles: async (manifest: SnapshotManifest) => {
         if (!manifest || !this.isValidSnapshotId(manifest.snapshotId)) return false
         const dir = this.stagingDirForId(manifest.snapshotId)
         if (!dir || !existsSync(dir)) return false
@@ -320,22 +334,22 @@ export class LocalService {
         return manifest.chunks.every((c) => safeName(c.fileName) && existsSync(join(dir, c.fileName))) &&
           manifest.images.every((i) => safeName(i.fileName) && existsSync(join(dir, i.fileName)))
       },
-      readMigrationStagedFile: (request) => {
+      readMigrationStagedFile: async (request) => {
         const dir = this.stagingDirForId(request?.snapshotId)
         if (!dir) throw new Error('快照标识无效')
         const bytes = readVerifiedStagedFile(dir, request.fileName, request.sha256, request.sizeBytes)
         return new Uint8Array(bytes)
       },
-      readMigrationProgress: (snapshotId) => {
+      readMigrationProgress: async (snapshotId) => {
         const dir = this.stagingDirForId(snapshotId)
         return dir ? [...readSnapshotProgressSync(dir)] : []
       },
-      writeMigrationProgress: (request) => {
+      writeMigrationProgress: async (request) => {
         const dir = this.stagingDirForId(request?.snapshotId)
         if (!dir) throw new Error('快照标识无效')
         writeSnapshotProgressSync(dir, new Set(request.uploadedImageIds.filter((id) => typeof id === 'string')))
       },
-      discardMigrationSnapshot: (snapshotId) => {
+      discardMigrationSnapshot: async (snapshotId) => {
         this.discardMigrationSnapshotInternal(snapshotId)
       }
     }
@@ -353,6 +367,7 @@ export class LocalService {
     const current = this._db
     this._db = null
     this._status = 'closed'
+    this.previews.clear()
     this.engine.clearUndo()
     if (current) {
       try { current.close() } catch { /* 已关闭 */ }

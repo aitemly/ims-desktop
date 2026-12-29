@@ -1,6 +1,4 @@
-type MaybePromise<T> = T | Promise<T>
-import { toContractError, type ContractResult } from './api.ts'
-
+/** ims-service 的迁移清单格式版本，独立于 SQLite user_version。 */
 export const MIGRATION_SOURCE_SCHEMA_VERSION = 14
 export const LOCAL_SOURCE_INSTANCE_METADATA_KEY = 'migration_source_instance_id'
 export const MIGRATION_POINTER_METADATA_KEY = 'first_migration_pointer'
@@ -57,12 +55,6 @@ export interface MigrationState {
   readonly updatedAt: string
 }
 
-/** 旧 MigrationResult（扁平 code/message）→ 统一 ContractResult */
-export function fromMigrationResult<T>(result: MigrationResult<T>): ContractResult<T> {
-  if (result.ok) return { ok: true, value: result.value }
-  return { ok: false, error: toContractError({ code: result.code, message: result.message }) }
-}
-
 export interface SnapshotManifestChunk {
   readonly chunkNumber: number
   readonly sha256: string
@@ -95,15 +87,15 @@ export interface SnapshotManifest {
 
 /** 首次迁移本地受限数据端口（纯数据契约，可同进程实现或跨进程 RPC 代理） */
 export interface LocalMigrationStagingPort {
-  getMigrationStats(): MaybePromise<{ goodsCount: number; colorCount: number; imageCount: number }>
-  getSourceInstanceId(): MaybePromise<string>
-  loadMigrationPointer(): MaybePromise<string | null>
-  saveMigrationPointer(value: string | null): MaybePromise<void>
+  getMigrationStats(): Promise<{ goodsCount: number; colorCount: number; imageCount: number }>
+  getSourceInstanceId(): Promise<string>
+  loadMigrationPointer(): Promise<string | null>
+  saveMigrationPointer(value: string | null): Promise<void>
   captureMigrationSnapshot(sourceInstanceId: string): Promise<{ snapshotId: string; manifest: SnapshotManifest }>
-  loadMigrationManifest(snapshotId: string): MaybePromise<SnapshotManifest | null>
-  hasMigrationSnapshotFiles(manifest: SnapshotManifest): MaybePromise<boolean>
-  readMigrationStagedFile(request: { snapshotId: string; fileName: string; sha256: string; sizeBytes: number }): MaybePromise<Uint8Array>
-  readMigrationProgress(snapshotId: string): MaybePromise<string[]>
-  writeMigrationProgress(request: { snapshotId: string; uploadedImageIds: string[] }): MaybePromise<void>
-  discardMigrationSnapshot(snapshotId: string): MaybePromise<void>
+  loadMigrationManifest(snapshotId: string): Promise<SnapshotManifest | null>
+  hasMigrationSnapshotFiles(manifest: SnapshotManifest): Promise<boolean>
+  readMigrationStagedFile(request: { snapshotId: string; fileName: string; sha256: string; sizeBytes: number }): Promise<Uint8Array>
+  readMigrationProgress(snapshotId: string): Promise<string[]>
+  writeMigrationProgress(request: { snapshotId: string; uploadedImageIds: string[] }): Promise<void>
+  discardMigrationSnapshot(snapshotId: string): Promise<void>
 }

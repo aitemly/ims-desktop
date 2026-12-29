@@ -114,7 +114,7 @@ async function setupEnvironment() {
 
   ;({ RemoteConnectionService } = await vite.ssrLoadModule('/src/main/remote/service.ts'))
   ;({ RemoteSessionStore } = await vite.ssrLoadModule('/src/main/remote/session-store.ts'))
-  ;({ createRemoteSessionGoodsBackend } = await vite.ssrLoadModule('/src/main/adapter-remote/session-backend.ts'))
+  ;({ createRemoteSessionGoodsBackend } = await vite.ssrLoadModule('/packages/adapter/src/remote.ts'))
   const goodsModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
   localAccess = goodsModule.createLocalGoodsDataAccess()
   localModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
@@ -140,7 +140,7 @@ async function setupEnvironment() {
   const loggedIn = await remoteService.login({ username: initialUsername, password: initialPassword })
   assert.equal(loggedIn.ok, true, JSON.stringify(loggedIn))
 
-  const { DataSourceManager } = await vite.ssrLoadModule('/src/main/data-source/manager.ts')
+  const { DataSourceManager } = await vite.ssrLoadModule('/packages/adapter/src/router.ts')
   manager = await DataSourceManager.create({
     backends: {
       local: localAccess,
@@ -214,10 +214,10 @@ test('real ims-service session adapter: encrypted session file, dual-source isol
   assert.notEqual(remoteRows[0].id, undefined)
   assert.equal(manager.getState().capabilities.undo, false)
   assert.equal(manager.getState().capabilities.importExcel, false)
-  assert.throws(() => manager.undo(), { code: 'UNDO_UNAVAILABLE' })
+  await assert.rejects(() => manager.undo(), { code: 'UNDO_UNAVAILABLE' })
   assert.equal(manager.supportsImport(), false)
-  assert.throws(() => manager.previewImport(new Uint8Array([1])), { code: 'REMOTE_IMPORT_UNAVAILABLE' })
-  assert.throws(() => manager.confirmImport([], 'x'), { code: 'REMOTE_IMPORT_UNAVAILABLE' })
+  await assert.rejects(() => manager.previewImport(new Uint8Array([1])), { code: 'REMOTE_IMPORT_UNAVAILABLE' })
+  await assert.rejects(() => manager.confirmImport('x'), { code: 'REMOTE_IMPORT_UNAVAILABLE' })
 
   // 更新远端真实服务并通过远端列表确认持久化
   const target = remoteRows[0]

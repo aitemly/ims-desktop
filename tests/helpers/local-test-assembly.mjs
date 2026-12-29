@@ -5,8 +5,8 @@
  */
 export async function createLocalTestAssembly(options) {
   const load = options.load
-  const { createAppMetadataDataSourcePersistence } = await load('/src/main/data-source/store.ts')
-  const { DataSourceManager } = await load('/src/main/data-source/manager.ts')
+  const { bootstrapApplicationStorage } = await load('/src/main/app-storage/bootstrap.ts')
+  const { DataSourceManager } = await load('/packages/adapter/src/router.ts')
   const { AuthService, registerAuthHandlers } = await load('/src/main/auth.ts')
   const { SettingsService, registerSettingsHandlers } = await load('/src/main/settings/index.ts')
   const { registerGoodsHandlers } = await load('/src/main/goods.ts')
@@ -15,14 +15,14 @@ export async function createLocalTestAssembly(options) {
 
   const service = options.localService
   service.initialize()
-  const database = service.database
+  const appStorage = bootstrapApplicationStorage({ userDataDir: service.dataDir })
+  const { database, dataSourcePersistence: persistence } = appStorage
 
   const authService = new AuthService(database)
   const settingsService = new SettingsService(database, authService)
-  const persistence = createAppMetadataDataSourcePersistence(database)
 
   const manager = await DataSourceManager.create({
-    local: service.goods,
+    backends: { local: service.goods },
     transfer: {
       local: service.createImportTransfer(options.inspectorFactory ? { inspectorFactory: options.inspectorFactory } : undefined)
     },
@@ -50,6 +50,6 @@ export async function createLocalTestAssembly(options) {
     authService,
     settingsService,
     manager,
-    close() { service.close() }
+    close() { appStorage.close(); service.close() }
   }
 }

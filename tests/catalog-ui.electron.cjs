@@ -22,6 +22,7 @@ app.setPath('crashDumps', directory)
 let window
 let auxiliaryWindow
 let server
+let appStorage
 let databaseModule
 let artifacts
 let failNextPage = false
@@ -338,21 +339,23 @@ async function main() {
   })
   databaseModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   databaseModule.initializeDatabase()
+  const { bootstrapApplicationStorage } = await server.ssrLoadModule('/src/main/app-storage/bootstrap.ts')
+  appStorage = bootstrapApplicationStorage({ userDataDir: directory })
   const authModule = await server.ssrLoadModule('/src/main/auth.ts')
-  const authService = new authModule.AuthService(databaseModule.getDatabase())
+  const authService = new authModule.AuthService(appStorage.database)
   authModule.registerAuthHandlers(authService)
   const settingsModule = await server.ssrLoadModule('/src/main/settings/index.ts')
-  settingsModule.registerSettingsHandlers(new settingsModule.SettingsService(databaseModule.getDatabase(), authService))
+  settingsModule.registerSettingsHandlers(new settingsModule.SettingsService(appStorage.database, authService))
   const goodsModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
-  const { DataSourceManager } = await server.ssrLoadModule('/src/main/data-source/manager.ts')
+  const { DataSourceManager } = await server.ssrLoadModule('/packages/adapter/src/router.ts')
   const { createAppMetadataDataSourcePersistence } = await server.ssrLoadModule('/src/main/data-source/store.ts')
   const { registerDataSourceHandlers, createWindowPrecheckBroker } = await server.ssrLoadModule('/src/main/data-source/ipc.ts')
   // 与生产一致：只注入本地数据访问
   const transferModule = (Object.assign({}, await server.ssrLoadModule('/src/main/goods-transfer.ts'), await server.ssrLoadModule('/tests/helpers/in-process-local.ts')))
   const dataSourceManager = await DataSourceManager.create({
-    local: goodsModule.createLocalGoodsDataAccess(),
+    backends: { local: goodsModule.createLocalGoodsDataAccess() },
     transfer: { local: transferModule.createLocalGoodsImportTransfer() },
-    persistence: createAppMetadataDataSourcePersistence(databaseModule.getDatabase())
+    persistence: createAppMetadataDataSourcePersistence(appStorage.database)
   })
   goodsModule.registerGoodsHandlers(dataSourceManager)
   registerDataSourceHandlers(dataSourceManager)
@@ -361,27 +364,14 @@ async function main() {
   const { RemoteConnectionService } = await server.ssrLoadModule('/src/main/remote/service.ts')
   const { registerRemoteHandlers } = await server.ssrLoadModule('/src/main/remote/ipc.ts')
   const remoteService = new RemoteConnectionService({
-    config: createRemoteConnectionConfigStore(databaseModule.getDatabase()),
+    config: createRemoteConnectionConfigStore(appStorage.database),
     sessions: createElectronRemoteSessionStore()
   })
   registerRemoteHandlers(remoteService)
-  const { registerMigrationHandlers } = await server.ssrLoadModule('/src/main/migration/ipc.ts')
+  const { registerMigrationHandlers } = await server.ssrLoadModule('/src/main/ipc/migration.ts')
   const { MigrationService } = await server.ssrLoadModule('/src/main/migration/service.ts')
-  const { createTestLocalMigrationPort } = await import('./helpers/test-migration-port.mjs')
   const migrationService = new MigrationService({
-    local: createTestLocalMigrationPort({
-      goods: () => goodsModule.listGoods(databaseModule.getDatabase()),
-      readImageSync: () => null,
-      stagingRootDir: join(directory, 'migration-staging'),
-      sourceInstanceId: '11111111-2222-4333-8444-555555555555',
-      pointerStore: {
-        load: () => databaseModule.getDatabase().prepare('SELECT value FROM app_metadata WHERE key = ?').get('first_migration_pointer')?.value ?? null,
-        save: (value) => {
-          if (value === null) databaseModule.getDatabase().prepare('DELETE FROM app_metadata WHERE key = ?').run('first_migration_pointer')
-          else databaseModule.getDatabase().prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('first_migration_pointer', value)
-        }
-      }
-    }),
+    local: databaseModule.getDefaultLocalService().migration,
     getActiveSource: () => dataSourceManager.getState().active,
     getRemoteClient: async () => null,
     getTargetKey: () => null
@@ -519,7 +509,7 @@ async function main() {
   })
 
   await check('disabling login requires the current password, supports cancel and deletes credentials', async () => {
-    const before = databaseModule.getDatabase().prepare('SELECT * FROM auth_user').get()
+    const before = appStorage.database.prepare('SELECT * FROM auth_user').get()
     await evaluate(() => document.querySelector('[aria-label="打开全局设置"]').click())
     await waitFor(() => document.querySelector('.settings-page'), 'settings drawer for disabling')
     const switchSelector = '[role="switch"]#settings-login-toggle'
@@ -529,14 +519,14 @@ async function main() {
     await click('取消')
     assert.equal(await evaluate(() => !!document.querySelector('.settings-confirm')), false)
     assert.equal(await evaluate((selector) => document.querySelector(selector).getAttribute('aria-checked'), switchSelector), 'true')
-    assert.deepEqual(databaseModule.getDatabase().prepare('SELECT * FROM auth_user').get(), before)
+    assert.deepEqual(appStorage.database.prepare('SELECT * FROM auth_user').get(), before)
 
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
     await setInput('.settings-confirm input[name="currentPassword"]', 'not-the-password')
     await click('确认关闭')
     await waitFor(() => document.querySelector('.settings-confirm')?.textContent.includes('当前密码错误'), 'wrong disable password feedback')
     assert.equal(await evaluate((selector) => document.querySelector(selector).getAttribute('aria-checked'), switchSelector), 'true')
-    assert.deepEqual(databaseModule.getDatabase().prepare('SELECT * FROM auth_user').get(), before)
+    assert.deepEqual(appStorage.database.prepare('SELECT * FROM auth_user').get(), before)
 
     await setInput('.settings-confirm input[name="currentPassword"]', UI_PASSWORD)
     await click('确认关闭')
@@ -544,7 +534,7 @@ async function main() {
     await waitFor(() => !document.querySelector('.topbar-logout'), 'logout hidden after disabling')
     assert.equal(await evaluate(() => !!document.querySelector('.catalog-content')), true)
     assert.equal(await evaluate(() => !!document.querySelector('.settings-account')), false)
-    assert.equal(databaseModule.getDatabase().prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
+    assert.equal(appStorage.database.prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
     assert.deepEqual(await evaluate(() => window.authApi.getState()), { loginEnabled: false })
     await evaluate(() => document.querySelector('[aria-label="关闭设置"]').click())
   })
@@ -2424,7 +2414,7 @@ async function main() {
 
   await check('first login enablement validates and saves credentials inline without leaving the workspace', async () => {
     // The earlier auth scenarios leave a configured account; reset only auth fixtures at the end of the suite.
-    databaseModule.getDatabase().exec('DELETE FROM auth_user; DELETE FROM app_settings;')
+    appStorage.database.exec('DELETE FROM auth_user; DELETE FROM app_settings;')
     const reloaded = new Promise((done) => window.webContents.once('did-finish-load', done))
     window.webContents.reload()
     await reloaded
@@ -2486,7 +2476,7 @@ async function main() {
       const input = document.querySelector('#settings-confirm-password')
       return { invalid: input.getAttribute('aria-invalid'), describedBy: input.getAttribute('aria-describedby') }
     }), { invalid: 'true', describedBy: 'settings-confirm-password-error' })
-    assert.equal(databaseModule.getDatabase().prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0, 'server field errors write no credentials')
+    assert.equal(appStorage.database.prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0, 'server field errors write no credentials')
 
     await setInput('.settings-form input[name="password"]', UI_PASSWORD)
     await setInput('.settings-form input[name="confirmPassword"]', UI_PASSWORD)
@@ -2606,7 +2596,7 @@ await check('login switch confirms disabling with a password and requires new cr
     assert.deepEqual(await evaluateOn(auxiliaryWindow, () => window.authApi.getState()), { loginEnabled: false })
     let saved = await evaluate(() => window.settingsApi.get())
     assert.equal(saved.ok, true)
-    assert.equal(databaseModule.getDatabase().prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
+    assert.equal(appStorage.database.prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
 
     // 集成补充（源自 beeb854）：取消重建表单不写凭据，开关保持关闭
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
@@ -2616,7 +2606,7 @@ await check('login switch confirms disabling with a password and requires new cr
     await click('取消')
     await waitFor(() => !document.querySelector('.settings-form'), 'new credential form canceled')
     assert.equal(await evaluate((selector) => document.querySelector(selector).getAttribute('aria-checked'), switchSelector), 'false')
-    assert.equal(databaseModule.getDatabase().prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
+    assert.equal(appStorage.database.prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
 
     await evaluate((selector) => document.querySelector(selector).click(), switchSelector)
     await waitFor(() => !!document.querySelector('.settings-form'), 'new credentials required after disabling')
@@ -2765,7 +2755,7 @@ await check('login switch confirms disabling with a password and requires new cr
     await waitFor(() => !!document.querySelector('.confirm-dialog'), 'drawer close confirmation again')
     await evaluate(() => document.querySelector('.confirm-dialog .dialog-footer .button.primary').click())
     await waitFor(() => !document.querySelector('.settings-page'), 'drawer closes after confirming the discard')
-    assert.equal(databaseModule.getDatabase().prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0, 'discarding writes no credentials')
+    assert.equal(appStorage.database.prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0, 'discarding writes no credentials')
     assert.equal(await evaluate((password) => document.body.textContent.includes(password), 'discard-me-1234'), false)
 
     // 重新打开后表单回到干净初值，密码可见性也复位
@@ -2818,13 +2808,13 @@ await check('login switch confirms disabling with a password and requires new cr
   })
 
   await check('a persisted remote workspace never shows local data and requires an explicit switch back', async () => {
-    const persistence = createAppMetadataDataSourcePersistence(databaseModule.getDatabase())
-    persistence.saveActive('remote')
+    const persistence = createAppMetadataDataSourcePersistence(appStorage.database)
+    await persistence.saveActive('remote')
     ipcMain.removeHandler('dataSource:get-state')
     ipcMain.removeHandler('dataSource:switch')
     ipcMain.removeHandler('dataSource:acknowledge-unknown')
     const restarted = await DataSourceManager.create({
-      local: goodsModule.createLocalGoodsDataAccess(),
+      backends: { local: goodsModule.createLocalGoodsDataAccess() },
       persistence
     })
     registerDataSourceHandlers(restarted)
@@ -2841,7 +2831,7 @@ await check('login switch confirms disabling with a password and requires new cr
 
     await click('切换到本地数据')
     await waitFor(() => !!document.querySelector('.catalog-content'), 'explicit switch back to local')
-    assert.equal(persistence.loadActive(), 'local')
+    assert.equal(await persistence.loadActive(), 'local')
     assert.equal(await evaluate(() => window.dataSourceApi.getState().then((state) => state.active)), 'local')
   })
 
@@ -2870,13 +2860,12 @@ await check('login switch confirms disabling with a password and requires new cr
       undo: async () => ({ ok: false, message: 'test only' })
     }
     let outcomeUnknownRemovals = 0
-    fakeRemote.remove = async () => { outcomeUnknownRemovals += 1; throw Object.assign(new Error('远端写入结果未确认，请恢复连接后核对'), { code: 'OUTCOME_UNKNOWN' }) }
+    fakeRemote.remove = async () => { outcomeUnknownRemovals += 1; throw Object.assign(new Error('写入结果未确认，请恢复连接后核对'), { code: 'OUTCOME_UNKNOWN' }) }
     const memoryPersistence = { value: 'local', loadActive() { return this.value }, saveActive(next) { this.value = next } }
     const precheckBroker = createWindowPrecheckBroker(700)
-    const { DataSourceManager: TestDSManager } = await server.ssrLoadModule('/src/main/data-source/manager.ts')
+    const { DataSourceManager: TestDSManager } = await server.ssrLoadModule('/packages/adapter/src/router.ts')
     const switchManager = await TestDSManager.create({
-      local: goodsModule.createLocalGoodsDataAccess(),
-      remote: fakeRemote,
+      backends: { local: goodsModule.createLocalGoodsDataAccess(), remote: fakeRemote },
       transfer: { local: transferModule.createLocalGoodsImportTransfer() },
       persistence: memoryPersistence,
       precheck: (request) => precheckBroker.collect(request.target)

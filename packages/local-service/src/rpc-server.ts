@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import type { GoodsInput } from '@ims/contracts'
 import { GOODS_IMAGE_MAX_BYTES } from '@ims/contracts'
 import { LocalService } from './service.ts'
 import {
@@ -58,11 +57,8 @@ export function createLocalRpcServer(options: LocalRpcServerOptions): {
   const inFlightWrites = new Set<Promise<unknown>>()
   const cancelledIds = new Set<string>()
   const scanCache = new Map<string, { buffer: Uint8Array; expiresAt: number }>()
-  const previewCache = new Map<string, { inputs: readonly GoodsInput[]; expiresAt: number }>()
   const maxInFlightReads = options.maxInFlightReads ?? 64
   const MAX_SCAN_CACHE = 2
-  const MAX_PREVIEW_CACHE = 4
-  const CACHE_TTL_MS = 15 * 60 * 1000
 
   const send = (msg: Record<string, unknown>) => {
     options.postMessage({ v: LOCAL_RPC_PROTOCOL_VERSION, ...msg })
@@ -114,7 +110,7 @@ export function createLocalRpcServer(options: LocalRpcServerOptions): {
     businessDatabaseOpen: service?.isOpen ?? false,
     inFlightWrites: inFlightWrites.size,
     activeReads: activeReads.size,
-    previewCacheCount: previewCache.size,
+    previewCacheCount: service?.previewCount ?? 0,
     scanCacheCount: scanCache.size,
     assemblerEntries: requestAssembler.size,
     shuttingDown,
@@ -125,7 +121,6 @@ export function createLocalRpcServer(options: LocalRpcServerOptions): {
   const pruneCaches = () => {
     const now = Date.now()
     for (const [key, entry] of scanCache) if (entry.expiresAt < now) scanCache.delete(key)
-    for (const [key, entry] of previewCache) if (entry.expiresAt < now) previewCache.delete(key)
   }
 
   const requireContext = (raw: unknown) => {
@@ -185,38 +180,10 @@ export function createLocalRpcServer(options: LocalRpcServerOptions): {
           inspections,
           pictureErrors
         })
-        while (previewCache.size >= MAX_PREVIEW_CACHE) {
-          const oldest = previewCache.keys().next().value as string | undefined
-          if (!oldest) break
-          previewCache.delete(oldest)
-        }
-        const previewHandle = randomUUID()
-        previewCache.set(previewHandle, { inputs: result.inputs, expiresAt: Date.now() + CACHE_TTL_MS })
-        return { previewHandle, baseline: result.baseline, preview: result.preview }
+        return svcReady.storeImportPreview(result)
       }
 
-      case 'import.confirm': {
-        pruneCaches()
-        const handle = typeof data.previewHandle === 'string' ? data.previewHandle : ''
-        const baseline = typeof data.baseline === 'string' ? data.baseline : ''
-        const cached = previewCache.get(handle)
-        if (!cached) throw new RpcProtocolError('IMPORT_PREVIEW_EXPIRED', '导入预览已过期或已使用，请重新预览')
-        const result = await svc.importGoodsBatch(cached.inputs as unknown[], baseline)
-        previewCache.delete(handle)
-        return result
-      }
-
-      case 'import.importBatch': {
-        pruneCaches()
-        const values = Array.isArray(data.values) ? data.values : []
-        const baseline = typeof data.baseline === 'string' ? data.baseline : undefined
-        return svc.importGoodsBatch(values, baseline)
-      }
-
-      case 'import.discardPreview': {
-        if (typeof data.previewHandle === 'string') previewCache.delete(data.previewHandle)
-        return { ok: true }
-      }
+      case 'import.confirm': return svc.confirmImport(String(data.previewHandle ?? ''))
       case 'import.template': return new Uint8Array(await importTemplateWorkbook())
 
       case 'image.read': {

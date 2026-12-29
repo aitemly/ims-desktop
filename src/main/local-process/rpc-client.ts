@@ -1,6 +1,7 @@
+import { OUTCOME_UNKNOWN_MESSAGE } from '@ims/contracts'
 import { randomUUID } from 'node:crypto'
 import v8 from 'node:v8'
-import { DataSourceError } from '../data-source/errors'
+import { DataSourceError } from '@ims/adapter/errors'
 import {
   LOCAL_RPC_OPERATIONS,
   LOCAL_RPC_PROTOCOL_VERSION,
@@ -74,7 +75,6 @@ interface PendingEntry {
   onAbort?: () => void
 }
 
-export const LOCAL_PROCESS_OUTCOME_UNKNOWN_MESSAGE = '本地写入结果未确认（OUTCOME_UNKNOWN），请刷新列表核对业务状态，确认前请勿重复提交'
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -203,7 +203,7 @@ export class LocalServiceProcessClient {
     const rec = result as Record<string, unknown>
     if (op === 'control.health' || op === 'control.status' || op === 'control.closeDatabase') {
       if (typeof rec.businessDatabaseOpen === 'boolean') this.businessDatabaseOpen = rec.businessDatabaseOpen
-    } else if (op.startsWith('goods.') || op === 'import.buildPreview' || op === 'import.confirm' || op === 'import.importBatch' || op.startsWith('migration.')) {
+    } else if (op.startsWith('goods.') || op === 'import.buildPreview' || op === 'import.confirm' || op.startsWith('migration.')) {
       this.businessDatabaseOpen = true
     }
   }
@@ -342,12 +342,8 @@ export class LocalServiceProcessClient {
       this.lastError = error instanceof Error ? error.message : String(error)
       this.intentionalKills.add(handle)
       try { handle.kill() } catch { /* ignore */ }
+      // 超时仍保留句柄，只有 exit 事件能确认旧进程已退出。
       await Promise.race([exitPromise, delay(1500)])
-      if (this.handle === handle) {
-        this.detachTransport?.()
-        this.detachTransport = null
-        this.handle = null
-      }
       this.notifyStatus()
       readyReject(error)
       throw error
@@ -379,16 +375,6 @@ export class LocalServiceProcessClient {
   private onChildExited(handle: LocalProcessTransport, code: number): void {
     if (this.handle !== handle) return
 
-    if (this.intentionalKills.has(handle)) {
-      // 由 startInternal 启动失败路径主动清理的旧句柄退出：只回收引用，不覆盖已分类的状态、不触发自动重启
-      if (this.handle === handle) {
-        this.detachTransport?.()
-        this.detachTransport = null
-        this.handle = null
-      }
-      return
-    }
-
     const wasIntentional = this.intentionalStopped || this.state === 'stopping' || this.state === 'stopped'
     const wasStarting = this.state === 'starting'
     this.detachTransport?.()
@@ -406,7 +392,7 @@ export class LocalServiceProcessClient {
       if (entry.timer) clearTimeout(entry.timer)
       if (entry.onAbort && entry.signal) entry.signal.removeEventListener('abort', entry.onAbort)
       if (entry.kind === 'write' && entry.sentToChild) {
-        entry.reject(new DataSourceError('OUTCOME_UNKNOWN', LOCAL_PROCESS_OUTCOME_UNKNOWN_MESSAGE))
+        entry.reject(new DataSourceError('OUTCOME_UNKNOWN', OUTCOME_UNKNOWN_MESSAGE))
       } else {
         entry.reject(new DataSourceError('LOCAL_SERVICE_CRASHED', '本地服务进程已中断，未完成的读取已取消'))
       }
@@ -416,6 +402,7 @@ export class LocalServiceProcessClient {
     for (const resolveAck of this.shutdownAckResolvers.values()) resolveAck(false, `子进程提前退出（退出码 ${code}）`)
     this.shutdownAckResolvers.clear()
 
+    if (this.intentionalKills.has(handle)) return
     if (wasIntentional) {
       this.state = 'stopped'
       this.reason = 'explicit-stop'
@@ -506,7 +493,6 @@ export class LocalServiceProcessClient {
     let forced = !exitResult.exited
     let finalCode = exitResult.code
     if (!exitResult.exited) {
-      this.intentionalKills.add(handle)
       try { handle.kill() } catch { /* ignore */ }
       const afterKill = await Promise.race([
         exitPromise.then((code) => ({ exited: true as const, code })),
@@ -645,7 +631,7 @@ export class LocalServiceProcessClient {
         } else if (spec.kind === 'write') {
           this.unconfirmedWrites.add(requestId)
           this.notifyStatus()
-          reject(new DataSourceError('OUTCOME_UNKNOWN', LOCAL_PROCESS_OUTCOME_UNKNOWN_MESSAGE))
+          reject(new DataSourceError('OUTCOME_UNKNOWN', OUTCOME_UNKNOWN_MESSAGE))
         } else {
           reject(new DataSourceError('LOCAL_RPC_TIMEOUT', '本地服务控制请求超时'))
         }

@@ -168,13 +168,13 @@ test('app-storage core forbids Electron and local goods/DB/migration modules, wh
   }
   const clean = checkSources([{
     filePath,
-    code: "import { DatabaseSync } from 'node:sqlite'\nimport type { DataSourcePersistence } from '../data-source/manager'\nimport { readLegacyAppConfig } from './compat-reader.ts'\nexport { DatabaseSync, readLegacyAppConfig }\nexport type P = DataSourcePersistence"
+    code: "import { DatabaseSync } from 'node:sqlite'\nimport type { DataSourcePersistence } from '@ims/adapter/router'\nimport { initializeAppSchema } from './schema.ts'\nexport { DatabaseSync, initializeAppSchema }\nexport type P = DataSourcePersistence"
   }])
   assert.deepEqual(clean, [])
 })
 
-test('adapter-remote boundary forbids SQLite/local DB and local-service dependencies while allowing remote client/service modules', () => {
-  const filePath = 'src/main/adapter-remote/session-backend.ts'
+test('adapter boundary forbids SQLite/local DB and local-service dependencies while allowing internal modules', () => {
+  const filePath = 'packages/adapter/src/remote.ts'
   for (const code of [
     "import { DatabaseSync } from 'node:sqlite'\nexport const D = DatabaseSync",
     "import { getDatabase } from '../database.ts'\nexport const g = getDatabase",
@@ -182,11 +182,11 @@ test('adapter-remote boundary forbids SQLite/local DB and local-service dependen
     "import type { X } from '../../packages/local-service/src/index.ts'\nexport type T = X"
   ]) {
     const violations = checkSources([{ filePath, code }])
-    assert.ok(violations.length > 0, `expected adapter-remote violation for: ${code}`)
+    assert.ok(violations.length > 0, `expected adapter violation for: ${code}`)
   }
   const clean = checkSources([{
     filePath,
-    code: "import type { RemoteConnectionService } from '../remote/service'\nimport { RemoteGoodsDataAccess } from '../data-access/remote-goods'\nexport type S = RemoteConnectionService\nexport { RemoteGoodsDataAccess }"
+    code: "import type { RemoteConnectionService } from './http.ts'\nimport { RemoteGoodsDataAccess } from './remote-goods.ts'\nexport type S = RemoteConnectionService\nexport { RemoteGoodsDataAccess }"
   }])
   assert.deepEqual(clean, [])
 })
@@ -198,7 +198,7 @@ test('local-service boundary forbids Electron, React, main-process and remote im
     "import type { BrowserWindow } from 'electron'\nexport type W = BrowserWindow",
     "import type { ReactElement } from 'react'\nexport type R = ReactElement",
     "import { getDatabase } from '../../../src/main/database.ts'\nexport const g = getDatabase",
-    "import { RemoteGoodsDataAccess } from '../../../src/main/data-access/remote-goods.ts'\nexport const R = RemoteGoodsDataAccess",
+    "import { RemoteGoodsDataAccess } from '../../adapter/src/remote-goods.ts'\nexport const R = RemoteGoodsDataAccess",
     "export function ls() { return window.localStorage }"
   ]) {
     const violations = checkSources([{ filePath, code }])
@@ -278,7 +278,7 @@ test('pure-remote host zone blocks any local-service reference (even types), chi
     { code: "import { bootstrapMainServices } from '../bootstrap'\nexport const x = bootstrapMainServices", kind: 'runtime-import' },
     { code: "import { getDatabase } from '../database'\nexport const x = getDatabase", kind: 'runtime-import' }
   ]
-  for (const target of ['src/main/remote-only/composition.ts', 'src/main/entries/remote-only-main.ts', 'src/main/image-protocol.ts', 'src/main/goods.ts']) {
+  for (const target of ['src/main/composition.ts', 'src/main/entries/remote-only-main.ts', 'src/main/image-protocol.ts', 'src/main/goods.ts']) {
     const up = target.split('/').length >= 4 ? '../' : './'
     const cases = [
       "import type { GoodsDataAccess } from '@ims/local-service'\nexport type G = GoodsDataAccess",

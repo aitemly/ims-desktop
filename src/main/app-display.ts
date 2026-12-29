@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { APP_DESCRIPTION, APP_DISPLAY_NAME } from '@ims/contracts'
 
 export function configureAppDisplay(): void {
-  // 显示名与存储目录分开，沿用旧目录，避免改名后生成新的空数据库。
-  const userDataPath = join(app.getPath('appData'), 'IMS Local')
+  // 独立开发数据目录，不读写旧版配置、业务库和会话。
+  const userDataPath = join(app.getPath('appData'), 'IMS Desktop')
   mkdirSync(userDataPath, { recursive: true })
   app.setPath('userData', userDataPath)
   app.setPath('sessionData', userDataPath)

@@ -176,7 +176,7 @@ async function seedLocalCatalog(service) {
   assert.equal(res.ok, true, res.ok === false ? res.message : '')
 }
 
-test('pure-remote migration coordinator never cleans local unfinished pointer/staging; local package resumes after source & target checks without auto switch', async () => {
+test('local migration resumes only after validating source and target without auto switch', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ims-t07-mig-'))
   dirs.push(dir)
   const service = createLocalService({ dataDir: dir })
@@ -196,48 +196,34 @@ test('pure-remote migration coordinator never cleans local unfinished pointer/st
     })
     const started = await first.start()
     assert.equal(started.ok, false)
-    const persistedPointer = port.loadMigrationPointer()
+    const persistedPointer = await port.loadMigrationPointer()
     assert.ok(persistedPointer && JSON.parse(persistedPointer).batchId, '未完成指针已持久化到业务库')
     const snapshotId = JSON.parse(persistedPointer).snapshotId
     const stagingDir = join(dir, 'migration-staging', snapshotId)
     assert.equal(existsSync(stagingDir), true)
-    const stagingFilesBefore = (await (await import('node:fs/promises')).readdir(stagingDir)).sort()
-
-    // 1) 纯远端包（无 local 端口）：任何操作都不读取、不清理本地指针或暂存
-    const pureRemote = new MigrationService({
-      local: undefined, getActiveSource: () => 'remote',
-      getRemoteClient: async () => server, sleep: async () => {}
-    })
-    assert.equal(pureRemote.switchBlockReason(), null)
-    assert.equal(pureRemote.getState().switchBlocked, false)
-    assert.equal((await pureRemote.precheck()).code, 'LOCAL_DATA_UNAVAILABLE')
-    assert.equal((await pureRemote.start()).code, 'LOCAL_DATA_UNAVAILABLE')
-    assert.equal((await pureRemote.cancel()).code, 'LOCAL_DATA_UNAVAILABLE')
-    assert.equal((await pureRemote.reconcile()).code, 'LOCAL_DATA_UNAVAILABLE')
-    assert.equal(port.loadMigrationPointer(), persistedPointer, '纯远端模式绝不修改本地指针')
-    const { readdir } = await import('node:fs/promises')
-    assert.deepEqual((await readdir(stagingDir)).sort(), stagingFilesBefore, '纯远端模式绝不清理本地暂存文件')
-
     // 2) 恢复含本地包：先识别到未完成任务并阻塞切换
     const resumedService = new MigrationService({
       local: port, getActiveSource: () => active, getTargetKey: () => targetUrl,
       getRemoteClient: async () => server, sleep: async () => {}
     })
-    assert.equal(resumedService.getState().canResume, true)
-    assert.notEqual(resumedService.switchBlockReason(), null)
+    assert.equal((await resumedService.getState()).canResume, true)
+    assert.notEqual(await resumedService.switchBlockReason(), null)
 
     // 3) 目标不匹配：拒绝向错误目标上传，保留暂存与指针
     server.failChunkAttempts.clear()
     const putsBefore = server.chunkPuts
+    let targetRequests = 0
     const wrongTarget = new MigrationService({
       local: port, getActiveSource: () => active, getTargetKey: () => 'https://wrong-target.example',
-      getRemoteClient: async () => server, sleep: async () => {}
+      getRemoteClient: async () => { targetRequests += 1; return server }
     })
-    const targetMismatch = await wrongTarget.start()
-    assert.equal(targetMismatch.ok, false)
-    assert.equal(targetMismatch.code, 'MIGRATION_TARGET_MISMATCH')
+    for (const method of ['precheck', 'start', 'cancel', 'reconcile', 'abandonBatch']) {
+      const mismatch = await wrongTarget[method](JSON.parse(persistedPointer).batchId)
+      assert.equal(mismatch.code, 'MIGRATION_TARGET_MISMATCH')
+    }
+    assert.equal(targetRequests, 0)
     assert.equal(server.chunkPuts, putsBefore, '目标不匹配时不得上传任何新分片')
-    assert.equal(port.loadMigrationPointer(), persistedPointer, '目标不匹配保留原指针')
+    assert.equal(await port.loadMigrationPointer(), persistedPointer, '目标不匹配保留原指针')
     assert.equal(existsSync(stagingDir), true)
 
     // 4) 原来源实例不匹配（本地库被更换）：拒绝续传并保留现场
@@ -251,7 +237,7 @@ test('pure-remote migration coordinator never cleans local unfinished pointer/st
     assert.equal(sourceMismatch.code, 'MIGRATION_SOURCE_MISMATCH')
     assert.equal(existsSync(stagingDir), true, '来源不匹配保留本地暂存')
     // 还原原来源实例 ID（恢复原任务所属本地库）
-    const manifest = port.loadMigrationManifest(snapshotId)
+    const manifest = await port.loadMigrationManifest(snapshotId)
     service.database.prepare('UPDATE app_metadata SET value = ? WHERE key = ?').run(manifest.sourceInstanceId, LOCAL_SOURCE_INSTANCE_METADATA_KEY)
 
     // 5) 回到原目标与原来源：断点续传成功，且不自动切换活动数据源
@@ -263,9 +249,9 @@ test('pure-remote migration coordinator never cleans local unfinished pointer/st
     assert.equal(finished.ok, true, JSON.stringify(finished))
     assert.equal(finished.value.phase, 'completed')
     assert.equal(active, 'local', '迁移成功不得自动切换活动数据源')
-    assert.equal(port.loadMigrationPointer(), null, '完成后清理本地迁移指针')
+    assert.equal(await port.loadMigrationPointer(), null, '完成后清理本地迁移指针')
     assert.equal(existsSync(stagingDir), false, '完成后清理本地暂存目录')
-    assert.equal(okResume.switchBlockReason(), null)
+    assert.equal(await okResume.switchBlockReason(), null)
 
     // 6) 非空目标拒绝（即便本地仍有新数据也不创建远端批次）
     const nonEmpty = createFakeMigrationServer({ existingGoods: 5, existingColors: 8 })
@@ -300,8 +286,7 @@ test('transfer tokens bind window, source, generation and expiry; unselected sou
     list: async () => state.active === 'local' ? [localGoodsRow] : state.active === 'remote' ? [remoteGoodsRow] : [],
     supportsImport: () => true,
     previewImport: async () => ({
-      inputs: [{ articleNumber: 'X', name: 'x', unitPrice: 1, cartonSize: '1*1*1', capacity: 1, weight: 1, image: { kind: 'keep' }, colors: [{ code: 'C', colorHex: '#fff', stock: 1 }] }],
-      baseline: 'baseline-1',
+      previewHandle: 'preview-1',
       preview: { rows: [], issues: [], summary: { createdGoodsCount: 1, updatedGoodsCount: 0, createdColorCount: 1, updatedColorCount: 0, unchangedRowCount: 0 }, goodsCount: 1, colorCount: 1 }
     }),
     confirmImport: async () => { confirmCalls += 1; return { goodsCount: 1, colorCount: 1, skippedCount: 0, failedCount: 0 } }

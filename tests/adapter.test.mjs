@@ -49,11 +49,11 @@ before(async () => {
       }
     }]
   })
-  ;({ DataSourceManager } = await vite.ssrLoadModule('/src/main/data-source/manager.ts'))
+  ;({ DataSourceManager } = await vite.ssrLoadModule('/packages/adapter/src/router.ts'))
   ;({ SwitchPrecheckBroker } = await vite.ssrLoadModule('/src/main/data-source/precheck.ts'))
   ;({ RemoteConnectionService } = await vite.ssrLoadModule('/src/main/remote/service.ts'))
   ;({ RemoteSessionStore } = await vite.ssrLoadModule('/src/main/remote/session-store.ts'))
-  ;({ createRemoteSessionGoodsBackend } = await vite.ssrLoadModule('/src/main/adapter-remote/session-backend.ts'))
+  ;({ createRemoteSessionGoodsBackend } = await vite.ssrLoadModule('/packages/adapter/src/remote.ts'))
   remoteHttpClientModule = await vite.ssrLoadModule('/src/main/remote/client.ts')
 })
 
@@ -92,8 +92,8 @@ function fakeTransfer(source) {
   return {
     source,
     calls,
-    previewImport: async (bytes) => { calls.push({ method: 'preview', bytes }); return { inputs: [], baseline: source, preview: {} } },
-    confirmImport: async (inputs) => { calls.push({ method: 'confirm', inputs }); return { createdGoodsCount: 0, updatedGoodsCount: 0, createdColorCount: 0, updatedColorCount: 0, unchangedRowCount: 0, goodsCount: 0, colorCount: 0 } }
+    previewImport: async (bytes) => { calls.push({ method: 'preview', bytes }); return { previewHandle: source, preview: {} } },
+    confirmImport: async (previewHandle) => { calls.push({ method: 'confirm', previewHandle }); return { createdGoodsCount: 0, updatedGoodsCount: 0, createdColorCount: 0, updatedColorCount: 0, unchangedRowCount: 0, goodsCount: 0, colorCount: 0 } }
   }
 }
 
@@ -134,7 +134,7 @@ async function assertActiveRoutingInvariants(manager, backends, expectedActive) 
     const undoRes = await manager.undo()
     assert.equal(undoRes.ok, true)
   } else {
-    assert.throws(() => manager.undo(), { code: 'UNDO_UNAVAILABLE' })
+    await assert.rejects(() => manager.undo(), { code: 'UNDO_UNAVAILABLE' })
   }
   if (!state.capabilities.undo) assert.equal(activeAccess.calls.filter((c) => c.method === 'undo').length, undoCallsBefore)
 
@@ -178,12 +178,12 @@ test('Task 05 four assemblies run shared routing invariants plus assembly-specif
     assert.equal(manager.getState().capabilities.importExcel, false)
 
     // 远端默认不支持撤销：即便 backend 声明了 undo 方法，后台仍显式拒绝且从不调用
-    assert.throws(() => manager.undo(), { code: 'UNDO_UNAVAILABLE' })
+    await assert.rejects(() => manager.undo(), { code: 'UNDO_UNAVAILABLE' })
     assert.equal(remote.calls.filter((c) => c.method === 'undo').length, 0)
     // 远端导入受限且绝不写本地
     assert.equal(manager.supportsImport(), false)
-    assert.throws(() => manager.previewImport(new Uint8Array([1])), { code: 'REMOTE_IMPORT_UNAVAILABLE' })
-    assert.throws(() => manager.confirmImport([], 'b'), { code: 'REMOTE_IMPORT_UNAVAILABLE' })
+    await assert.rejects(() => manager.previewImport(new Uint8Array([1])), { code: 'REMOTE_IMPORT_UNAVAILABLE' })
+    await assert.rejects(() => manager.confirmImport('b'), { code: 'REMOTE_IMPORT_UNAVAILABLE' })
     // 本地后端缺失：即使显式切换也失败，原选择与持久化值不变
     const before = manager.getState()
     await assert.rejects(() => manager.switchSource('local'), { code: 'LOCAL_DATA_UNAVAILABLE' })
@@ -209,7 +209,7 @@ test('Task 05 four assemblies run shared routing invariants plus assembly-specif
     const remoteList = await manager.list()
     assert.equal(remoteList[0].marker, 'REMOTE-ROW')
     assert.ok(!localList.some((item) => item.marker === 'REMOTE-ROW'))
-    assert.throws(() => manager.undo(), { code: 'UNDO_UNAVAILABLE' })
+    await assert.rejects(() => manager.undo(), { code: 'UNDO_UNAVAILABLE' })
 
     await manager.switchSource('local')
     assert.equal((await manager.list())[0].marker, 'LOCAL-ROW')
@@ -230,55 +230,16 @@ test('Task 05 four assemblies run shared routing invariants plus assembly-specif
       () => manager.list(), () => manager.listPage({ page: 1, pageSize: 20 }), () => manager.listCartonSizes(),
       () => manager.create({}), () => manager.update(1, {}), () => manager.updateStock(1, []),
       () => manager.remove(1), () => manager.removeMany([1]), () => manager.undo(),
-      () => manager.previewImport(new Uint8Array([1])), () => manager.confirmImport([], 'b')
+      () => manager.previewImport(new Uint8Array([1])), () => manager.confirmImport('b')
     ]
     for (const call of businessCalls) {
-      assert.throws(call, { code: 'DATA_SOURCE_UNSELECTED' }, 'every business call must fail immediately when unselected')
+      await assert.rejects(call, { code: 'DATA_SOURCE_UNSELECTED' }, 'every business call must fail immediately when unselected')
     }
     await assert.rejects(() => manager.switchSource('local'), { code: 'LOCAL_DATA_UNAVAILABLE' })
     await assert.rejects(() => manager.switchSource('remote'), { code: 'REMOTE_DATA_UNAVAILABLE' })
     assert.equal(manager.getState().active, null)
     assert.deepEqual(persistence.saves, [])
   }
-})
-
-test('backend registration is separate from startup: registering/unregistering never auto-changes active selection', { timeout: 8000 }, async () => {
-  const persistence = makePersistence(null)
-  const manager = await DataSourceManager.create({ backends: {}, defaultSource: null, persistence })
-  const seen = []
-  const off = manager.subscribe((s) => seen.push(s))
-
-  const local = fakeBackend('local')
-  manager.registerBackend('local', local)
-  assert.equal(manager.getState().active, null, 'registering a backend must not silently select it when unselected')
-  assert.equal(manager.getState().availableSources.local, true)
-  assert.equal(manager.getState().capabilities.undo, false, 'state capabilities reflect active source (still null)')
-  assert.equal(manager.getCapabilities('local').undo, true, 'explicit source capability lookup returns local capabilities')
-  assert.equal(local.calls.length, 0)
-  assert.ok(seen.length >= 1)
-
-  // 显式选择 local 后才进入工作路由并持久化
-  const selected = await manager.switchSource('local')
-  assert.equal(selected.active, 'local')
-  assert.equal(persistence.value, 'local')
-
-  // 注销当前后端：保持已选 active='local' 不变，能力清零，业务调用显式失败，不自动改源
-  manager.registerBackend('remote', fakeBackend('remote'))
-  manager.unregisterBackend('local')
-  const afterUnregister = manager.getState()
-  assert.equal(afterUnregister.active, 'local')
-  assert.equal(afterUnregister.availableSources.local, false)
-  assert.deepEqual(afterUnregister.capabilities, NO_SOURCE_CAPABILITIES)
-  assert.throws(() => manager.list(), { code: 'LOCAL_DATA_UNAVAILABLE' })
-
-  // 已选源缺失时同源 switch 幂等；显式选择 remote 才切换
-  const sameSwitch = await manager.switchSource('local')
-  assert.equal(sameSwitch.active, 'local')
-  assert.deepEqual(persistence.saves, ['local'])
-  await manager.switchSource('remote')
-  assert.equal(persistence.value, 'remote')
-  assert.equal(typeof off, 'function')
-  off()
 })
 
 test('persisted local choice in remote-only assembly stays local (missing backend), never auto-switches or reads remote', { timeout: 8000 }, async () => {
@@ -289,7 +250,7 @@ test('persisted local choice in remote-only assembly stays local (missing backen
   assert.equal(state.active, 'local')
   assert.equal(state.availableSources.local, false)
   assert.equal(persistence.value, 'local', 'persisted choice is not rewritten when backend is missing')
-  assert.throws(() => manager.list(), { code: 'LOCAL_DATA_UNAVAILABLE' })
+  await assert.rejects(() => manager.list(), { code: 'LOCAL_DATA_UNAVAILABLE' })
   assert.equal(remote.calls.length, 0)
 })
 
@@ -333,7 +294,7 @@ test('switch order, concurrent switch, precheck timeout, write drain timeout, st
       order.push('precheck')
       assert.equal(manager.getState().transitioning, true)
       // 预检查期间新业务已同步拒绝
-      assert.throws(() => manager.list(), { code: 'DATA_SOURCE_BUSY' })
+      await assert.rejects(() => manager.list(), { code: 'DATA_SOURCE_BUSY' })
       await assert.rejects(() => manager.switchSource('local'), { code: 'DATA_SOURCE_BUSY' })
       void req
       return { ok: true }
@@ -403,6 +364,7 @@ test('switch barrier edge cases across dual-source assembly: precheck timeout, d
     let failPersist = false
     const persistence = {
       value: 'local',
+      loadActive() { return this.value },
       async saveActive(next) {
         if (failPersist) throw new Error('disk full')
         this.value = next
@@ -656,7 +618,7 @@ test('remote session backend requires authenticated session and sends Bearer tok
 
 test('remote session backend isolates ETag cache per session, handles version conflicts and blocks late responses after session change', { timeout: 8000 }, async () => {
   let delegateInstances = 0
-  const { RemoteGoodsDataAccess } = await vite.ssrLoadModule('/src/main/data-access/remote-goods.ts')
+  const { RemoteGoodsDataAccess } = await vite.ssrLoadModule('/packages/adapter/src/remote-goods.ts')
   const h = await createRemoteHarness({
     createDelegate: (requester) => {
       delegateInstances += 1
@@ -769,4 +731,33 @@ test('remote session 401 invalidates session without local fallback; OUTCOME_UNK
   } finally {
     await h.cleanup()
   }
+})
+
+test('a requester captured before re-login cannot send the next write with a new token', async () => {
+  const h = await createRemoteHarness()
+  try {
+    await h.login()
+    const requester = h.remoteService.authenticatedClient()
+    await h.login()
+    const count = h.ims.calls.length
+    await assert.rejects(requester.request({ method: 'POST', path: '/api/v1/goods', body: {} }),
+      { code: 'STALE_DATA_SOURCE' })
+    assert.equal(h.ims.calls.length, count)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('switch rechecks unresolved writes after draining and before saving', async () => {
+  let unresolved = false
+  const persistence = makePersistence('local')
+  const manager = await DataSourceManager.create({
+    backends: { local: fakeBackend('local'), remote: fakeBackend('remote') },
+    persistence,
+    switchBlocker: async () => unresolved ? 'OUTCOME_UNKNOWN' : null,
+    validateTarget: async () => { unresolved = true }
+  })
+  await assert.rejects(manager.switchSource('remote'), { code: 'DATA_SOURCE_BUSY' })
+  assert.deepEqual(persistence.saves, [])
+  assert.equal(manager.getState().active, 'local')
 })

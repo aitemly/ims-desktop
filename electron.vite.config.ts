@@ -74,7 +74,7 @@ export default defineConfig(({ mode }) => {
   const mainPlan = mainInputsForMode(mode)
   const mainPlugins = [
     externalizeDepsPlugin({
-      exclude: mainPlan.hasLocalService ? ['@ims/contracts', '@ims/local-service'] : ['@ims/contracts']
+      exclude: mainPlan.hasLocalService ? ['@ims/adapter', '@ims/contracts', '@ims/local-service'] : ['@ims/adapter', '@ims/contracts']
     })
   ]
   if (!mainPlan.hasLocalService) mainPlugins.unshift(pureRemoteStaticGuard)

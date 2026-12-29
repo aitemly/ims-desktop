@@ -3,8 +3,7 @@ import { ipcMain, type WebContents } from 'electron'
 import type { ApiResult } from '@ims/contracts'
 import { SETTINGS_CHANNELS } from '../ipc/channels'
 import { type AppSettings, type SettingsMutation } from '@ims/contracts'
-import { getActiveAuthService, type AuthService } from '../auth'
-import { getAppDatabase } from '../app-storage/connection'
+import type { AuthService } from '../auth'
 import { readSettings, writeSettings } from './store'
 
 /**
@@ -56,17 +55,7 @@ export class SettingsService {
   }
 }
 
-let activeService: SettingsService | null = null
-
-export function getActiveSettingsService(): SettingsService {
-  if (!activeService) throw new Error('Settings service is not initialized')
-  return activeService
-}
-
-export function registerSettingsHandlers(
-  service: SettingsService = new SettingsService(getAppDatabase(), getActiveAuthService())
-): void {
-  activeService = service
+export function registerSettingsHandlers(service: SettingsService): void {
   ipcMain.handle(SETTINGS_CHANNELS.get, (event) => service.get(event.sender))
   ipcMain.handle(SETTINGS_CHANNELS.update, (event, patch: unknown) => service.update(event.sender, patch))
 }

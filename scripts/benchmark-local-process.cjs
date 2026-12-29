@@ -248,7 +248,7 @@ async function main() {
   assert.ok(parsed.previewHandle)
 
   const importConfirmStart = performance.now()
-  const importResult = await comp.dataSourceManager.confirmImport(parsed.inputs, parsed.baseline, parsed.previewHandle)
+  const importResult = await comp.dataSourceManager.confirmImport(parsed.previewHandle)
   const importConfirmMs = performance.now() - importConfirmStart
   assert.equal(importResult.goodsCount, config.importGoods)
 

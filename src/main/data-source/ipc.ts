@@ -1,7 +1,7 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { DATA_SOURCE_CHANNELS } from '../ipc/channels'
 import { protectedHandle } from '../auth-guard'
-import type { DataSourceManager } from './manager'
+import type { DataSourceManager } from '@ims/adapter/router'
 import { SwitchPrecheckBroker } from './precheck'
 
 export interface DataSourceHandlerOptions {
