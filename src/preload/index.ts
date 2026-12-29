@@ -1,16 +1,31 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { AUTH_CHANNELS, type AuthBridge, type AuthState } from '../shared/auth'
-import { GOODS_CHANNELS, type GoodsBridge } from '../shared/goods'
-import type { RuntimeBridge } from '../shared/runtime'
-import { TRANSFER_CHANNELS, type GoodsTransferBridge } from '../shared/goods-transfer'
-import { SETTINGS_CHANNELS, type AppSettings, type SettingsBridge } from '../shared/settings'
 import {
-  DATA_SOURCE_CHANNELS, type DataSourceBridge, type DataSourceState,
-  type SwitchPrecheckReply, type SwitchPrecheckRequest
-} from '../shared/data-source'
-import { REMOTE_CHANNELS, type RemoteBridge, type RemoteConnectionState } from '../shared/remote'
-import { MIGRATION_CHANNELS, type MigrationBridge, type MigrationState } from '../shared/migration'
-import { UPDATE_CHANNELS, type UpdateBridge, type UpdateState } from '../shared/update'
+  AUTH_CHANNELS,
+  DATA_SOURCE_CHANNELS,
+  GOODS_CHANNELS,
+  MIGRATION_CHANNELS,
+  REMOTE_CHANNELS,
+  SETTINGS_CHANNELS,
+  TRANSFER_CHANNELS,
+  UPDATE_CHANNELS
+} from '../main/ipc/channels'
+import type {
+  AuthBridge,
+  DataSourceBridge,
+  GoodsBridge,
+  GoodsTransferBridge,
+  MigrationBridge,
+  RemoteBridge,
+  RuntimeBridge,
+  SettingsBridge,
+  UpdateBridge
+} from './bridge-types'
+import type { AuthState } from '@ims/contracts'
+import type { AppSettings } from '@ims/contracts'
+import type { DataSourceState, SwitchPrecheckReply, SwitchPrecheckRequest } from '@ims/contracts'
+import type { RemoteConnectionState } from '@ims/contracts'
+import type { MigrationState } from '@ims/contracts'
+import type { UpdateState } from '@ims/contracts'
 
 const runtime: RuntimeBridge = {
   versions: {

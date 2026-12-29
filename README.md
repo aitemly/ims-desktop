@@ -16,3 +16,4 @@
 - 架构说明
   - [SQLite 数据库](docs/architecture/database.md)
   - [数据源切换](docs/architecture/data-source.md)
+  - [契约与依赖边界](docs/architecture/contracts-and-boundaries.md)

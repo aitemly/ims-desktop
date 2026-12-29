@@ -9,7 +9,7 @@
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p packages/contracts/tsconfig.json",
     "test": "node --test tests/*.test.mjs",
     "test:contract": "node --test tests/remote-goods.integration.mjs",
     "test:ui": "pnpm run build && electron tests/catalog-ui.electron.cjs",
@@ -18,7 +18,10 @@
     "start": "electron-vite preview",
     "dist:mac": "pnpm run build && electron-builder --mac",
     "dist:win": "pnpm run build && electron-builder --win",
-    "dist:linux": "pnpm run build && electron-builder --linux"
+    "dist:linux": "pnpm run build && electron-builder --linux",
+    "build:contracts": "tsc -p packages/contracts/tsconfig.build.json",
+    "test:boundaries": "node scripts/check-boundaries.mjs && node --test tests/boundaries.test.mjs",
+    "bench:baseline": "pnpm run build && electron scripts/benchmark-baseline.cjs"
   },
   "dependencies": {
     "@lostelk/nearest-color": "1.0.4",
@@ -28,6 +31,8 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@babel/parser": "7.29.9",
+    "@ims/contracts": "workspace:*",
     "@types/node": "24.19.2",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",

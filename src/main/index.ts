@@ -30,7 +30,8 @@ import { registerRemoteHandlers } from './remote/ipc'
 import { RemoteConnectionService } from './remote/service'
 import { MigrationService } from './migration/service'
 import { registerMigrationHandlers } from './migration/ipc'
-import { LOCAL_SOURCE_INSTANCE_METADATA_KEY, MIGRATION_CHANNELS, MIGRATION_POINTER_METADATA_KEY } from '../shared/migration'
+import { MIGRATION_CHANNELS } from './ipc/channels'
+import { LOCAL_SOURCE_INSTANCE_METADATA_KEY, MIGRATION_POINTER_METADATA_KEY } from '../shared/migration'
 
 configureAppDisplay()
 registerGoodsImageScheme()

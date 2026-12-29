@@ -1,6 +1,6 @@
 import type { MigrationService } from './service'
 import { protectedHandle } from '../auth-guard'
-import { MIGRATION_CHANNELS } from '../../shared/migration'
+import { MIGRATION_CHANNELS } from '../ipc/channels'
 
 export function registerMigrationHandlers(service: MigrationService): void {
   protectedHandle(MIGRATION_CHANNELS.getState, () => service.getState())

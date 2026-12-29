@@ -383,6 +383,16 @@ async function main() {
     }
   })
   registerMigrationHandlers(migrationService)
+  // 本测试不覆盖自动更新；注册确定的 unsupported 桩，避免窗口挂载 UpdateProvider 时产生未预期 console.error。
+  // 最终 rendererErrors 严格为空断言保持不变。
+  ipcMain.handle('update:get-state', () => ({
+    ok: true,
+    value: {
+      currentVersion: '0.0.0-test', status: 'idle', supported: true, unsupportedReason: null,
+      availableVersion: null, releaseNotes: null, releaseUrl: null, progress: null, error: null,
+      lastFailedAction: null, lastCheckTrigger: null, lastCheckedAt: null
+    }
+  }))
   void remoteService.start()
   transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager })
   const imageModule = await server.ssrLoadModule('/src/main/goods-images.ts')

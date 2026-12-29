@@ -1,5 +1,5 @@
 import { BrowserWindow, ipcMain } from 'electron'
-import { DATA_SOURCE_CHANNELS } from '../../shared/data-source'
+import { DATA_SOURCE_CHANNELS } from '../ipc/channels'
 import { protectedHandle } from '../auth-guard'
 import type { DataSourceManager } from './manager'
 import { SwitchPrecheckBroker } from './precheck'

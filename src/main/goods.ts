@@ -1,28 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
-import {
-  GOODS_CHANNELS,
-  GOODS_IMAGE_EXTENSIONS,
-  GOODS_IMAGE_MAX_BYTES,
-  MEASUREMENT_DECIMALS,
-  cartonsForStock,
-  normalizeCartonSize,
-  volumeFromCartonSize,
-  type Goods,
-  type GoodsAttributes,
-  type GoodsImageChange,
-  type GoodsInput,
-  type GoodsMutationResult,
-  type GoodsOverview,
-  type GoodsPage,
-  type GoodsSort,
-  type GoodsSortField,
-  type Color,
-  type ColorInput,
-  type ColorHexSource,
-  type ColorNameSource,
-  type ColorStockInput,
-  type GoodsUndoResult
-} from '../shared/goods'
+import { GOODS_CHANNELS } from './ipc/channels'
+import { GOODS_IMAGE_EXTENSIONS, GOODS_IMAGE_MAX_BYTES, MEASUREMENT_DECIMALS, cartonsForStock, normalizeCartonSize, volumeFromCartonSize, type Goods, type GoodsAttributes, type GoodsImageChange, type GoodsInput, type GoodsMutationResult, type GoodsOverview, type GoodsPage, type GoodsSort, type GoodsSortField, type Color, type ColorInput, type ColorHexSource, type ColorNameSource, type ColorStockInput, type GoodsUndoResult } from '../shared/goods'
 import { getDatabase } from './database'
 import { protectedHandle } from './auth-guard'
 import type { GoodsDataAccess, GoodsDataDispatcher } from './data-access/types'

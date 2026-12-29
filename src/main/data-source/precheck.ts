@@ -1,12 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import {
-  DATA_SOURCE_CHANNELS,
-  isDataSource,
-  type DataSource,
-  type SwitchPrecheckOutcome,
-  type SwitchPrecheckReply,
-  type SwitchPrecheckRequest
-} from '../../shared/data-source'
+import { DATA_SOURCE_CHANNELS } from '../ipc/channels'
+import { isDataSource, type DataSource, type SwitchPrecheckOutcome, type SwitchPrecheckReply, type SwitchPrecheckRequest } from '../../shared/data-source'
 
 export const DEFAULT_PRECHECK_TIMEOUT_MS = 10_000
 const MAX_BLOCKERS = 20

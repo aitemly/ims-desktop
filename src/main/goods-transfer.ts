@@ -5,10 +5,8 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { DataSource } from '../shared/data-source'
 import type { Goods, GoodsInput } from '../shared/goods'
-import {
-  EXPORT_FIELDS, TRANSFER_CHANNELS, exportValue,
-  type ExportRequest, type ImportResult, type TransferResult
-} from '../shared/goods-transfer'
+import { TRANSFER_CHANNELS } from './ipc/channels'
+import { EXPORT_FIELDS, exportValue, type ExportRequest, type ImportResult, type TransferResult } from '../shared/goods-transfer'
 import { getDatabase } from './database'
 import { protectedHandle } from './auth-guard'
 import { importGoodsBatch, listGoods } from './goods'

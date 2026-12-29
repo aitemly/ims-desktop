@@ -1,5 +1,5 @@
 import { BrowserWindow, ipcMain } from 'electron'
-import { UPDATE_CHANNELS } from '../../shared/update'
+import { UPDATE_CHANNELS } from '../ipc/channels'
 import type { UpdateService } from './service'
 
 export function registerUpdateHandlers(service: UpdateService): void {

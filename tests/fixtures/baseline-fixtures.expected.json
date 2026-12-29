@@ -1,0 +1,547 @@
+{
+  "app-lock-disabled": {
+    "schemaVersion": 14,
+    "business": {
+      "goodsCount": 2,
+      "colorCount": 3,
+      "totalStock": 25,
+      "totalValueCents": "29400",
+      "goods": [
+        {
+          "id": 1,
+          "article_number": "FIX-001",
+          "unit_price_cents": 1250,
+          "carton_size": "20*10*5",
+          "volume": 0.001,
+          "capacity": 10
+        },
+        {
+          "id": 2,
+          "article_number": "FIX-002",
+          "unit_price_cents": 800,
+          "carton_size": "",
+          "volume": 0,
+          "capacity": 0
+        }
+      ],
+      "colors": [
+        {
+          "id": 101,
+          "goods_id": 1,
+          "code": "FIX-001-RED",
+          "stock": 12,
+          "unit_price_cents": 1250
+        },
+        {
+          "id": 102,
+          "goods_id": 1,
+          "code": "FIX-001-BLU",
+          "stock": 8,
+          "unit_price_cents": 1300
+        },
+        {
+          "id": 201,
+          "goods_id": 2,
+          "code": "FIX-002-GRN",
+          "stock": 5,
+          "unit_price_cents": 800
+        }
+      ]
+    },
+    "images": {
+      "goods-images/44444444-4444-4444-8444-444444444444.png": "be1abf25afba8b636ef0aea66c72ec34428de28645e054fbf0f2705fd17ed79b",
+      "goods-images/55555555-5555-4555-8555-555555555555.png": "5ad73b7da3b869a6669ba4b9d052da136a0e2e834e529e4372d6ef3ae3bc66b4"
+    },
+    "goodsImagesDirExists": true,
+    "legacyImagesDirExists": false,
+    "auth": {
+      "hasMustChangeColumn": false,
+      "accountCount": 1,
+      "username": "custom-admin",
+      "passwordVersion": 3,
+      "hashFormat": "scrypt$v=1$N=32768$r=8",
+      "loginEnabled": false
+    },
+    "activeDataSource": null,
+    "remote": {},
+    "migration": {
+      "sourceInstanceId": null,
+      "pointer": null,
+      "manifest": null,
+      "uploadedProgressCount": 0
+    }
+  },
+  "app-lock-enabled": {
+    "schemaVersion": 14,
+    "business": {
+      "goodsCount": 2,
+      "colorCount": 3,
+      "totalStock": 25,
+      "totalValueCents": "29400",
+      "goods": [
+        {
+          "id": 1,
+          "article_number": "FIX-001",
+          "unit_price_cents": 1250,
+          "carton_size": "20*10*5",
+          "volume": 0.001,
+          "capacity": 10
+        },
+        {
+          "id": 2,
+          "article_number": "FIX-002",
+          "unit_price_cents": 800,
+          "carton_size": "",
+          "volume": 0,
+          "capacity": 0
+        }
+      ],
+      "colors": [
+        {
+          "id": 101,
+          "goods_id": 1,
+          "code": "FIX-001-RED",
+          "stock": 12,
+          "unit_price_cents": 1250
+        },
+        {
+          "id": 102,
+          "goods_id": 1,
+          "code": "FIX-001-BLU",
+          "stock": 8,
+          "unit_price_cents": 1300
+        },
+        {
+          "id": 201,
+          "goods_id": 2,
+          "code": "FIX-002-GRN",
+          "stock": 5,
+          "unit_price_cents": 800
+        }
+      ]
+    },
+    "images": {
+      "goods-images/44444444-4444-4444-8444-444444444444.png": "be1abf25afba8b636ef0aea66c72ec34428de28645e054fbf0f2705fd17ed79b",
+      "goods-images/55555555-5555-4555-8555-555555555555.png": "5ad73b7da3b869a6669ba4b9d052da136a0e2e834e529e4372d6ef3ae3bc66b4"
+    },
+    "goodsImagesDirExists": true,
+    "legacyImagesDirExists": false,
+    "auth": {
+      "hasMustChangeColumn": false,
+      "accountCount": 1,
+      "username": "custom-admin",
+      "passwordVersion": 3,
+      "hashFormat": "scrypt$v=1$N=32768$r=8",
+      "loginEnabled": true
+    },
+    "activeDataSource": null,
+    "remote": {},
+    "migration": {
+      "sourceInstanceId": null,
+      "pointer": null,
+      "manifest": null,
+      "uploadedProgressCount": 0
+    }
+  },
+  "empty-dir": {
+    "schemaVersion": 14,
+    "business": {
+      "goodsCount": 0,
+      "colorCount": 0,
+      "totalStock": 0,
+      "totalValueCents": "0",
+      "goods": [],
+      "colors": []
+    },
+    "images": {},
+    "goodsImagesDirExists": false,
+    "legacyImagesDirExists": false,
+    "auth": {
+      "hasMustChangeColumn": false,
+      "accountCount": 0,
+      "username": null,
+      "passwordVersion": null,
+      "hashFormat": null,
+      "loginEnabled": false
+    },
+    "activeDataSource": null,
+    "remote": {},
+    "migration": {
+      "sourceInstanceId": null,
+      "pointer": null,
+      "manifest": null,
+      "uploadedProgressCount": 0
+    }
+  },
+  "legacy-012-default": {
+    "schemaVersion": 14,
+    "business": {
+      "goodsCount": 2,
+      "colorCount": 3,
+      "totalStock": 25,
+      "totalValueCents": "29400",
+      "goods": [
+        {
+          "id": 1,
+          "article_number": "FIX-001",
+          "unit_price_cents": 1250,
+          "carton_size": "20*10*5",
+          "volume": 0.001,
+          "capacity": 10
+        },
+        {
+          "id": 2,
+          "article_number": "FIX-002",
+          "unit_price_cents": 800,
+          "carton_size": "",
+          "volume": 0,
+          "capacity": 0
+        }
+      ],
+      "colors": [
+        {
+          "id": 101,
+          "goods_id": 1,
+          "code": "FIX-001-RED",
+          "stock": 12,
+          "unit_price_cents": 1250
+        },
+        {
+          "id": 102,
+          "goods_id": 1,
+          "code": "FIX-001-BLU",
+          "stock": 8,
+          "unit_price_cents": 1300
+        },
+        {
+          "id": 201,
+          "goods_id": 2,
+          "code": "FIX-002-GRN",
+          "stock": 5,
+          "unit_price_cents": 800
+        }
+      ]
+    },
+    "images": {},
+    "goodsImagesDirExists": false,
+    "legacyImagesDirExists": false,
+    "auth": {
+      "hasMustChangeColumn": false,
+      "accountCount": 0,
+      "username": null,
+      "passwordVersion": null,
+      "hashFormat": null,
+      "loginEnabled": false
+    },
+    "activeDataSource": null,
+    "remote": {},
+    "migration": {
+      "sourceInstanceId": null,
+      "pointer": null,
+      "manifest": null,
+      "uploadedProgressCount": 0
+    }
+  },
+  "legacy-013-custom": {
+    "schemaVersion": 14,
+    "business": {
+      "goodsCount": 2,
+      "colorCount": 3,
+      "totalStock": 25,
+      "totalValueCents": "29400",
+      "goods": [
+        {
+          "id": 1,
+          "article_number": "FIX-001",
+          "unit_price_cents": 1250,
+          "carton_size": "20*10*5",
+          "volume": 0.001,
+          "capacity": 10
+        },
+        {
+          "id": 2,
+          "article_number": "FIX-002",
+          "unit_price_cents": 800,
+          "carton_size": "",
+          "volume": 0,
+          "capacity": 0
+        }
+      ],
+      "colors": [
+        {
+          "id": 101,
+          "goods_id": 1,
+          "code": "FIX-001-RED",
+          "stock": 12,
+          "unit_price_cents": 1250
+        },
+        {
+          "id": 102,
+          "goods_id": 1,
+          "code": "FIX-001-BLU",
+          "stock": 8,
+          "unit_price_cents": 1300
+        },
+        {
+          "id": 201,
+          "goods_id": 2,
+          "code": "FIX-002-GRN",
+          "stock": 5,
+          "unit_price_cents": 800
+        }
+      ]
+    },
+    "images": {
+      "goods-images/44444444-4444-4444-8444-444444444444.png": "be1abf25afba8b636ef0aea66c72ec34428de28645e054fbf0f2705fd17ed79b",
+      "goods-images/55555555-5555-4555-8555-555555555555.png": "5ad73b7da3b869a6669ba4b9d052da136a0e2e834e529e4372d6ef3ae3bc66b4"
+    },
+    "goodsImagesDirExists": true,
+    "legacyImagesDirExists": false,
+    "auth": {
+      "hasMustChangeColumn": false,
+      "accountCount": 1,
+      "username": "admin",
+      "passwordVersion": 3,
+      "hashFormat": "scrypt$v=1$N=32768$r=8",
+      "loginEnabled": true
+    },
+    "activeDataSource": null,
+    "remote": {},
+    "migration": {
+      "sourceInstanceId": null,
+      "pointer": null,
+      "manifest": null,
+      "uploadedProgressCount": 0
+    }
+  },
+  "legacy-image-dir": {
+    "schemaVersion": 14,
+    "business": {
+      "goodsCount": 2,
+      "colorCount": 3,
+      "totalStock": 25,
+      "totalValueCents": "29400",
+      "goods": [
+        {
+          "id": 1,
+          "article_number": "FIX-001",
+          "unit_price_cents": 1250,
+          "carton_size": "20*10*5",
+          "volume": 0.001,
+          "capacity": 10
+        },
+        {
+          "id": 2,
+          "article_number": "FIX-002",
+          "unit_price_cents": 800,
+          "carton_size": "",
+          "volume": 0,
+          "capacity": 0
+        }
+      ],
+      "colors": [
+        {
+          "id": 101,
+          "goods_id": 1,
+          "code": "FIX-001-RED",
+          "stock": 12,
+          "unit_price_cents": 1250
+        },
+        {
+          "id": 102,
+          "goods_id": 1,
+          "code": "FIX-001-BLU",
+          "stock": 8,
+          "unit_price_cents": 1300
+        },
+        {
+          "id": 201,
+          "goods_id": 2,
+          "code": "FIX-002-GRN",
+          "stock": 5,
+          "unit_price_cents": 800
+        }
+      ]
+    },
+    "images": {
+      "product-images/44444444-4444-4444-8444-444444444444.png": "be1abf25afba8b636ef0aea66c72ec34428de28645e054fbf0f2705fd17ed79b",
+      "product-images/55555555-5555-4555-8555-555555555555.png": "5ad73b7da3b869a6669ba4b9d052da136a0e2e834e529e4372d6ef3ae3bc66b4"
+    },
+    "goodsImagesDirExists": false,
+    "legacyImagesDirExists": true,
+    "auth": {
+      "hasMustChangeColumn": false,
+      "accountCount": 0,
+      "username": null,
+      "passwordVersion": null,
+      "hashFormat": null,
+      "loginEnabled": false
+    },
+    "activeDataSource": null,
+    "remote": {},
+    "migration": {
+      "sourceInstanceId": null,
+      "pointer": null,
+      "manifest": null,
+      "uploadedProgressCount": 0
+    }
+  },
+  "remote-selected": {
+    "schemaVersion": 14,
+    "business": {
+      "goodsCount": 2,
+      "colorCount": 3,
+      "totalStock": 25,
+      "totalValueCents": "29400",
+      "goods": [
+        {
+          "id": 1,
+          "article_number": "FIX-001",
+          "unit_price_cents": 1250,
+          "carton_size": "20*10*5",
+          "volume": 0.001,
+          "capacity": 10
+        },
+        {
+          "id": 2,
+          "article_number": "FIX-002",
+          "unit_price_cents": 800,
+          "carton_size": "",
+          "volume": 0,
+          "capacity": 0
+        }
+      ],
+      "colors": [
+        {
+          "id": 101,
+          "goods_id": 1,
+          "code": "FIX-001-RED",
+          "stock": 12,
+          "unit_price_cents": 1250
+        },
+        {
+          "id": 102,
+          "goods_id": 1,
+          "code": "FIX-001-BLU",
+          "stock": 8,
+          "unit_price_cents": 1300
+        },
+        {
+          "id": 201,
+          "goods_id": 2,
+          "code": "FIX-002-GRN",
+          "stock": 5,
+          "unit_price_cents": 800
+        }
+      ]
+    },
+    "images": {
+      "goods-images/44444444-4444-4444-8444-444444444444.png": "be1abf25afba8b636ef0aea66c72ec34428de28645e054fbf0f2705fd17ed79b",
+      "goods-images/55555555-5555-4555-8555-555555555555.png": "5ad73b7da3b869a6669ba4b9d052da136a0e2e834e529e4372d6ef3ae3bc66b4"
+    },
+    "goodsImagesDirExists": true,
+    "legacyImagesDirExists": false,
+    "auth": {
+      "hasMustChangeColumn": false,
+      "accountCount": 0,
+      "username": null,
+      "passwordVersion": null,
+      "hashFormat": null,
+      "loginEnabled": false
+    },
+    "activeDataSource": "remote",
+    "remote": {
+      "serviceUrl": "https://ims-fixture.example.com",
+      "username": "fixture-user"
+    },
+    "migration": {
+      "sourceInstanceId": null,
+      "pointer": null,
+      "manifest": null,
+      "uploadedProgressCount": 0
+    }
+  },
+  "unfinished-migration": {
+    "schemaVersion": 14,
+    "business": {
+      "goodsCount": 2,
+      "colorCount": 3,
+      "totalStock": 25,
+      "totalValueCents": "29400",
+      "goods": [
+        {
+          "id": 1,
+          "article_number": "FIX-001",
+          "unit_price_cents": 1250,
+          "carton_size": "20*10*5",
+          "volume": 0.001,
+          "capacity": 10
+        },
+        {
+          "id": 2,
+          "article_number": "FIX-002",
+          "unit_price_cents": 800,
+          "carton_size": "",
+          "volume": 0,
+          "capacity": 0
+        }
+      ],
+      "colors": [
+        {
+          "id": 101,
+          "goods_id": 1,
+          "code": "FIX-001-RED",
+          "stock": 12,
+          "unit_price_cents": 1250
+        },
+        {
+          "id": 102,
+          "goods_id": 1,
+          "code": "FIX-001-BLU",
+          "stock": 8,
+          "unit_price_cents": 1300
+        },
+        {
+          "id": 201,
+          "goods_id": 2,
+          "code": "FIX-002-GRN",
+          "stock": 5,
+          "unit_price_cents": 800
+        }
+      ]
+    },
+    "images": {
+      "goods-images/44444444-4444-4444-8444-444444444444.png": "be1abf25afba8b636ef0aea66c72ec34428de28645e054fbf0f2705fd17ed79b",
+      "goods-images/55555555-5555-4555-8555-555555555555.png": "5ad73b7da3b869a6669ba4b9d052da136a0e2e834e529e4372d6ef3ae3bc66b4"
+    },
+    "goodsImagesDirExists": true,
+    "legacyImagesDirExists": false,
+    "auth": {
+      "hasMustChangeColumn": false,
+      "accountCount": 0,
+      "username": null,
+      "passwordVersion": null,
+      "hashFormat": null,
+      "loginEnabled": false
+    },
+    "activeDataSource": null,
+    "remote": {},
+    "migration": {
+      "sourceInstanceId": "11111111-1111-4111-8111-111111111111",
+      "pointer": {
+        "version": 1,
+        "snapshotId": "22222222-2222-4222-8222-222222222222",
+        "sourceInstanceId": "11111111-1111-4111-8111-111111111111",
+        "batchId": "33333333-3333-4333-8333-333333333333"
+      },
+      "manifest": {
+        "goodsCount": 2,
+        "colorCount": 3,
+        "imageCount": 2,
+        "chunks": 1,
+        "sourceSchemaVersion": 14
+      },
+      "uploadedProgressCount": 1
+    }
+  }
+}

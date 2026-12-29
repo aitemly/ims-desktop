@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
-import {
-  AUTH_CHANNELS,
-  type AuthState
-} from '../shared/auth'
+import { AUTH_CHANNELS } from './ipc/channels'
+import { type AuthState } from '../shared/auth'
 import type { ApiFailure, ApiResult } from '../shared/api'
-import { SETTINGS_CHANNELS, type SettingsMutation } from '../shared/settings'
+import { SETTINGS_CHANNELS } from './ipc/channels'
+import { type SettingsMutation } from '../shared/settings'
 import { DUMMY_PASSWORD_HASH, hashPassword, verifyPassword } from './password'
 import { getDatabase } from './database'
 import { readSettings, setStoredValue } from './settings/store'
