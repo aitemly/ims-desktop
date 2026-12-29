@@ -56,7 +56,21 @@ export async function verifyBaselineFixtures({ parentDir, expected = null }) {
 
       const db = databaseModule.getDatabase()
       const reopenedSummary = await computeFixtureSummary(name, db, built.userData)
-      assert.deepEqual(reopenedSummary, built.summary, `${name}: reopened summary must equal built summary`)
+      // Task 06：旧图片目录迁移在本地服务启动（initialize）时执行；业务数据、认证、配置与图片 SHA-256 摘要逐项保持一致
+      if (name === 'legacy-image-dir') {
+        assert.equal(existsSync(join(built.userData, 'goods-images')), true)
+        assert.equal(existsSync(join(built.userData, 'product-images')), false)
+        assert.deepEqual(
+          Object.values(reopenedSummary.images).sort(),
+          Object.values(built.summary.images).sort(),
+          'every legacy image byte digest preserved across startup migration'
+        )
+        assert.equal(Object.keys(reopenedSummary.images).length, Object.keys(built.summary.images).length)
+        const withoutImages = (s) => { const { images, goodsImagesDirExists, legacyImagesDirExists, ...rest } = s; void images; void goodsImagesDirExists; void legacyImagesDirExists; return rest }
+        assert.deepEqual(withoutImages(reopenedSummary), withoutImages(built.summary))
+      } else {
+        assert.deepEqual(reopenedSummary, built.summary, `${name}: reopened summary must equal built summary`)
+      }
       if (expected) {
         assert.deepEqual(built.summary, expected[name], `${name}: summary drifted from recorded baseline expectation`)
       }
@@ -148,13 +162,11 @@ export async function verifyBaselineFixtures({ parentDir, expected = null }) {
       } else if (name === 'legacy-image-dir') {
         assert.equal(built.summary.goodsImagesDirExists, false)
         assert.equal(built.summary.legacyImagesDirExists, true)
-        // 协议注册本身不创建或改名目录；首次本地图片访问时才迁移
-        assert.equal(existsSync(join(built.userData, 'goods-images')), false)
-        assert.equal(existsSync(join(built.userData, 'product-images')), true)
-        const moved = await imageHandler({ url: `ims-image://local/${FIXTURE_IDS.mainImageFile}` })
-        assert.equal(moved.status, 200)
+        // Task 06：本地服务启动时已迁移旧目录；协议读取正常返回且字节摘要一致，协议注册自身不触碰目录
         assert.equal(existsSync(join(built.userData, 'goods-images')), true)
         assert.equal(existsSync(join(built.userData, 'product-images')), false)
+        const moved = await imageHandler({ url: `ims-image://local/${FIXTURE_IDS.mainImageFile}` })
+        assert.equal(moved.status, 200)
         assert.equal(sha256Hex(await readResponseBody(moved)), built.summary.images[`product-images/${FIXTURE_IDS.mainImageFile}`])
         assert.equal((await imageHandler({ url: 'ims-image://local/not-a-uuid.png' })).status, 404)
         assert.equal((await imageHandler({ url: 'ims-image://other/' + FIXTURE_IDS.mainImageFile })).status, 404)

@@ -32,8 +32,24 @@ pnpm run test:app-storage
 pnpm run test:adapter
 pnpm run test:adapter:real
 pnpm run test:adapter:desktop
+pnpm run test:local-service
+pnpm run test:local-service:isolated
 pnpm run build
 pnpm run start
+
+## 独立本地服务包（@ims/local-service）
+
+业务存储、迁移、图片文件与本地事务已抽取至 `packages/local-service`。纯 Node 独立运行示例：
+
+```bash
+pnpm run test:local-service
+pnpm run test:local-service:isolated
+node packages/local-service/src/cli.ts verify --data-dir /tmp/my-ls-demo
+node packages/local-service/src/cli.ts seed --count 30 --data-dir /tmp/my-ls-demo
+node scripts/seed-goods.mjs --count 100 --data-dir /tmp/my-seed-data
+```
+
+`scripts/seed-goods.mjs` 已不再使用 Vite SSR 或 Electron 打桩，直接调用 `@ims/local-service`；默认写入新建的系统临时目录（打印路径），只有显式传 `--data-dir <path>` 或 `--use-default-app-data` 才写入指定/默认应用目录。
 
 ## 独立 UI（浏览器预览）开发、构建与测试
 

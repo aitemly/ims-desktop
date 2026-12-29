@@ -28,10 +28,10 @@ const contentSecurityPolicy: Plugin = {
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ['@ims/contracts'] })]
+    plugins: [externalizeDepsPlugin({ exclude: ['@ims/contracts', '@ims/local-service'] })]
   },
   preload: {
-    plugins: [externalizeDepsPlugin({ exclude: ['@ims/contracts'] })]
+    plugins: [externalizeDepsPlugin({ exclude: ['@ims/contracts', '@ims/local-service'] })]
   },
   renderer: {
     plugins: [react(), contentSecurityPolicy]

@@ -44,8 +44,15 @@ pnpm run build:contracts   # tsc -p packages/contracts/tsconfig.build.json（.ts
 | `packages/mock-service/src/**` | 禁止 `electron`、Node 内置模块、`react`/`react-dom`、UI/后台包与包外相对源码导入、Node 类型与 `window`/`process` 等环境全局引用 |
 | `src/main/adapter-remote/**`、`packages/adapter-remote/**` | 禁止导入 `node:sqlite`、本地业务库单例/本地 `goods` 实现与业务迁移、`local-service` 包（远端适配器不触达本地存储） |
 | `src/main/app-storage/**` | 禁止导入 `electron`、本地货品实现（`goods.ts`/`goods-images.ts`/`goods-import*`/`goods-transfer*`）、`database.ts` 旧单例与 `migrations/**` 业务迁移、`local-service` 包 |
-| `packages/local-service/**`（Task 06 落地后自动生效） | `electron`、`react`/`react-dom`、`src/main/**` 主进程实现、`adapter-remote` 实现、`window` 全局；允许 `node:*` 内置模块 |
+| `packages/local-service/src/**`（已落地的 `@ims/local-service` 包） | `electron`、`react`/`react-dom`、`src/main/**` 主进程实现、`adapter-remote` 实现、`window` 全局；允许 `node:*` 内置模块 |
 | `packages/adapter-remote/**` | `node:sqlite`、直连 `local-service` |
+
+## 本地服务包独立运行与隔离验证
+
+- 包入口与 API：`packages/local-service/src/index.ts`（包名 `@ims/local-service`）；独立 Node CLI 在 `packages/local-service/src/cli.ts`。
+- `pnpm run test:local-service`：直接以 `node --test` 原生 TS 运行包测试（无 Vite、无 Electron、无 React）。
+- `pnpm run dev:local-service -- <init|stats|seed|verify> --data-dir <目录>`：原生 Node CLI（也可直接 `node packages/local-service/src/cli.ts <命令> --data-dir <目录>`）；全部命令执行完自动关闭数据库退出，不监听任何 HTTP 端口。
+- `pnpm run test:local-service:isolated`：将 `packages/local-service` 与 `packages/contracts` 复制到临时工作区，安装依赖、运行 `tsc` 生成 `dist/`、在隔离环境执行包测试、运行原生 TS CLI 与编译后的 `dist/cli.js` 以及旧库迁移金额/图片校验，断言工作区不存在 Electron/React。
 
 ## 浏览器 UI 独立运行验收
 

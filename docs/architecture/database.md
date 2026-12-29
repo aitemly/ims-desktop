@@ -5,7 +5,7 @@
 | 文件 | 角色与生命周期 | 存放内容 |
 | --- | --- | --- |
 | `ims-app.db`（macOS 默认 `~/Library/Application Support/IMS Local/ims-app.db`） | **应用配置库**：启动时总是初始化，由应用宿主/平台层管理；是应用锁、偏好、远端连接配置与已选数据源的**唯一权威来源** | `auth_user`（可选登录账号、scrypt 哈希、`password_version`）、`app_settings`（`auth.loginEnabled`、`update.autoCheck`、`remote.serviceUrl`、`remote.username` 等）、`app_metadata`（仅 `active_data_source`）、内部 `app_storage_meta` / `app_storage_migrations` |
-| `ims-local.db`（同目录） | **本地业务库**：仅在首次本地货品业务、本地图片、本地迁移或切换检查本地迁移指针时**懒加载**并执行 001–014 迁移；纯远端启动或已选远端未用本地时**不创建/不打开** | `goods`、`goods_colors`、历史 `app_settings`/`auth_user`（014 后仅作历史兼容留存，**不再是应用锁/设置权威来源**）、本地 `app_metadata`（`last_opened_at`、`migration_source_instance_id`、`first_migration_pointer`、历史遗留 `active_data_source`） |
+| `ims-local.db`（同目录） | **本地业务库**：自 Task 06 起由 `@ims/local-service` 的 `LocalService` 实例拥有连接、迁移（001–014）与图片文件存储；仅在该本地服务实例 `initialize()` 或首次本地访问时**懒加载**。纯远端启动不创建/不打开 | `goods`、`goods_colors`、历史 `app_settings`/`auth_user`（014 后仅作历史兼容留存，**不再是应用锁/设置权威来源**）、本地 `app_metadata`（`last_opened_at`、`migration_source_instance_id`、`first_migration_pointer`、历史遗留 `active_data_source`） |
 
 同目录另有独立完成标记文件 `ims-app.migration.json`（与 `ims-app.db` 内的 `store_instance_id` 双向校验）：用于区分“首次尚未迁移完成”与“迁移完成后应用库丢失/被替换”。后者会**保持应用锁定并提示恢复**（使用不落盘的内存句柄提供锁定恢复页），绝不回退读取旧 `ims-local.db` 导致免登录或旧密码误恢复。旧业务库一次性导入使用 `node:sqlite` `readOnly: true` 连接与单只读事务读取（正确处理 WAL），不写标记前的事务失败不会留下会被当作权威的半成品。
 
@@ -33,6 +33,12 @@ Token 与加密远端会话仍保存在原 `remote-session.enc`（配合 `safeSt
 `pnpm test` 使用临时数据库验证迁移、货品与颜色属性保存、默认值填充、库存汇总、数值校验和组件渲染，不使用应用的实际数据库。
 
 应用配置库 `ims-app.db` 在首次创建或兼容迁移时会在事务提交后关闭重开做完整性校验，成功后才原子写入 `ims-app.migration.json`；若旧库配置无法确认（版本高于 v14、凭据矛盾、哈希损坏、非 SQLite 文件或读取失败），应用保持锁定并显示恢复提示而不启动业务数据访问。本地业务库 `ims-local.db` 初始化失败只影响本地业务读取（如导入/查询报错），不会阻断应用锁、设置或远端配置。
+
+## 独立本地服务包（@ims/local-service）
+
+自 Task 06 起，业务库连接、001–014 历史迁移、历史 scrypt 密码函数（供 012 迁移兼容）、货品/颜色/库存/箱规事务、批量校验与导入计划、实例内撤销栈和图片文件存储均位于 workspace 包 `packages/local-service`（`@ims/local-service`）内。该包只依赖 Node 内置模块与 `@ims/contracts`，**不导入 Electron、React、主进程或远端实现**，不监听任何 HTTP 端口。
+
+`createLocalService({ dataDir })` 按实例创建服务（构造函数不触碰磁盘）；`initialize()` 负责迁移数据库、迁移旧 `product-images` 图片目录并清理图片回收区（幂等），`close()` 关闭实例连接并清空实例撤销栈（幂等）。主进程中的 `src/main/database.ts` 与 `src/main/goods.ts` 目前是薄兼容转发，统一委托给宿主唯一的默认 `LocalService` 实例（`src/main/local-service-host.ts`），保证单个业务库只有一个写入连接；其中 `getDatabase()` 仅供尚未迁移的导入导出/迁移直连使用，将在 Task 07 清理。业务库中的历史 `auth_user` / `app_settings` 表仅供 001–014 迁移兼容保留，绝不作为应用锁权威（应用锁权威在 `ims-app.db`）。
 
 货品主图保存在 `app.getPath('userData')/goods-images/`，文件名由应用生成，界面通过自定义 `ims-image://` 协议读取（`ims-image://local/` 读本地文件，`ims-image://remote/<image-uuid>` 按远端会话鉴权读取）；替换或移除主图、删除货品时会删除旧图片文件。
 

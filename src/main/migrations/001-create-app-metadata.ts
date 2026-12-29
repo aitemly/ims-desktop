@@ -1,10 +1,2 @@
-import type { DatabaseSync } from 'node:sqlite'
-
-export function up(database: DatabaseSync): void {
-  database.exec(`
-    CREATE TABLE app_metadata (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    )
-  `)
-}
+// 兼容转发：历史业务迁移实现已迁入 @ims/local-service（Task 06）
+export { up } from '@ims/local-service/migrations/001-create-app-metadata'

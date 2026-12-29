@@ -182,7 +182,7 @@ async function main() {
   const { RemoteConnectionService } = await server.ssrLoadModule('/src/main/remote/service.ts')
   const { registerRemoteHandlers } = await server.ssrLoadModule('/src/main/remote/ipc.ts')
   const remoteService = new RemoteConnectionService({
-    config: createRemoteConnectionConfigStore(),
+    config: createRemoteConnectionConfigStore(db),
     sessions: createElectronRemoteSessionStore()
   })
   registerRemoteHandlers(remoteService)

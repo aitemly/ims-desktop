@@ -1,8 +1,2 @@
-import type { DatabaseSync } from 'node:sqlite'
-
-export function up(database: DatabaseSync): void {
-  database.exec(`ALTER TABLE goods_colors ADD COLUMN color_name_source TEXT NOT NULL DEFAULT 'input'
-    CHECK (color_name_source IN ('auto', 'input'))`)
-  // Preserve existing names. Empty names can be filled during subsequent color generation.
-  database.exec("UPDATE goods_colors SET color_name_source = 'auto' WHERE trim(color_name) = ''")
-}
+// 兼容转发：历史业务迁移实现已迁入 @ims/local-service（Task 06）
+export { up } from '@ims/local-service/migrations/008-add-color-name-source'

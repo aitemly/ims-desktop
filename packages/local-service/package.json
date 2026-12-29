@@ -1,0 +1,52 @@
+{
+  "name": "@ims/local-service",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./migrations": {
+      "types": "./src/migrations/index.ts",
+      "default": "./src/migrations/index.ts"
+    },
+    "./migrations/*": {
+      "types": "./src/migrations/*.ts",
+      "default": "./src/migrations/*.ts"
+    },
+    "./password": {
+      "types": "./src/password.ts",
+      "default": "./src/password.ts"
+    },
+    "./cli": {
+      "types": "./src/cli.ts",
+      "default": "./src/cli.ts"
+    },
+    "./goods": {
+      "types": "./src/goods.ts",
+      "default": "./src/goods.ts"
+    },
+    "./import-plan": {
+      "types": "./src/import-plan.ts",
+      "default": "./src/import-plan.ts"
+    }
+  },
+  "bin": {
+    "ims-local-service": "./dist/cli.js"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "node --test test/*.test.mjs",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@ims/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "7.0.2"
+  }
+}

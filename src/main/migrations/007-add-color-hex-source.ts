@@ -1,7 +1,2 @@
-import type { DatabaseSync } from 'node:sqlite'
-
-export function up(database: DatabaseSync): void {
-  // Existing records have no reliable provenance. Preserve them as manual values.
-  database.exec(`ALTER TABLE goods_colors ADD COLUMN color_hex_source TEXT NOT NULL DEFAULT 'input'
-    CHECK (color_hex_source IN ('auto', 'picker', 'input'))`)
-}
+// 兼容转发：历史业务迁移实现已迁入 @ims/local-service（Task 06）
+export { up } from '@ims/local-service/migrations/007-add-color-hex-source'

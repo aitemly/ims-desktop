@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'vite'
@@ -391,6 +391,10 @@ function localInput(articleNumber, overrides = {}) {
 registerSharedContract('LocalGoodsDataAccess', async () => {
   resetLocal()
   return createLocalGoodsDataAccess()
+}, {
+  source: 'local',
+  supportsUndo: true,
+  listImageFiles: () => readdir(join(testDirectory, 'goods-images')).catch(() => [])
 })
 
 function createRemoteHarness(server = new FakeRemoteServer()) {

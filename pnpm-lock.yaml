@@ -188,6 +188,9 @@ importers:
       '@ims/contracts':
         specifier: workspace:*
         version: link:packages/contracts
+      '@ims/local-service':
+        specifier: workspace:*
+        version: link:packages/local-service
       '@ims/mock-service':
         specifier: workspace:*
         version: link:packages/mock-service
@@ -260,6 +263,19 @@ importers:
         version: 8.3.4(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1)
 
   packages/contracts: {}
+
+  packages/local-service:
+    dependencies:
+      '@ims/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+    devDependencies:
+      '@types/node':
+        specifier: 24.19.2
+        version: 24.19.2
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
 
   packages/mock-service:
     dependencies:

@@ -1,5 +1,2 @@
-import type { DatabaseSync } from 'node:sqlite'
-
-export function up(database: DatabaseSync): void {
-  database.exec('ALTER TABLE goods_colors ADD COLUMN image_file TEXT')
-}
+// 兼容转发：历史业务迁移实现已迁入 @ims/local-service（Task 06）
+export { up } from '@ims/local-service/migrations/006-add-color-images'

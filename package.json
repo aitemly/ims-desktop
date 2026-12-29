@@ -9,8 +9,8 @@
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p packages/contracts/tsconfig.json && tsc --noEmit -p packages/mock-service/tsconfig.json && tsc --noEmit -p apps/ui/tsconfig.json",
-    "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p packages/contracts/tsconfig.json && tsc --noEmit -p packages/mock-service/tsconfig.json && tsc --noEmit -p apps/ui/tsconfig.json && tsc --noEmit -p packages/local-service/tsconfig.json",
+    "test": "node --test tests/*.test.mjs packages/local-service/test/*.test.mjs",
     "test:contract": "node --test tests/remote-goods.integration.mjs",
     "test:ui": "pnpm run build && electron tests/catalog-ui.electron.cjs",
     "test:pdf": "electron tests/pdf-layout.electron.cjs",
@@ -29,7 +29,10 @@
     "test:app-storage": "pnpm run build && electron tests/app-storage-boot.electron.cjs",
     "test:adapter": "node --test tests/adapter.test.mjs",
     "test:adapter:real": "node --test tests/remote-adapter.integration.mjs",
-    "test:adapter:desktop": "pnpm run build && node scripts/test-internal-remote-desktop.mjs"
+    "test:adapter:desktop": "pnpm run build && node scripts/test-internal-remote-desktop.mjs",
+    "test:local-service": "node --test packages/local-service/test/*.test.mjs",
+    "dev:local-service": "node packages/local-service/src/cli.ts",
+    "test:local-service:isolated": "node scripts/verify-isolated-local-service.mjs"
   },
   "dependencies": {
     "@lostelk/nearest-color": "1.0.4",
@@ -41,6 +44,7 @@
   "devDependencies": {
     "@babel/parser": "7.29.9",
     "@ims/contracts": "workspace:*",
+    "@ims/local-service": "workspace:*",
     "@ims/mock-service": "workspace:*",
     "@ims/ui": "workspace:*",
     "@types/node": "24.19.2",
