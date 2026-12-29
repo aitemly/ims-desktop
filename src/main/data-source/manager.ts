@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import {
+  LOCAL_SOURCE_CAPABILITIES,
+  NO_SOURCE_CAPABILITIES,
+  REMOTE_SOURCE_CAPABILITIES,
+  type ServiceCapabilities
+} from '@ims/contracts'
+import {
   formatPrecheckBlockers,
   isDataSource,
   type DataSource,
@@ -26,8 +32,9 @@ function isThenable<T>(value: MaybePromise<T>): value is Promise<T> {
 }
 
 /**
- * 活动数据源的持久化适配器。`loadActive` 返回原始存储值，
- * 取值是否合法由管理器判断（非法或缺失一律按本地启动，且不改动存储值）。
+ * 活动数据源的持久化适配器。`loadActive` 返回原始存储值：
+ * 合法值一律保持（即使该后端未注册也不改写存储）；缺失/非法时采用 defaultSource 或本地可用默认，
+ * 管理器启动过程绝不主动写回默认值。
  */
 export interface DataSourcePersistence {
   loadActive(): MaybePromise<unknown>
@@ -38,6 +45,12 @@ export interface DataSourceManagerOptions {
   local?: GoodsDataAccess
   /** 未提供时远端不可切换；生产环境在真实远端数据访问就绪前保持未提供 */
   remote?: GoodsDataAccess
+  /** 可选后端集合（与 local/remote 字段等价，显式注入）；注册与应用启动可分开调用 registerBackend */
+  backends?: Partial<Record<DataSource, GoodsDataAccess>>
+  /** 未持久化选择时的初始策略；null 表示显式无选择启动，缺省在本地后端存在时默认本地 */
+  defaultSource?: DataSource | null
+  /** 按来源覆盖默认能力声明 */
+  capabilities?: Partial<Record<DataSource, Partial<ServiceCapabilities>>>
   /** 导入预览/确认按活动源分发；未提供的目标源导入显式失败，不写本地 */
   transfer?: Partial<Record<DataSource, GoodsImportTransfer>>
   persistence: DataSourcePersistence
@@ -68,7 +81,7 @@ type DataSourceListener = (state: DataSourceState) => void
  * - 切换前世代的读取结果以 `STALE_DATA_SOURCE` 拒绝，不作为当前结果返回。
  */
 export class DataSourceManager implements GoodsDataDispatcher {
-  private activeSource: DataSource = 'local'
+  private activeSource: DataSource | null = null
   private generation = 0
   private transitioning = false
   private phase: DataSourcePhase = 'idle'
@@ -77,6 +90,8 @@ export class DataSourceManager implements GoodsDataDispatcher {
   private unknownOutcomeCount = 0
   private readonly backends: Record<DataSource, GoodsDataAccess | undefined>
   private readonly transfers: Partial<Record<DataSource, GoodsImportTransfer>>
+  private readonly capabilityOverrides: Record<DataSource, Partial<ServiceCapabilities>>
+  private capabilityCache: Record<DataSource, ServiceCapabilities>
   private readonly inFlightWrites = new Set<Promise<unknown>>()
   private readonly listeners = new Set<DataSourceListener>()
   private readonly persistence: DataSourcePersistence
@@ -88,8 +103,10 @@ export class DataSourceManager implements GoodsDataDispatcher {
   private readonly switchBlocker?: () => string | null
 
   private constructor(options: DataSourceManagerOptions) {
-    this.backends = { local: options.local, remote: options.remote }
+    this.backends = { local: options.local ?? options.backends?.local, remote: options.remote ?? options.backends?.remote }
     this.transfers = { ...options.transfer }
+    this.capabilityOverrides = { local: { ...options.capabilities?.local }, remote: { ...options.capabilities?.remote } }
+    this.capabilityCache = { local: this.computeCapabilities('local'), remote: this.computeCapabilities('remote') }
     this.persistence = options.persistence
     this.createUndoContextId = options.createUndoContextId ?? randomUUID
     this.drainTimeoutMs = options.drainTimeoutMs ?? 30_000
@@ -106,12 +123,19 @@ export class DataSourceManager implements GoodsDataDispatcher {
     try {
       persisted = await options.persistence.loadActive()
     } catch (error) {
-      console.warn('Failed to read the persisted data source; starting with local:', error)
+      console.warn('Failed to read the persisted data source; using configured default source:', error)
     }
     // 持久化为远端时始终保持远端，即使当前没有远端后端：业务请求会以
     // REMOTE_DATA_UNAVAILABLE 失败，由界面显示远端未连接并提供显式切回本地，
     // 绝不静默改用本地数据。存储值也不被改写。
-    if (isDataSource(persisted)) manager.activeSource = persisted
+    if (isDataSource(persisted)) {
+      // 已有持久化选择一律保持原值，即使该后端当前未注册（由界面提示缺失并提供显式切换）
+      manager.activeSource = persisted
+    } else if ('defaultSource' in options) {
+      manager.activeSource = options.defaultSource && isDataSource(options.defaultSource) ? options.defaultSource : null
+    } else {
+      manager.activeSource = manager.backends.local ? 'local' : null
+    }
     return manager
   }
 
@@ -122,6 +146,7 @@ export class DataSourceManager implements GoodsDataDispatcher {
       transitioning: this.transitioning,
       phase: this.phase,
       availableSources: { local: this.backends.local !== undefined, remote: this.backends.remote !== undefined },
+      capabilities: { ...this.currentCapabilities() },
       undoContextId: this.undoContextId,
       unknownOutcomeCount: this.unknownOutcomeCount
     }
@@ -131,6 +156,44 @@ export class DataSourceManager implements GoodsDataDispatcher {
   subscribe(listener: DataSourceListener): () => void {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
+  }
+
+  private computeCapabilities(source: DataSource): ServiceCapabilities {
+    const base = source === 'local' ? LOCAL_SOURCE_CAPABILITIES : REMOTE_SOURCE_CAPABILITIES
+    return { ...base, ...this.backends[source]?.capabilities, ...this.capabilityOverrides[source] }
+  }
+
+  private currentCapabilities(): ServiceCapabilities {
+    if (this.activeSource === null || !this.backends[this.activeSource]) return { ...NO_SOURCE_CAPABILITIES }
+    return this.capabilityCache[this.activeSource]
+  }
+
+  getCapabilities(source?: DataSource | null): ServiceCapabilities {
+    const target = source === undefined ? this.activeSource : source
+    if (target === null || !this.backends[target]) return { ...NO_SOURCE_CAPABILITIES }
+    return { ...this.capabilityCache[target] }
+  }
+
+  /** 注册或替换某来源的后端实现；不改变当前 active 选择，也不写持久化 */
+  registerBackend(source: DataSource, access: GoodsDataAccess | undefined, capabilities?: Partial<ServiceCapabilities>): void {
+    if (this.transitioning) throw new DataSourceError('DATA_SOURCE_BUSY', '正在切换数据源，请稍后再变更后端注册')
+    if (!isDataSource(source)) throw new DataSourceError('INVALID_DATA_SOURCE', '未知的数据源')
+    this.backends[source] = access
+    if (capabilities) this.capabilityOverrides[source] = { ...this.capabilityOverrides[source], ...capabilities }
+    this.capabilityCache[source] = this.computeCapabilities(source)
+    this.publish()
+  }
+
+  unregisterBackend(source: DataSource): void {
+    this.registerBackend(source, undefined)
+  }
+
+  registerTransfer(source: DataSource, transfer: GoodsImportTransfer | undefined): void {
+    if (this.transitioning) throw new DataSourceError('DATA_SOURCE_BUSY', '正在切换数据源，请稍后再变更导入注册')
+    if (!isDataSource(source)) throw new DataSourceError('INVALID_DATA_SOURCE', '未知的数据源')
+    if (transfer) this.transfers[source] = transfer
+    else delete this.transfers[source]
+    this.publish()
   }
 
   async switchSource(target: unknown): Promise<DataSourceState> {
@@ -224,27 +287,35 @@ export class DataSourceManager implements GoodsDataDispatcher {
   updateStock(id: unknown, stocks: unknown) { return this.write((access, context) => access.updateStock(context, id, stocks)) }
   remove(id: unknown) { return this.write((access, context) => access.remove(context, id)) }
   removeMany(ids: unknown) { return this.write((access, context) => access.removeMany(context, ids)) }
-  undo() { return this.write((access, context) => access.undo(context)) }
+  undo() {
+    return this.write((access, context) => {
+      if (!this.capabilityCache[context.source].undo) {
+        throw new DataSourceError('UNDO_UNAVAILABLE', '当前数据源不支持撤销')
+      }
+      return access.undo(context)
+    })
+  }
 
   /** 当前活动源是否具备可用的导入能力；切换期间返回 false */
   supportsImport(): boolean {
-    return !this.transitioning && this.transfers[this.activeSource] !== undefined
+    return !this.transitioning && this.activeSource !== null && this.capabilityCache[this.activeSource].importExcel && this.transfers[this.activeSource] !== undefined
+  }
+
+  private resolveImportTransfer(source: DataSource): GoodsImportTransfer {
+    const transfer = this.transfers[source]
+    if (!transfer || !this.capabilityCache[source].importExcel) {
+      if (source === 'local') throw new DataSourceError('REMOTE_IMPORT_UNAVAILABLE', '本地 Excel 导入能力未启用，不会读取其他目录')
+      throw new DataSourceError('REMOTE_IMPORT_UNAVAILABLE', '远端 Excel 导入尚未开放，不会写入本地目录')
+    }
+    return transfer
   }
 
   previewImport(bytes: Uint8Array) {
-    return this.read((_access, context) => {
-      const transfer = this.transfers[context.source]
-      if (!transfer) throw new DataSourceError('REMOTE_IMPORT_UNAVAILABLE', '远端 Excel 导入尚未开放，不会写入本地目录')
-      return transfer.previewImport(bytes)
-    })
+    return this.read((_access, context) => this.resolveImportTransfer(context.source).previewImport(bytes))
   }
 
   confirmImport(inputs: readonly GoodsInput[], baseline: string) {
-    return this.write((_access, context) => {
-      const transfer = this.transfers[context.source]
-      if (!transfer) throw new DataSourceError('REMOTE_IMPORT_UNAVAILABLE', '远端 Excel 导入尚未开放，不会写入本地目录')
-      return transfer.confirmImport(inputs, baseline)
-    })
+    return this.write((_access, context) => this.resolveImportTransfer(context.source).confirmImport(inputs, baseline))
   }
 
   private read<T>(run: (access: GoodsDataAccess, context: DataAccessContext) => MaybePromise<T>): MaybePromise<T> {
@@ -296,6 +367,9 @@ export class DataSourceManager implements GoodsDataDispatcher {
       throw new DataSourceError('DATA_SOURCE_BUSY', '正在切换数据源，请稍后重试')
     }
     const source = this.activeSource
+    if (source === null) {
+      throw new DataSourceError('DATA_SOURCE_UNSELECTED', '尚未选择数据源，请先选择本地或远端数据源')
+    }
     const access = this.backends[source]
     if (!access) {
       if (source === 'local') throw new DataSourceError('LOCAL_DATA_UNAVAILABLE', '本地数据暂不可用')

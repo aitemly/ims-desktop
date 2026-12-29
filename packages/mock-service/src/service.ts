@@ -1,4 +1,7 @@
 import {
+  LOCAL_SOURCE_CAPABILITIES,
+  NO_SOURCE_CAPABILITIES,
+  REMOTE_SOURCE_CAPABILITIES,
   formatPrecheckBlockers,
   isDataSource,
   normalizeCartonSize,
@@ -63,10 +66,11 @@ export interface MockServiceOptions {
   readonly goods?: readonly Goods[]
   readonly seedDefaultGoods?: boolean
   readonly remoteAvailable?: boolean
-  readonly scenario?: 'default' | 'empty' | 'remote-unavailable'
+  readonly scenario?: 'default' | 'empty' | 'remote-unavailable' | 'no-backend' | 'unselected'
   readonly initialDataSource?: DataSource
   readonly initialLogin?: { username: string; password: string; loginEnabled: boolean }
   readonly autoCheckDefault?: boolean
+  readonly initialRemoteAuth?: { serviceUrl: string; username: string }
   readonly filePlatform?: MockFilePlatform
   readonly failureHook?: (method: string) => Error | void
 }
@@ -250,14 +254,20 @@ export function createMockService(options: MockServiceOptions = {}): MockService
   })
 
   // 数据源状态与切换预检查
-  const initialActive: DataSource = options.initialDataSource ?? (scenario === 'remote-unavailable' ? 'remote' : 'local')
-  const initialRemoteAvailable = scenario === 'remote-unavailable' ? false : (options.remoteAvailable ?? false)
+  const initialActive: DataSource | null = options.initialDataSource !== undefined
+    ? options.initialDataSource
+    : scenario === 'remote-unavailable' ? 'remote' : (scenario === 'no-backend' || scenario === 'unselected' ? null : 'local')
+  const initialRemoteAvailable = scenario === 'remote-unavailable' || scenario === 'no-backend' ? false : (options.remoteAvailable ?? false)
+  const initialLocalAvailable = scenario !== 'no-backend'
+  const capsFor = (active: DataSource | null, localOk: boolean, remoteOk: boolean) =>
+    active === 'local' && localOk ? { ...LOCAL_SOURCE_CAPABILITIES } : active === 'remote' && remoteOk ? { ...REMOTE_SOURCE_CAPABILITIES } : { ...NO_SOURCE_CAPABILITIES }
   let dsState: DataSourceState = {
     active: initialActive,
     generation: 0,
     transitioning: false,
     phase: 'idle',
-    availableSources: { local: true, remote: initialRemoteAvailable },
+    availableSources: { local: initialLocalAvailable, remote: initialRemoteAvailable },
+    capabilities: capsFor(initialActive, initialLocalAvailable, initialRemoteAvailable),
     undoContextId: nextUndoContext(),
     unknownOutcomeCount: 0
   }
@@ -276,6 +286,14 @@ export function createMockService(options: MockServiceOptions = {}): MockService
     sessionPersistence: 'memory-only',
     warning: null,
     error: null
+  }
+  if (options.initialRemoteAuth) {
+    remoteState = {
+      ...remoteState,
+      status: 'authenticated',
+      serviceUrl: options.initialRemoteAuth.serviceUrl,
+      username: options.initialRemoteAuth.username
+    }
   }
   function publishRemote(): void {
     remoteEvents.emit(copyRemoteState(remoteState))
@@ -569,6 +587,7 @@ export function createMockService(options: MockServiceOptions = {}): MockService
           generation: dsState.generation + 1,
           transitioning: false,
           phase: 'idle',
+          capabilities: capsFor(target, dsState.availableSources.local, dsState.availableSources.remote),
           undoContextId: nextUndoContext()
         }
         publishDataSource()
@@ -895,7 +914,7 @@ export function createMockService(options: MockServiceOptions = {}): MockService
         failures.clear()
       },
       setRemoteAvailable(available) {
-        dsState = { ...dsState, availableSources: { ...dsState.availableSources, remote: available } }
+        dsState = { ...dsState, availableSources: { ...dsState.availableSources, remote: available }, capabilities: capsFor(dsState.active, dsState.availableSources.local, available) }
         publishDataSource()
       }
     }

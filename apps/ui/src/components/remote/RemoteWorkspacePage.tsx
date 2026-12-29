@@ -10,10 +10,12 @@ import { useAdapter } from '../../context/adapter'
 
 interface RemoteWorkspacePageProps {
   onLogout: () => Promise<void>
+  remoteBackendAvailable?: boolean
+  localBackendAvailable?: boolean
 }
 
 /** 活动源为远端但无法进入远端工作区时的唯一界面；绝不展示本地货品作为替代。 */
-export function RemoteWorkspacePage({ onLogout }: RemoteWorkspacePageProps) {
+export function RemoteWorkspacePage({ onLogout, remoteBackendAvailable = true, localBackendAvailable = true }: RemoteWorkspacePageProps) {
   const adapter = useAdapter()
   const { state } = useRemote()
   const settingsPanel = useSettingsPanel()
@@ -58,6 +60,7 @@ export function RemoteWorkspacePage({ onLogout }: RemoteWorkspacePageProps) {
           <div className="eyebrow">REMOTE WORKSPACE</div>
           <h1 id="remote-workspace-title">{view.title}</h1>
           <p>{view.description}</p>
+          {!remoteBackendAvailable && <p className="settings-hint">当前已选择远端数据，但当前版本未注入远端货品数据访问实现；不会切换到本地数据。</p>}
         </div>
         <p className="remote-isolation-note">
           <Icon name="alert" />当前不会显示本地数据，也不会自动切换数据源。
@@ -65,7 +68,7 @@ export function RemoteWorkspacePage({ onLogout }: RemoteWorkspacePageProps) {
         <RemoteConnectionPanel variant="page" />
         {switchError && <p className="settings-form-error" role="alert">{switchError}</p>}
         <div className="remote-workspace-actions">
-          <button type="button" className="button primary" disabled={switching} aria-busy={switching} onClick={() => void switchToLocal()}>
+          <button type="button" className="button primary" disabled={switching || !localBackendAvailable} aria-busy={switching} title={!localBackendAvailable ? '本地数据服务未在当前版本中启用' : undefined} onClick={() => void switchToLocal()}>
             {switching && <span className="loading-spinner" aria-hidden="true" />}
             {switching ? '正在切换…' : '切换到本地数据'}
           </button>

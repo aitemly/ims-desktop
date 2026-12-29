@@ -148,7 +148,7 @@ export type { UpdateProgress, UpdateState, UpdateStatus } from './update.ts'
 
 export type { RuntimeVersions } from './runtime.ts'
 
-export { createServiceCapabilities, supportsCapability } from './capabilities.ts'
+export { createServiceCapabilities, LOCAL_SOURCE_CAPABILITIES, NO_SOURCE_CAPABILITIES, REMOTE_SOURCE_CAPABILITIES, supportsCapability } from './capabilities.ts'
 export type { PartialServiceCapabilities, ServiceCapabilities, ServiceCapabilityKey } from './capabilities.ts'
 
 export { APP_DESCRIPTION, APP_DISPLAY_NAME } from './app-info.ts'

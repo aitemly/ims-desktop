@@ -354,6 +354,100 @@ async function main() {
     }
   })
 
+  await check('explicit unselected state shows neutral label, no local query and enters via explicit choice', async () => {
+    const unselectedWin = new BrowserWindow({
+      width: 1200, height: 820, show: false,
+      webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false }
+    })
+    const previous = window
+    window = unselectedWin
+    unselectedWin.webContents.on('console-message', (event) => {
+      if (event.level === 'error') rendererErrors.push(event.message)
+    })
+    try {
+      await window.loadURL(`${baseUrl}/?scenario=unselected`)
+      await waitFor(() => document.querySelector('#datasource-gate-title')?.textContent === '尚未选择数据源', 'unselected gate card rendered')
+      await waitFor(() => document.querySelector('.data-source-current')?.textContent.includes('未选择数据源'), 'switcher shows unselected label')
+      assert.equal(await evaluate(() => !!document.querySelector('.catalog-content')), false)
+      assert.equal(await evaluate(() => document.querySelectorAll('[data-goods-id]').length), 0)
+
+      await click('使用本地数据')
+      await idle()
+      await waitFor(() => !!document.querySelector('.catalog-content'), 'local workspace mounted after explicit choice')
+      await waitFor(() => document.querySelector('.data-source-current')?.textContent.includes('本地数据'), 'switcher updated via subscription')
+      assert.ok(await evaluate(() => document.body.textContent.includes('MOCK-001')))
+    } finally {
+      unselectedWin.destroy()
+      window = previous
+    }
+  })
+
+  await check('no-backend package shows config entry and global settings without any business query', async () => {
+    const noBackendWin = new BrowserWindow({
+      width: 1200, height: 820, show: false,
+      webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false }
+    })
+    const previous = window
+    window = noBackendWin
+    noBackendWin.webContents.on('console-message', (event) => {
+      if (event.level === 'error') rendererErrors.push(event.message)
+    })
+    try {
+      await window.loadURL(`${baseUrl}/?scenario=no-service`)
+      await waitFor(() => document.querySelector('#datasource-gate-title')?.textContent === '尚未配置可用的数据源', 'no-backend gate card rendered')
+      assert.equal(await evaluate(() => !!document.querySelector('.catalog-content')), false)
+      assert.equal(await evaluate(() => document.body.textContent.includes('MOCK-001')), false)
+      await click('全局设置')
+      await waitFor(() => !!document.querySelector('.settings-page'), 'settings opens from no-backend page')
+      await evaluate(() => document.querySelector('[aria-label="关闭设置"]').click())
+      await waitFor(() => !document.querySelector('.settings-page'), 'settings closed')
+    } finally {
+      noBackendWin.destroy()
+      window = previous
+    }
+  })
+
+  await check('remote active source restricts undo and import in UI while local source restores them', async () => {
+    const dualWin = new BrowserWindow({
+      width: 1200, height: 820, show: false,
+      webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false }
+    })
+    const previous = window
+    window = dualWin
+    dualWin.webContents.on('console-message', (event) => {
+      if (event.level === 'error') rendererErrors.push(event.message)
+    })
+    try {
+      await window.loadURL(`${baseUrl}/?scenario=remote-workspace`)
+      await idle()
+      await waitFor(() => document.querySelector('.data-source-current')?.textContent.includes('远端数据'), 'switcher shows remote active')
+      assert.equal(await evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '批量导入')?.disabled), true, 'remote Excel import disabled in UI')
+
+      await evaluate(() => {
+        const row = document.querySelector('[data-goods-id]')
+        ;[...row.querySelectorAll('button')].find((b) => b.textContent.trim() === '删除').click()
+      })
+      await waitFor(() => !!document.querySelector('.confirm-dialog'), 'delete confirm open')
+      await evaluate(() => {
+        const buttons = [...document.querySelectorAll('.confirm-dialog button')].filter((b) => b.textContent.trim() === '删除')
+        buttons.at(-1).click()
+      })
+      await waitFor(() => !!document.querySelector('.toast'), 'delete toast shown')
+      assert.equal(await evaluate(() => document.querySelector('.toast').textContent.includes('撤销')), false, 'no undo action offered for remote source')
+
+      await evaluate(() => {
+        const btn = [...document.querySelectorAll('.data-source-option')].find((b) => b.textContent.trim() === '本地')
+        btn.click()
+      })
+      await waitFor(() => document.querySelector('.data-source-current')?.textContent.includes('本地数据'), 'switched back to local via switcher')
+      await idle()
+      assert.equal(await evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '批量导入')?.disabled), false, 'local Excel import re-enabled')
+    } finally {
+      dualWin.destroy()
+      window = previous
+    }
+  })
+
   assert.deepEqual(rendererErrors, [], `unexpected browser console errors:\n${rendererErrors.join('\n')}`)
   console.log(`PASS ${results.length} browser UI scenarios (no preload, standalone dist build)`)
   fs.writeFileSync(path.join(os.tmpdir(), 'ims-browser-ui-test-results.json'), JSON.stringify({ passed: results.length, results }, null, 2))

@@ -42,6 +42,7 @@ pnpm run build:contracts   # tsc -p packages/contracts/tsconfig.build.json（.ts
 | `src/renderer/**`（桌面渲染薄入口 `desktop-shell`） | 禁止 `electron` 与 Node 内置模块导入、禁止注入 `@ims/mock-service`、相对导入只允许引用本目录与 `src/preload/bridge-types.ts`；仅 `src/renderer/src/desktop-adapter.ts` 允许读取 `window.*Api`/`window.runtime` |
 | `apps/ui/src/**`、`packages/ui/src/**`（`ui-workspace`） | 禁止 `electron`/Node/后台导入、严格禁止任何 `window.*Api`/`window.runtime` 访问（必须注入客户端）；禁止越界相对导入包外源码；仅 `apps/ui/src/browser/**` 可导入 `@ims/mock-service` |
 | `packages/mock-service/src/**` | 禁止 `electron`、Node 内置模块、`react`/`react-dom`、UI/后台包与包外相对源码导入、Node 类型与 `window`/`process` 等环境全局引用 |
+| `src/main/adapter-remote/**`、`packages/adapter-remote/**` | 禁止导入 `node:sqlite`、本地业务库单例/本地 `goods` 实现与业务迁移、`local-service` 包（远端适配器不触达本地存储） |
 | `src/main/app-storage/**` | 禁止导入 `electron`、本地货品实现（`goods.ts`/`goods-images.ts`/`goods-import*`/`goods-transfer*`）、`database.ts` 旧单例与 `migrations/**` 业务迁移、`local-service` 包 |
 | `packages/local-service/**`（Task 06 落地后自动生效） | `electron`、`react`/`react-dom`、`src/main/**` 主进程实现、`adapter-remote` 实现、`window` 全局；允许 `node:*` 内置模块 |
 | `packages/adapter-remote/**` | `node:sqlite`、直连 `local-service` |

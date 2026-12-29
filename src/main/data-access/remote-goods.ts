@@ -12,8 +12,9 @@ import type {
 } from '../../shared/goods'
 import type { DataAccessContext, GoodsDataAccess } from './types'
 import { OUTCOME_UNKNOWN_MESSAGE, isOutcomeUnknownError } from '../../shared/goods'
-import type { RemoteHttpClient } from '../remote/client'
 import type { RemoteRequestOptions } from '../remote/client'
+import type { RemoteRequester } from '../remote/service'
+import { REMOTE_SOURCE_CAPABILITIES } from '@ims/contracts'
 
 const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER
 const BUSINESS_ERROR_CODES = new Set([
@@ -186,9 +187,10 @@ function safeIntInput(value: unknown, label: string): number {
  * 写请求绝不重试或访问本地；未缓存版本时拒绝提交，绝不自动查询最新版本绕过乐观锁。
  */
 export class RemoteGoodsDataAccess implements GoodsDataAccess {
+  readonly capabilities = { undo: REMOTE_SOURCE_CAPABILITIES.undo, importExcel: REMOTE_SOURCE_CAPABILITIES.importExcel }
   private readonly versions = new Map<string, string>()
 
-  constructor(private readonly client: RemoteHttpClient) {}
+  constructor(private readonly client: RemoteRequester) {}
 
   async list(context: DataAccessContext): Promise<Goods[]> {
     const first = await this.fetchPage(context, { page: 1, pageSize: 100 })

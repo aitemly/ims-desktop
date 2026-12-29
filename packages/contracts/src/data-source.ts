@@ -1,3 +1,5 @@
+import type { ServiceCapabilities } from './capabilities.ts'
+
 export type DataSource = 'local' | 'remote'
 
 export const DATA_SOURCE_ERROR_CODES = [
@@ -9,7 +11,9 @@ export const DATA_SOURCE_ERROR_CODES = [
   'DATA_SOURCE_SWITCH_TIMEOUT',
   'DATA_SOURCE_PRECHECK_TIMEOUT',
   'REMOTE_IMPORT_UNAVAILABLE',
-  'LOCAL_DATA_UNAVAILABLE'
+  'LOCAL_DATA_UNAVAILABLE',
+  'DATA_SOURCE_UNSELECTED',
+  'UNDO_UNAVAILABLE'
 ] as const
 
 /** 切换与调度失败使用的类型化错误码；业务校验错误仍沿用既有返回形状 */
@@ -34,12 +38,15 @@ export function isDataSource(value: unknown): value is DataSource {
 }
 
 export interface DataSourceState {
-  readonly active: DataSource
+  /** 当前选中数据源；null 表示尚未做出选择（显式无选择状态，绝不隐式回退为 local） */
+  readonly active: DataSource | null
   /** 每次成功切换 +1；旧世代的读取结果据此作废 */
   readonly generation: number
   readonly transitioning: boolean
   readonly phase: DataSourcePhase
   readonly availableSources: { readonly local: boolean; readonly remote: boolean }
+  /** 当前活动且可用数据源的能力集；无选择或所选后端缺失时全部 false */
+  readonly capabilities: ServiceCapabilities
   /** 每个工作区（世代）唯一；远端撤销上下文以此隔离 */
   readonly undoContextId: string
   /** 尚未确认的远端写入（OUTCOME_UNKNOWN）累计次数，提示用户核对而非盲目重试 */

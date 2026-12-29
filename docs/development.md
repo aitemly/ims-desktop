@@ -29,6 +29,9 @@ pnpm test
 pnpm run test:contract
 pnpm run test:ui
 pnpm run test:app-storage
+pnpm run test:adapter
+pnpm run test:adapter:real
+pnpm run test:adapter:desktop
 pnpm run build
 pnpm run start
 
@@ -57,6 +60,10 @@ pnpm run test:ui:isolated # 在只有 contracts/mock-service/ui 三包的隔离�
 ```
 
 `build` 会先执行类型检查，再构建主进程、预加载脚本和渲染进程。`start` 使用生产构建启动应用。
+
+`test:adapter` 运行四装配（本地/远端/双源/无源）路由与切换屏障、远端会话适配器单元测试（`tests/adapter.test.mjs`）。`test:adapter:real` 针对真实 `ims-service`（Docker PG18）验证会话适配器、双源隔离与服务端吊销 Token 后的 401 不回退。`test:adapter:desktop` 构建后在真实 Electron 窗口中通过 `bootstrapMainServices({ enableRemoteDataBackend: true })` 内部装配连接真实 `ims-service` 做双源切换 E2E。
+
+内部验证环境变量：`IMS_ENABLE_REMOTE_DATA=1` 使 `src/main/index.ts` 装配内部远端业务后端（默认未设置时正式生产行为不变，远端仍不可切换）；`IMS_LOCAL_SERVICE=disabled` 为纯远端装配（不注入本地后端）。两者仅供内部构建与验收使用。
 
 `test:app-storage` 构建后通过独立 Electron 子进程验证应用存储与本地业务库分离（纯远端装配零业务文件创建、旧库锁迁移、业务库损坏后应用锁与设置/远端配置仍可用、迁移后应用库丢失保持锁定不回退）。
 

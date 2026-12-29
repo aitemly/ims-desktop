@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { DataSourceState } from '@ims/contracts'
 import { Icon } from '../Icon'
 import { RemoteWorkspacePage } from './RemoteWorkspacePage'
+import { DataSourceGateNotice } from './DataSourceGateNotice'
 import { useRemote } from './RemoteProvider'
 import { useAdapter } from '../../context/adapter'
 
@@ -72,9 +73,13 @@ export function WorkspaceGate({ onLogout, children }: WorkspaceGateProps) {
     )
   }
 
+  // 显式“无选择”或“所选后端未注册”：不挂载任何业务工作区，提供显式操作与配置入口
+  if (state.active === null || (state.active === 'local' && !state.availableSources.local)) {
+    return <DataSourceGateNotice state={state} onLogout={onLogout} />
+  }
   const remoteWorkspaceReady = state.availableSources.remote && remoteState?.status === 'authenticated'
   if (state.active === 'remote' && !remoteWorkspaceReady) {
-    return <RemoteWorkspacePage onLogout={onLogout} />
+    return <RemoteWorkspacePage onLogout={onLogout} remoteBackendAvailable={state.availableSources.remote} localBackendAvailable={state.availableSources.local} />
   }
 
   // generation 变化时重挂载整个业务工作区（查询、弹窗、选择、toast、设置与预览快照一并重置）

@@ -63,7 +63,7 @@ function createFakeAccess(source) {
   const calls = []
   const gates = new Map()
   const failures = new Map()
-  const access = { source, calls, gates, failures }
+  const access = { source, capabilities: { undo: true }, calls, gates, failures }
   for (const method of METHODS) {
     access[method] = async (context, ...args) => {
       calls.push({ method, source: context.source, generation: context.generation, undoContextId: context.undoContextId, args })
@@ -479,14 +479,23 @@ test('the production adapter persists through app_metadata without a migration',
 
 test('data source view text always shows the current mode and explains the disabled remote option', () => {
   assert.deepEqual(describeDataSource(null), {
-    currentLabel: '本地数据',
+    currentLabel: '正在确认数据源',
     remoteLabel: '远端数据（暂未开放）',
     remoteShortLabel: '远端（暂未开放）',
     remoteAvailable: false,
     remoteDisabledReason: '远端数据访问尚未提供，暂不能切换'
   })
   const base = { generation: 3, transitioning: false, undoContextId: 'ctx' }
-  assert.deepEqual(describeDataSource({ ...base, active: 'local', availableSources: { local: true, remote: false } }), describeDataSource(null))
+  assert.deepEqual(describeDataSource({ ...base, active: 'local', availableSources: { local: true, remote: false } }), {
+    currentLabel: '本地数据',
+    remoteLabel: '远端数据（暂未开放）',
+    remoteShortLabel: '远端（暂未开放）',
+    remoteAvailable: false,
+    remoteDisabledReason: '远端数据访问尚未提供，暂不能切换'
+  })
+  assert.equal(describeDataSource({ ...base, active: null, availableSources: { local: true, remote: true } }).currentLabel, '未选择数据源')
+  assert.equal(describeDataSource({ ...base, active: null, availableSources: { local: false, remote: false } }).currentLabel, '未选择数据源')
+  assert.notEqual(describeDataSource(null).currentLabel, describeDataSource({ ...base, active: 'local', availableSources: { local: true, remote: true } }).currentLabel)
   assert.deepEqual(describeDataSource({ ...base, active: 'remote', availableSources: { local: true, remote: true } }), {
     currentLabel: '远端数据',
     remoteLabel: '远端数据',
@@ -498,10 +507,12 @@ test('data source view text always shows the current mode and explains the disab
 
 test('data source switcher renders the current mode, the local option and a disabled remote option', () => {
   const html = renderUi(createElement(DataSourceSwitcher))
-  assert.match(html, /本地数据/)
+  // 初始未加载完成前不显示为本地，两个选项均禁用
+  assert.match(html, /正在确认数据源/)
+  assert.doesNotMatch(html, /本地数据/)
   assert.match(html, /远端数据（暂未开放）/)
   assert.match(html, /远端数据访问尚未提供，暂不能切换/)
-  assert.match(html, /aria-pressed="true"[^>]*disabled/)
+  assert.match(html, /aria-pressed="false"/)
   assert.match(html, /disabled[^>]*title="远端数据访问尚未提供，暂不能切换"/)
   assert.match(html, /aria-label="数据源"/)
 })

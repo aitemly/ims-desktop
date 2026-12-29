@@ -19,7 +19,7 @@ const PHASE_LABELS: Record<MigrationState['phase'], string> = {
 export function MigrationPanel() {
   const adapter = useAdapter()
   const { state: remoteState } = useRemote()
-  const [dataSourceActive, setDataSourceActive] = useState<DataSource>('local')
+  const [dataSourceActive, setDataSourceActive] = useState<DataSource | null>(null)
   const [remoteAvailable, setRemoteAvailable] = useState(false)
   const [migration, setMigration] = useState<MigrationState | null>(null)
   const [precheckInfo, setPrecheckInfo] = useState<MigrationPrecheckInfo | null>(null)

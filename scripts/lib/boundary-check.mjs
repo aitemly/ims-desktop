@@ -16,7 +16,7 @@ export function boundaryForPath(relPath) {
   if (normalized.startsWith('src/main/app-storage/')) return 'app-storage'
   if (normalized.startsWith('src/shared/')) return 'shared-forwarder'
   if (normalized.startsWith('packages/local-service/')) return 'local-service'
-  if (normalized.startsWith('packages/adapter-remote/')) return 'adapter-remote'
+  if (normalized.startsWith('packages/adapter-remote/') || normalized.startsWith('src/main/adapter-remote/')) return 'adapter-remote'
   if (normalized.startsWith('packages/mock-service/src/')) return 'mock-service'
   if (normalized.startsWith('apps/ui/src/') || normalized.startsWith('packages/ui/src/')) return 'ui-workspace'
   if (normalized.startsWith('src/renderer/')) return 'desktop-shell'
@@ -262,7 +262,8 @@ export function checkAnalyzedFiles(analyses) {
           fail(item.kind, `local-service 禁止${tag}远端适配器：${spec}`, item.line)
         }
       } else if (boundary === 'adapter-remote') {
-        if (spec === 'node:sqlite' || spec === 'sqlite') fail(item.kind, `adapter-remote 禁止直连 SQLite：${spec}`, item.line)
+        const resolvedAdapter = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
+        if (spec === 'node:sqlite' || spec === 'sqlite' || resolvedAdapter === 'src/main/database' || resolvedAdapter.startsWith('src/main/goods') || resolvedAdapter.startsWith('src/main/migrations')) fail(item.kind, `adapter-remote 禁止直连 SQLite 或本地业务实现：${spec}`, item.line)
         else if (spec.includes('local-service') || resolveRelative(relPath, spec)?.startsWith('packages/local-service')) {
           fail(item.kind, `adapter-remote 禁止依赖 local-service：${spec}`, item.line)
         }

@@ -133,6 +133,10 @@ export class RemoteConnectionService {
     error: null
   }
 
+  private sessionContextSeq = 0
+  private lastTrackedToken: string | null = null
+  private lastTrackedUrl: string | null = null
+
   constructor(private readonly options: RemoteConnectionServiceOptions) {
     this.createClient = options.createClient ?? ((clientOptions) => new RemoteHttpClient(clientOptions))
     this.now = options.now ?? Date.now
@@ -141,6 +145,24 @@ export class RemoteConnectionService {
   subscribe(listener: RemoteListener): () => void {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
+  }
+
+  /**
+   * 非敏感会话上下文键：serviceUrl 变化、Token 变更、会话清除/重建时序号递增。
+   * 用于按会话隔离远端适配器实例与 ETag 缓存，绝不暴露 Token 本身。
+   */
+  getSessionContextKey(): string {
+    this.trackSessionContext()
+    return `${this.config.serviceUrl}#${this.sessionContextSeq}`
+  }
+
+  private trackSessionContext(): void {
+    const token = this.options.sessions.get()?.token ?? null
+    if (token !== this.lastTrackedToken || this.config.serviceUrl !== this.lastTrackedUrl) {
+      this.sessionContextSeq += 1
+      this.lastTrackedToken = token
+      this.lastTrackedUrl = this.config.serviceUrl
+    }
   }
 
   /** 只等待本地配置与加密会话恢复；远端网络校验在后台进行，不阻塞应用启动。 */
@@ -609,6 +631,7 @@ export class RemoteConnectionService {
 
   private publish(patch: Partial<RemoteConnectionState>): void {
     this.state = { ...this.state, ...patch }
+    this.trackSessionContext()
     for (const listener of this.listeners) {
       try {
         listener(this.state)

@@ -31,3 +31,13 @@ export function createServiceCapabilities(overrides: PartialServiceCapabilities 
 export function supportsCapability(capabilities: ServiceCapabilities | undefined, key: ServiceCapabilityKey): boolean {
   return capabilities?.[key] === true
 }
+
+export const NO_SOURCE_CAPABILITIES: ServiceCapabilities = Object.freeze(createServiceCapabilities())
+
+export const LOCAL_SOURCE_CAPABILITIES: ServiceCapabilities = Object.freeze(createServiceCapabilities({
+  goods: true, stock: true, images: true, undo: true, importExcel: true, exportExcel: true, firstMigration: true
+}))
+
+export const REMOTE_SOURCE_CAPABILITIES: ServiceCapabilities = Object.freeze(createServiceCapabilities({
+  goods: true, stock: true, images: true, undo: false, importExcel: false, exportExcel: true, firstMigration: false
+}))

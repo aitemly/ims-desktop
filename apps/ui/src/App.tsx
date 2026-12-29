@@ -50,6 +50,9 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
   const { auth } = useAuthState()
   const settingsPanel = useSettingsPanel()
   const { state: updateState } = useUpdate()
+  const { state: dataSourceState } = useDataSourceState()
+  const canUndo = dataSourceState?.capabilities?.undo !== false
+  const canImport = dataSourceState?.capabilities?.importExcel !== false
   const [query, setQuery] = useState<CatalogQuery>({ keyword: '', viewMode: 'table', page: 1, pageSize: 10, revision: 0, sort: null })
   // The input updates immediately, the query follows once typing settles.
   const [keywordInput, setKeywordInput] = useState('')
@@ -210,7 +213,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
   }, [toast])
 
   const handleUndo = useCallback(async () => {
-    if (deletingRef.current) return
+    if (deletingRef.current || !canUndo) return
     try {
       const result = await adapter.business.goods.undo()
       if (result.ok) {
@@ -228,10 +231,11 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
         showToast('撤销失败，请重试', false)
       }
     }
-  }, [reload])
+  }, [reload, canUndo])
 
   useEffect(() => {
     function handleKeydown(event: KeyboardEvent) {
+      if (!canUndo) return
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || event.shiftKey) return
       // Block undo while any modal (dialogs or the aria-modal ImageViewer overlay) is open
       // or the standalone settings page covers the workspace.
@@ -244,7 +248,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
     }
     document.addEventListener('keydown', handleKeydown)
     return () => document.removeEventListener('keydown', handleKeydown)
-  }, [settingsPanel.isOpen, editing, stockEditing, transfer, pendingDelete, handleUndo])
+  }, [settingsPanel.isOpen, editing, stockEditing, transfer, pendingDelete, handleUndo, canUndo])
 
   // Remember the element that opened an overlay so focus can go back to it.
   function rememberFocus() {
@@ -466,7 +470,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
               <p>整理货品与规格，让每一件好物井然有序。</p>
             </div>
             <div className="page-actions">
-              <button type="button" className="button" onClick={() => openTransfer('import')}><Icon name="upload" />批量导入</button>
+              <button type="button" className="button" disabled={!canImport} title={!canImport ? '当前数据源不支持 Excel 导入' : undefined} onClick={() => openTransfer('import')}><Icon name="upload" />批量导入</button>
               <button type="button" className="button" onClick={() => openTransfer('export')}><Icon name="download" />批量导出</button>
               <button type="button" className="button primary" onClick={() => openEditor(null)}>
                 <Icon name="plus" /> 新增货品
@@ -651,7 +655,7 @@ function GoodsWorkspaceContent({ onLogout }: { onLogout: () => Promise<void> }) 
       {toast && (
         <div className="toast">
           <span>{toast.message}</span>
-          {toast.undoable && (
+          {toast.undoable && canUndo && (
             <button type="button" className="link-button" onClick={() => void handleUndo()}>
               撤销（⌘Z）
             </button>

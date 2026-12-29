@@ -16,6 +16,8 @@ import {
   type GoodsImageProtocolOptions
 } from './goods-images'
 import { createLocalGoodsDataAccess, listGoods, registerGoodsHandlers } from './goods'
+import { createRemoteSessionGoodsBackend } from './adapter-remote/session-backend'
+import type { DataSource } from '../shared/data-source'
 import { DataSourceManager } from './data-source/manager'
 import { createWindowPrecheckBroker, registerDataSourceHandlers } from './data-source/ipc'
 import { DataSourceError } from './data-source/errors'
@@ -42,6 +44,10 @@ export interface BootstrapMainServicesOptions {
   readonly enableLocalService?: boolean
   /** 内部装配可注入的远端数据访问；正式版默认仍不注入（保持产品开关现状） */
   readonly remoteGoodsBackend?: GoodsDataAccess
+  /** 内部构建/验证开关：自动创建按会话绑定的 Remote Adapter 后端（生产默认 false） */
+  readonly enableRemoteDataBackend?: boolean
+  /** 未持久化选择时的显式初始策略（可传 null 表示显式无选择启动） */
+  readonly defaultSource?: DataSource | null
   /** 测试或外部替换 electron-updater 实例 */
   readonly updater: ConstructorParameters<typeof UpdateService>[0]['updater']
   /** 自定义协议注册（默认调用全局 protocol.handle） */
@@ -55,6 +61,7 @@ export interface BootstrapMainServicesOptions {
 export interface MainServicesComposition {
   readonly appStorage: AppStorageHandle
   readonly enableLocalService: boolean
+  readonly enableRemoteService: boolean
   readonly authService: AuthService
   readonly settingsService: SettingsService
   readonly updateService: UpdateService
@@ -106,20 +113,23 @@ export async function bootstrapMainServices(options: BootstrapMainServicesOption
   const localBackend: GoodsDataAccess | undefined = enableLocalService
     ? createLocalGoodsDataAccess()
     : undefined
-  const remoteBackend = options.remoteGoodsBackend
+  const remoteBackend: GoodsDataAccess | undefined = options.remoteGoodsBackend
+    ?? (options.enableRemoteDataBackend ? createRemoteSessionGoodsBackend({ remoteService }) : undefined)
+  const enableRemoteService = remoteBackend !== undefined
 
   let migrationService: MigrationService | null = null
+  const defaultSource = 'defaultSource' in options
+    ? (options.defaultSource ?? null)
+    : enableLocalService ? 'local' : 'remote'
 
   const dataSourceManager = await DataSourceManager.create({
-    local: localBackend,
-    ...(remoteBackend ? { remote: remoteBackend } : {}),
+    backends: {
+      ...(localBackend ? { local: localBackend } : {}),
+      ...(remoteBackend ? { remote: remoteBackend } : {})
+    },
+    defaultSource,
     ...(enableLocalService ? { transfer: { local: createLocalGoodsImportTransfer() } } : {}),
-    persistence: enableLocalService
-      ? appStorage.dataSourcePersistence
-      : {
-          loadActive: async () => (await appStorage.dataSourcePersistence.loadActive()) ?? 'remote',
-          saveActive: (source) => appStorage.dataSourcePersistence.saveActive(source)
-        },
+    persistence: appStorage.dataSourcePersistence,
     precheck: (request) => precheckBroker.collect(request.target),
     switchBlocker: () => {
       if (!enableLocalService) return null
@@ -135,10 +145,17 @@ export async function bootstrapMainServices(options: BootstrapMainServicesOption
   })
 
   let lastRemoteStatus: string | null = null
+  let lastSessionContextKey = remoteService.getSessionContextKey()
   remoteService.subscribe((state) => {
     const previous = lastRemoteStatus
     lastRemoteStatus = state.status
+    const currentKey = remoteService.getSessionContextKey()
+    const contextChanged = currentKey !== lastSessionContextKey
+    lastSessionContextKey = currentKey
     if (state.status === 'unauthenticated' && previous !== null && previous !== 'unauthenticated') {
+      dataSourceManager.handleRemoteSessionInvalidated()
+    } else if (contextChanged && state.status === 'authenticated') {
+      // Token 续期/重登录或服务地址变化：废弃当前世代与旧读，避免旧响应写入新会话
       dataSourceManager.handleRemoteSessionInvalidated()
     }
   })
@@ -268,6 +285,7 @@ export async function bootstrapMainServices(options: BootstrapMainServicesOption
   return {
     appStorage,
     enableLocalService,
+    enableRemoteService,
     authService,
     settingsService,
     updateService,

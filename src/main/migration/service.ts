@@ -29,7 +29,7 @@ export interface MigrationHttpClient {
 export interface MigrationServiceDependencies {
   readonly getGoodsSnapshot: () => readonly import('../../shared/goods').Goods[]
   readonly readImageSync: (imageUrl: string) => { bytes: Buffer; contentType: string } | null
-  readonly getActiveSource: () => DataSource
+  readonly getActiveSource: () => DataSource | null
   readonly getSourceInstanceId: () => string
   readonly getRemoteClient: () => Promise<MigrationHttpClient | null>
   readonly stagingRootDir: string

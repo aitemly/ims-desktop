@@ -1,5 +1,6 @@
 import type { DataSource } from '../../shared/data-source'
 import type { Goods, GoodsMutationResult, GoodsPage, GoodsUndoResult } from '../../shared/goods'
+import type { ServiceCapabilities } from '@ims/contracts'
 
 /**
  * 数据访问上下文：由主进程在请求开始时捕获，Renderer 不能传入。
@@ -23,6 +24,8 @@ export interface DataAccessContext {
  * 返回值允许同步：本地 SQLite 读取与校验错误原本就是同步的，切换层不额外包一层 Promise。
  */
 export interface GoodsDataAccess {
+  /** 可选的能力声明覆盖；未声明时使用来源类型的默认能力 */
+  readonly capabilities?: Partial<ServiceCapabilities>
   list(context: DataAccessContext): MaybePromise<Goods[]>
   listPage(context: DataAccessContext, query: unknown): MaybePromise<GoodsPage>
   listCartonSizes(context: DataAccessContext): MaybePromise<string[]>

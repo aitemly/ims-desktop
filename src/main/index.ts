@@ -60,6 +60,8 @@ async function startApplication(): Promise<void> {
     updater: autoUpdater,
     userDataDir: app.getPath('userData'),
     enableLocalService,
+    // 内部构建/验证开关：默认不注入远端业务后端，正式版产品开关保持不变
+    enableRemoteDataBackend: process.env.IMS_ENABLE_REMOTE_DATA === '1',
     appVersion: app.getVersion(),
     isPackaged: app.isPackaged,
     feedUrlOverride: process.env.IMS_UPDATE_FEED_URL ?? null

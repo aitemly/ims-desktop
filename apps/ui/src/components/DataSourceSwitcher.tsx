@@ -20,12 +20,21 @@ export interface DataSourceView {
 
 /**
  * 状态到界面文案的纯映射（导出以便渲染测试覆盖组合）。
- * 状态尚未加载时按本地显示：生产环境的默认活动源就是本地。
+ * 未知/未加载状态显示“正在确认数据源”，显式无选择显示“未选择数据源”，绝不默认显示为本地。
  */
 export function describeDataSource(state: DataSourceState | null): DataSourceView {
   const remoteAvailable = state?.availableSources.remote === true
+  const currentLabel = state === null
+    ? '正在确认数据源'
+    : state.active === null
+      ? '未选择数据源'
+      : state.active === 'local' && !state.availableSources.local
+        ? '本地数据（不可用）'
+        : state.active === 'remote' && !state.availableSources.remote
+          ? '远端数据（未启用）'
+          : DATA_SOURCE_LABELS[state.active]
   return {
-    currentLabel: DATA_SOURCE_LABELS[state?.active ?? 'local'],
+    currentLabel,
     remoteLabel: remoteAvailable ? DATA_SOURCE_LABELS.remote : `${DATA_SOURCE_LABELS.remote}（暂未开放）`,
     remoteShortLabel: remoteAvailable ? '远端' : '远端（暂未开放）',
     remoteAvailable,
@@ -82,7 +91,7 @@ export function DataSourceSwitcher() {
   }
 
   const view = describeDataSource(state)
-  const active = state?.active ?? 'local'
+  const active = state?.active ?? null
   // 状态未知或正在切换时禁用全部控件
   const busy = state === null || state.transitioning
 
@@ -96,7 +105,8 @@ export function DataSourceSwitcher() {
           type="button"
           className="data-source-option"
           aria-pressed={active === 'local'}
-          disabled={busy || active === 'local'}
+          disabled={busy || (state !== null && !state.availableSources.local) || active === 'local'}
+          title={state !== null && !state.availableSources.local ? '本地数据服务在当前版本中未启用' : undefined}
           onClick={() => void switchTo('local')}
         >
           本地
