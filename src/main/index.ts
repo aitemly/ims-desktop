@@ -1,7 +1,7 @@
 import { runDesktopApplication } from './desktop-runner'
 import { bootstrapMainServices } from './bootstrap'
 
-// 标准桌面入口：保留本地服务 Utility Process，远端业务切换按既有默认开关（生产默认不注入远端业务后端）。
+// 标准桌面入口：默认本地数据源，同时启用远端业务后端与完整远端能力；IMS_ENABLE_REMOTE_DATA=0 可显式关闭。
 runDesktopApplication({
   label: 'standard',
   createComposition: (ctx) => bootstrapMainServices({
@@ -11,6 +11,6 @@ runDesktopApplication({
     isPackaged: ctx.isPackaged,
     feedUrlOverride: ctx.feedUrlOverride,
     enableLocalService: process.env.IMS_LOCAL_SERVICE !== 'disabled',
-    enableRemoteDataBackend: process.env.IMS_ENABLE_REMOTE_DATA === '1'
+    enableRemoteDataBackend: process.env.IMS_ENABLE_REMOTE_DATA !== '0'
   })
 })

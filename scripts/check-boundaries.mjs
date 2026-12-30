@@ -15,6 +15,7 @@ export function collectWorkspaceBoundaryFiles(root = defaultRoot) {
   const roots = [
     'packages/contracts',
     'packages/local-service',
+    'packages/excel-import',
     'packages/adapter',
     'packages/mock-service',
     'src/main/app-storage',

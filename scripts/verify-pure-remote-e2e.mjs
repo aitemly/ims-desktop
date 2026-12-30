@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { deflateSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
@@ -367,6 +368,35 @@ async function main() {
         assert.match(allText, /EXPORT-REMOTE-ONLY/)
         assert.match(allText, /远端导出专供/)
         assert.equal(fs.readFileSync(localBait, 'utf8'), 'local-bait-not-read', 'local bait file untouched')
+
+        const status = await h.send('statusInfo')
+        assert.equal(status.capabilities?.undo ?? status.state.capabilities.undo, true, 'pure remote undo capability enabled')
+        assert.equal(status.state.capabilities.importExcel, true, 'pure remote import capability enabled')
+
+        const beforeUndo = (await h.send('manager', { method: 'list', args: [] })).find((item) => item.articleNumber === 'EXPORT-REMOTE-ONLY')
+        const stockUpdated = await h.send('manager', {
+          method: 'updateStock', args: [beforeUndo.id, [{ id: beforeUndo.colors[0].id, stock: 19 }]]
+        })
+        assert.equal(stockUpdated.ok, true, JSON.stringify(stockUpdated))
+        const undone = await h.send('manager', { method: 'undo', args: [] })
+        assert.equal(undone.ok, true, JSON.stringify(undone))
+        const afterUndo = (await h.send('manager', { method: 'list', args: [] })).find((item) => item.articleNumber === 'EXPORT-REMOTE-ONLY')
+        assert.equal(afterUndo.stock, 3, 'pure remote stock undo restores prior stock')
+
+        const { IMPORT_WRITABLE_FIELDS } = await import(`${pathToFileURL(path.join(rootDir, 'packages/contracts/src/goods-transfer.ts')).href}`)
+        const importWb = new ExcelJS.Workbook()
+        const importSheet = importWb.addWorksheet('货品数据')
+        importSheet.getRow(1).values = IMPORT_WRITABLE_FIELDS.map((field) => field.label)
+        importSheet.addRow(IMPORT_WRITABLE_FIELDS.map((field) => ({ articleNumber: 'PURE-IMPORT', code: 'PI-1', colorHex: '#112233', colorStock: 4 })[field.key] ?? null))
+        importSheet.addRow(IMPORT_WRITABLE_FIELDS.map((field) => ({ articleNumber: 'PURE-IMPORT', code: 'PI-2', colorHex: '#445566', colorStock: 5 })[field.key] ?? null))
+        const importBytes = Array.from(new Uint8Array(await importWb.xlsx.writeBuffer()))
+        const preview = await h.send('manager', { method: 'previewImport', args: [importBytes] })
+        assert.equal(preview.preview.issues.length, 0, JSON.stringify(preview.preview.issues))
+        const confirmedImport = await h.send('manager', { method: 'confirmImport', args: [preview.previewHandle] })
+        assert.equal(confirmedImport.createdGoodsCount, 1, JSON.stringify(confirmedImport))
+        const afterImport = (await h.send('manager', { method: 'list', args: [] })).find((item) => item.articleNumber === 'PURE-IMPORT')
+        assert.ok(afterImport && afterImport.colors.length === 2, 'pure remote Excel import writes through remote service only')
+        assert.equal(fs.readFileSync(localBait, 'utf8'), 'local-bait-not-read', 'local bait still untouched after undo and import')
       } finally {
         await h.close()
       }

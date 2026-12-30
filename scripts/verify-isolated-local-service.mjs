@@ -40,6 +40,7 @@ try {
   }, null, 2) + '\n')
 
   copyClean('packages/local-service')
+  copyClean('packages/excel-import')
   copyClean('packages/contracts')
 
   console.log(`Isolated workspace: ${tempRoot}`)

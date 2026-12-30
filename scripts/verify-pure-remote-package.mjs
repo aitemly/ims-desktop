@@ -114,7 +114,7 @@ function main() {
 
     // 只复制远端构建所需的包
     fs.mkdirSync(path.join(ws, 'packages'), { recursive: true })
-    for (const pkgName of ['adapter', 'contracts', 'mock-service']) {
+    for (const pkgName of ['adapter', 'contracts', 'excel-import', 'mock-service']) {
       copyDirFiltered(path.join(rootDir, 'packages', pkgName), path.join(ws, 'packages', pkgName), (_p, e) => ['node_modules', 'dist', 'out'].includes(e.name))
     }
     fs.rmSync(path.join(ws, 'packages/adapter/src/local.ts'))

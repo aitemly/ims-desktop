@@ -3,7 +3,7 @@ import {
   LOCAL_SOURCE_CAPABILITIES, NO_SOURCE_CAPABILITIES, REMOTE_SOURCE_CAPABILITIES,
   formatPrecheckBlockers, isDataSource, isOutcomeUnknownError,
   type DataAccessContext, type DataSource, type DataSourcePhase, type DataSourceState,
-  type GoodsDataAccess, type GoodsDataDispatcher, type GoodsImportSession,
+  type GoodsDataAccess, type GoodsDataDispatcher, type GoodsImportSession, type Goods, type ExportRequest,
   type ImportResult, type ServiceCapabilities,
   type SwitchPrecheckOutcome, type SwitchPrecheckRequest
 } from '@ims/contracts'
@@ -15,7 +15,9 @@ export interface AdapterContext extends DataAccessContext {
   readonly signal?: AbortSignal
 }
 
-export type GoodsBackend = GoodsDataAccess<AdapterContext>
+export type GoodsBackend = GoodsDataAccess<AdapterContext> & {
+  prepareExportSnapshot?(context: AdapterContext, request: ExportRequest): Promise<{ goods: Goods[] }>
+}
 
 /** 活动数据源的导入能力；未实现导入的数据源绝不回退到本地导入 */
 export interface GoodsImportTransfer {
@@ -136,7 +138,10 @@ export class DataSourceManager implements GoodsDataDispatcher {
 
   private currentCapabilities(): ServiceCapabilities {
     if (this.activeSource === null || !this.backends[this.activeSource]) return { ...NO_SOURCE_CAPABILITIES }
-    return this.capabilities[this.activeSource]
+    return {
+      ...this.capabilities[this.activeSource],
+      importExcel: this.capabilities[this.activeSource].importExcel && this.transfers[this.activeSource] !== undefined
+    }
   }
 
   async switchSource(target: unknown): Promise<DataSourceState> {
@@ -238,6 +243,12 @@ export class DataSourceManager implements GoodsDataDispatcher {
       }
       return access.undo(context)
     })
+  }
+
+  prepareExportSnapshot(request: ExportRequest): Promise<{ goods: Goods[] }> {
+    return this.read((access, context) => access.prepareExportSnapshot
+      ? access.prepareExportSnapshot(context, request)
+      : access.list(context).then((goods) => ({ goods })))
   }
 
   /** 当前活动源是否具备可用的导入能力；切换期间返回 false */

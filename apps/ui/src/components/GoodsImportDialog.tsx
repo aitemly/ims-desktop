@@ -15,7 +15,7 @@ function displayValue(value: string | number, field: string): string {
   return typeof value === 'number' && isMeasurementField(field) ? String(Number(value.toFixed(MEASUREMENT_DECIMALS))) : String(value)
 }
 function imagePreview(value: string | number, label: string) {
-  return typeof value === 'string' && /^(data:image\/png;base64,|ims-image:\/\/local\/)/.test(value)
+  return typeof value === 'string' && /^(data:image\/png;base64,|ims-image:\/\/(local|remote)\/)/.test(value)
     // 预览表可横向滚动，懒加载会让滚出视口的图片一直不加载
     ? <img className="import-image-preview" src={value} alt={label} /> : <span>（无图）</span>
 }

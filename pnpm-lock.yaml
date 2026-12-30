@@ -166,6 +166,9 @@ importers:
 
   .:
     dependencies:
+      '@ims/excel-import':
+        specifier: workspace:*
+        version: link:packages/excel-import
       '@lostelk/nearest-color':
         specifier: 1.0.4
         version: 1.0.4
@@ -270,14 +273,39 @@ importers:
       '@ims/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@ims/excel-import':
+        specifier: workspace:*
+        version: link:../excel-import
 
   packages/contracts: {}
+
+  packages/excel-import:
+    dependencies:
+      '@ims/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@lostelk/nearest-color':
+        specifier: 1.0.4
+        version: 1.0.4
+      exceljs:
+        specifier: 4.4.0
+        version: 4.4.0
+    devDependencies:
+      '@types/node':
+        specifier: 24.19.2
+        version: 24.19.2
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
 
   packages/local-service:
     dependencies:
       '@ims/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@ims/excel-import':
+        specifier: workspace:*
+        version: link:../excel-import
       '@lostelk/nearest-color':
         specifier: 1.0.4
         version: 1.0.4

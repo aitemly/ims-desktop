@@ -6,6 +6,7 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "@ims/contracts": "workspace:*"
+    "@ims/contracts": "workspace:*",
+    "@ims/excel-import": "workspace:*"
   }
 }

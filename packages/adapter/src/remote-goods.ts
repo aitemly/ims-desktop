@@ -8,6 +8,7 @@ import type {
   GoodsOverview,
   GoodsPage,
   GoodsSortField,
+  ExportRequest,
   GoodsUndoResult
 } from '@ims/contracts'
 import type { AdapterContext, GoodsBackend } from './router.ts'
@@ -353,8 +354,35 @@ export class RemoteGoodsDataAccess implements GoodsBackend {
     for (const item of items) this.versions.delete(this.key(context, Number(item.id)))
   }
 
-  async undo(_context: AdapterContext): Promise<GoodsUndoResult> {
-    return { ok: false, message: '远端撤销能力尚未开放' }
+  async undo(context: AdapterContext): Promise<GoodsUndoResult> {
+    try {
+      const response = await this.client.request<{ summary: string }>({
+        method: 'POST', path: '/api/v1/undo', undoContext: context.undoContextId, body: {}, timeoutMs: 30_000
+      })
+      if (!response.ok) {
+        if (response.error.code === 'UNDO_EMPTY') return { ok: false, message: '没有可撤销的操作' }
+        if (response.error.code === 'UNDO_CONFLICT') return { ok: false, message: response.error.message }
+        throw new RemoteGoodsError(response.error.code, response.error.message, { status: response.status, requestId: response.error.requestId })
+      }
+      const prefix = `${context.generation}:`
+      for (const key of this.versions.keys()) if (key.startsWith(prefix)) this.versions.delete(key)
+      return { ok: true, summary: response.value.summary }
+    } catch (error) {
+      if (isOutcomeUnknownError(error)) throw new RemoteGoodsError('OUTCOME_UNKNOWN', OUTCOME_UNKNOWN_MESSAGE, { cause: error })
+      throw error
+    }
+  }
+
+  async prepareExportSnapshot(_context: AdapterContext, request: ExportRequest): Promise<{ goods: Goods[] }> {
+    const response = await this.client.request<{ goods: unknown[] }>({
+      method: 'POST',
+      path: '/api/v1/exports/prepare',
+      body: { ...request, goodsIds: request.goodsIds.map(String) },
+      timeoutMs: 60_000
+    })
+    if (!response.ok) throw new RemoteGoodsError(response.error.code, response.error.message, { status: response.status, requestId: response.error.requestId })
+    if (!Array.isArray(response.value?.goods)) throw new RemoteGoodsError('INVALID_SERVER_RESPONSE', '远端导出快照格式不正确')
+    return { goods: response.value.goods.map(goodsFromDto) }
   }
 
   private async fetchPage(

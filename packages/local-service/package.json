@@ -49,7 +49,8 @@
   "dependencies": {
     "@ims/contracts": "workspace:*",
     "@lostelk/nearest-color": "1.0.4",
-    "exceljs": "4.4.0"
+    "exceljs": "4.4.0",
+    "@ims/excel-import": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

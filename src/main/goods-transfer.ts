@@ -222,7 +222,9 @@ export function registerGoodsTransferHandlers(options: GoodsTransferHandlerOptio
 
   protectedHandle(TRANSFER_CHANNELS.prepareExport, (event, request: ExportRequest) => result(async () => {
     const before = activeNonNull()
-    const goods = await manager.list()
+    const goods = before.active === 'remote' && typeof manager.prepareExportSnapshot === 'function'
+      ? (await manager.prepareExportSnapshot(request)).goods
+      : await manager.list()
     const after = activeNonNull()
     if (after.generation !== before.generation || after.active !== before.active) {
       throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新生成导出预览')
@@ -271,7 +273,7 @@ export function registerGoodsTransferHandlers(options: GoodsTransferHandlerOptio
     if (after.generation !== state.generation || after.active !== state.active) {
       throw new DataSourceError('STALE_DATA_SOURCE', '数据源已切换，请重新生成导入预览')
     }
-    const token = parsed.preview.issues.length === 0
+    const token = parsed.previewHandle && parsed.preview.issues.length === 0
       ? remember(event.sender.id, after.generation, after.active, { kind: 'import', previewHandle: parsed.previewHandle })
       : null
     return { ...parsed.preview, fileName: basename(filePath), token }

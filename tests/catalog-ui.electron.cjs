@@ -1000,6 +1000,43 @@ async function main() {
     await waitFor(() => !!document.querySelector('.confirm-dialog'), 'delete confirmation dialog')
     assert.match(await evaluate(() => document.querySelector('.confirm-dialog #confirm-dialog-message').textContent), /10 件货品/)
     assert.match(await evaluate(() => document.querySelector('.confirm-dialog #confirm-dialog-message').textContent), /全部颜色/)
+    const confirmLayout = await evaluate(() => {
+      const body = document.querySelector('.confirm-dialog .confirm-body')
+      const message = body.querySelector('p')
+      const bodyBox = body.getBoundingClientRect()
+      const messageBox = message.getBoundingClientRect()
+      const style = getComputedStyle(body)
+      return {
+        display: style.display,
+        alignItems: style.alignItems,
+        topGap: messageBox.top - bodyBox.top,
+        bottomGap: bodyBox.bottom - messageBox.bottom
+      }
+    })
+    assert.equal(confirmLayout.display, 'flex', JSON.stringify(confirmLayout))
+    assert.equal(confirmLayout.alignItems, 'center', JSON.stringify(confirmLayout))
+    assert.ok(Math.abs(confirmLayout.topGap - confirmLayout.bottomGap) <= 1, JSON.stringify(confirmLayout))
+    const dangerIcon = await evaluate(() => {
+      const icon = document.querySelector('.confirm-dialog .dialog-header .stat-icon')
+      const probe = document.createElement('span')
+      probe.style.color = 'var(--danger)'
+      probe.style.backgroundColor = 'var(--danger-bg)'
+      document.body.append(probe)
+      const expected = getComputedStyle(probe)
+      const style = getComputedStyle(icon)
+      const result = {
+        className: icon.className,
+        color: style.color,
+        background: style.backgroundColor,
+        expectedColor: expected.color,
+        expectedBackground: expected.backgroundColor
+      }
+      probe.remove()
+      return result
+    })
+    assert.match(dangerIcon.className, /\bdanger\b/, JSON.stringify(dangerIcon))
+    assert.equal(dangerIcon.color, dangerIcon.expectedColor, JSON.stringify(dangerIcon))
+    assert.equal(dangerIcon.background, dangerIcon.expectedBackground, JSON.stringify(dangerIcon))
     await click('取消')
     assert.equal(await evaluate(() => document.querySelector('.confirm-dialog') === null), true)
     assert.equal(await selectedCount(), 10)
@@ -1230,6 +1267,42 @@ async function main() {
     await evaluate(() => document.querySelector('[aria-label="关闭弹窗"]').click())
     window.setContentSize(1000, 700)
     await delay(80)
+  })
+
+  await check('empty-color validation keeps the goods dialog grid layout intact', async () => {
+    await click('新增货品')
+    await waitFor(() => !!document.querySelector('.goods-dialog[open]'), 'goods form open for empty color validation')
+    await setInput('input[placeholder="例如：BG-2026-001"]', 'NO-COLOR-LAYOUT')
+    await click('保存货品')
+    await waitFor(() => document.querySelector('.dialog-footer .form-error')?.textContent.includes('请至少添加一种颜色'), 'missing-color validation error in footer')
+
+    const layout = await evaluate(() => {
+      const rect = (selector) => {
+        const { top, left, right, width } = document.querySelector(selector).getBoundingClientRect()
+        return { top, left, right, width }
+      }
+      const body = document.querySelector('.goods-dialog .dialog-body')
+      const dialog = document.querySelector('.goods-dialog')
+      return {
+        directBodyErrors: body.querySelectorAll(':scope > .form-error').length,
+        image: rect('.goods-dialog .form-image'),
+        fields: rect('.goods-dialog .form-fields'),
+        footerError: rect('.goods-dialog .dialog-footer .form-error'),
+        dialog: rect('.goods-dialog'),
+        bodyOverflow: body.scrollWidth - body.clientWidth,
+        dialogOverflow: dialog.scrollWidth - dialog.clientWidth
+      }
+    })
+    assert.equal(layout.directBodyErrors, 0, JSON.stringify(layout))
+    assert.ok(Math.abs(layout.image.top - layout.fields.top) <= 2, JSON.stringify(layout))
+    assert.ok(layout.image.width >= 150 && layout.fields.width >= 400, JSON.stringify(layout))
+    assert.ok(layout.image.right + 10 <= layout.fields.left, JSON.stringify(layout))
+    assert.ok(layout.footerError.width >= 160 && layout.footerError.right <= layout.fields.right, JSON.stringify(layout))
+    assert.ok(layout.dialog.width <= 870 && layout.bodyOverflow <= 1 && layout.dialogOverflow <= 1, JSON.stringify(layout))
+    assert.equal((await handlers.get('goods:list')(authenticatedEvent)).some((goods) => goods.articleNumber === 'NO-COLOR-LAYOUT'), false)
+
+    await evaluate(() => document.querySelector('.goods-dialog [aria-label="关闭弹窗"]').click())
+    await waitFor(() => !document.querySelector('.goods-dialog[open]'), 'goods form closed after empty color validation')
   })
 
   await check('carton size suggestions use all valid database values while manual entry and validation remain available', async () => {

@@ -115,6 +115,9 @@ async function main() {
           const st = await cdp.evaluate('window.dataSourceApi.getState()')
           assert.equal(st.active, 'local')
           assert.equal(st.availableSources.local, true)
+          assert.equal(st.availableSources.remote, true, 'standard production entry injects remote backend by default')
+          assert.equal(st.capabilities.undo, true)
+          assert.equal(st.capabilities.importExcel, true)
           await new Promise((r) => setTimeout(r, 800))
           assert.equal(localUtilityChildren(app.child.pid).length, 1, 'standard production entry spawns supervised local utility child')
 

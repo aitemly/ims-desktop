@@ -7,9 +7,13 @@ import { UpdateService } from './update/service'
 import { registerUpdateHandlers } from './update/ipc'
 import { handleGoodsImageProtocol, type GoodsImageProtocolOptions } from './image-protocol'
 import { createRemoteSessionGoodsBackend } from '@ims/adapter/remote'
+import { createRemoteImportTransfer } from '@ims/adapter/remote-import'
+import { importTemplateWorkbook } from '@ims/excel-import'
+import { createImportImageInspector } from './local-import-inspector'
+import type { ImportImageInspector } from '@ims/contracts'
 import type { DataSource } from '@ims/contracts'
 import { registerGoodsHandlers } from './goods'
-import { DataSourceManager } from '@ims/adapter/router'
+import { DataSourceManager, type GoodsImportTransfer } from '@ims/adapter/router'
 import { createWindowPrecheckBroker, registerDataSourceHandlers } from './data-source/ipc'
 import { DataSourceError } from '@ims/adapter/errors'
 import type { GoodsDataAccess } from '@ims/contracts'
@@ -27,6 +31,8 @@ export interface DesktopOptions {
   readonly remoteGoodsBackend?: GoodsDataAccess
   /** 内部构建/验证开关：自动创建按会话绑定的 Remote Adapter 后端（生产默认 false） */
   readonly enableRemoteDataBackend?: boolean
+  readonly remoteImportTransfer?: GoodsImportTransfer
+  readonly importImageInspectorFactory?: () => ImportImageInspector
   /** 未持久化选择时的显式初始策略（可传 null 表示显式无选择启动） */
   readonly defaultSource?: DataSource | null
   /** 测试或外部替换 electron-updater 实例 */
@@ -88,6 +94,16 @@ export async function composeDesktop(options: DesktopOptions, localRpc: LocalBac
   const remoteBackend: GoodsDataAccess | undefined = options.remoteGoodsBackend
     ?? (options.enableRemoteDataBackend ? createRemoteSessionGoodsBackend({ remoteService }) : undefined)
   const enableRemoteService = remoteBackend !== undefined
+  const remoteImportTransfer = options.remoteImportTransfer ?? (options.enableRemoteDataBackend && remoteBackend
+    ? createRemoteImportTransfer({
+        remoteService,
+        inspectorFactory: options.importImageInspectorFactory ?? createImportImageInspector
+      })
+    : undefined)
+  const transfer: Partial<Record<'local' | 'remote', GoodsImportTransfer>> = {
+    ...(localRpc ? { local: localRpc.transfer } : {}),
+    ...(remoteImportTransfer && remoteBackend ? { remote: remoteImportTransfer } : {})
+  }
 
   let migrationService: MigrationCoordinator | undefined
   const defaultSource = 'defaultSource' in options
@@ -100,7 +116,7 @@ export async function composeDesktop(options: DesktopOptions, localRpc: LocalBac
       ...(remoteBackend ? { remote: remoteBackend } : {})
     },
     defaultSource,
-    ...(localRpc ? { transfer: { local: localRpc.transfer } } : {}),
+    transfer,
     persistence: appStorage.dataSourcePersistence,
     precheck: (request) => precheckBroker.collect(request.target),
     switchBlocker: async () => {
@@ -181,7 +197,7 @@ export async function composeDesktop(options: DesktopOptions, localRpc: LocalBac
       contentType: response.headers.get('content-type') ?? 'image/png'
     }
   }
-  registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: loadExportImage, importTemplate: localRpc ? localRpc.importTemplate : undefined })
+  registerGoodsTransferHandlers({ manager: dataSourceManager, loadImage: loadExportImage, importTemplate: () => importTemplateWorkbook() })
 
   void remoteService.start()
 

@@ -23,7 +23,7 @@ let serverProcess
 let serverUrl
 let vite
 let remoteService
-let RemoteConnectionService, RemoteSessionStore, createRemoteSessionGoodsBackend
+let RemoteConnectionService, RemoteSessionStore, createRemoteSessionGoodsBackend, createRemoteImportTransfer
 let sessions
 let manager
 let localAccess
@@ -115,6 +115,7 @@ async function setupEnvironment() {
   ;({ RemoteConnectionService } = await vite.ssrLoadModule('/src/main/remote/service.ts'))
   ;({ RemoteSessionStore } = await vite.ssrLoadModule('/src/main/remote/session-store.ts'))
   ;({ createRemoteSessionGoodsBackend } = await vite.ssrLoadModule('/packages/adapter/src/remote.ts'))
+  ;({ createRemoteImportTransfer } = await vite.ssrLoadModule('/packages/adapter/src/remote-import.ts'))
   const goodsModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
   localAccess = goodsModule.createLocalGoodsDataAccess()
   localModule = await vite.ssrLoadModule('/tests/helpers/in-process-local.ts')
@@ -146,6 +147,7 @@ async function setupEnvironment() {
       local: localAccess,
       remote: createRemoteSessionGoodsBackend({ remoteService })
     },
+    transfer: { remote: createRemoteImportTransfer({ remoteService }) },
     defaultSource: 'local',
     persistence: { loadActive: () => 'local', saveActive: () => {} },
     precheck: async () => ({ ok: true }),
@@ -212,12 +214,13 @@ test('real ims-service session adapter: encrypted session file, dual-source isol
   assert.equal(remoteRows[0].name, '远端真实服务内容')
   assert.equal(remoteRows[0].articleNumber, localRows[0].articleNumber)
   assert.notEqual(remoteRows[0].id, undefined)
-  assert.equal(manager.getState().capabilities.undo, false)
-  assert.equal(manager.getState().capabilities.importExcel, false)
-  await assert.rejects(() => manager.undo(), { code: 'UNDO_UNAVAILABLE' })
-  assert.equal(manager.supportsImport(), false)
-  await assert.rejects(() => manager.previewImport(new Uint8Array([1])), { code: 'REMOTE_IMPORT_UNAVAILABLE' })
-  await assert.rejects(() => manager.confirmImport('x'), { code: 'REMOTE_IMPORT_UNAVAILABLE' })
+  assert.equal(manager.getState().capabilities.undo, true)
+  assert.equal(manager.getState().capabilities.importExcel, true)
+  const emptyUndo = await manager.undo()
+  assert.equal(emptyUndo.ok, false)
+  assert.equal(manager.supportsImport(), true)
+  await assert.rejects(() => manager.previewImport(new Uint8Array([1])), (error) => error.code !== 'REMOTE_IMPORT_UNAVAILABLE')
+  await assert.rejects(() => manager.confirmImport('00000000-0000-4000-8000-000000000001'), (error) => error.code === 'PREVIEW_EXPIRED')
 
   // 更新远端真实服务并通过远端列表确认持久化
   const target = remoteRows[0]

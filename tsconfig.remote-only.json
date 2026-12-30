@@ -28,6 +28,7 @@
     "src/renderer/src/**/*.ts",
     "src/renderer/src/**/*.tsx",
     "packages/contracts/src/**/*.ts",
+    "packages/excel-import/src/**/*.ts",
     "apps/ui/src/**/*.ts",
     "apps/ui/src/**/*.tsx"
   ],
