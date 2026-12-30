@@ -43,7 +43,7 @@ export function ConfirmDialog({ title, message, confirmLabel = '确认', cancelL
       }}
     >
       <div className="dialog-header">
-        <span className="stat-icon green"><Icon name="alert" /></span>
+        <span className={`stat-icon ${danger ? 'danger' : 'green'}`}><Icon name="alert" /></span>
         <div>
           <h2 id="confirm-dialog-title">{title}</h2>
         </div>

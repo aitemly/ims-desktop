@@ -473,6 +473,11 @@ button, input, select, a {
   color: var(--accent);
 }
 
+.stat-icon.danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
 .stat-icon.purple {
   background: #f2eefb;
   color: #9274bd;

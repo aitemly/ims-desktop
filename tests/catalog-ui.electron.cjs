@@ -1016,6 +1016,27 @@ async function main() {
     assert.equal(confirmLayout.display, 'flex', JSON.stringify(confirmLayout))
     assert.equal(confirmLayout.alignItems, 'center', JSON.stringify(confirmLayout))
     assert.ok(Math.abs(confirmLayout.topGap - confirmLayout.bottomGap) <= 1, JSON.stringify(confirmLayout))
+    const dangerIcon = await evaluate(() => {
+      const icon = document.querySelector('.confirm-dialog .dialog-header .stat-icon')
+      const probe = document.createElement('span')
+      probe.style.color = 'var(--danger)'
+      probe.style.backgroundColor = 'var(--danger-bg)'
+      document.body.append(probe)
+      const expected = getComputedStyle(probe)
+      const style = getComputedStyle(icon)
+      const result = {
+        className: icon.className,
+        color: style.color,
+        background: style.backgroundColor,
+        expectedColor: expected.color,
+        expectedBackground: expected.backgroundColor
+      }
+      probe.remove()
+      return result
+    })
+    assert.match(dangerIcon.className, /\bdanger\b/, JSON.stringify(dangerIcon))
+    assert.equal(dangerIcon.color, dangerIcon.expectedColor, JSON.stringify(dangerIcon))
+    assert.equal(dangerIcon.background, dangerIcon.expectedBackground, JSON.stringify(dangerIcon))
     await click('取消')
     assert.equal(await evaluate(() => document.querySelector('.confirm-dialog') === null), true)
     assert.equal(await selectedCount(), 10)
