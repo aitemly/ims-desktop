@@ -99,6 +99,7 @@ test('auto-release-tag workflow runs on merged PRs into main, compares versions 
   const dispatchStep = job.steps.find((s) => String(s.uses || '').startsWith('actions/github-script@'))
   assert.ok(JSON.stringify(dispatchStep).includes("workflow_id: 'build-release.yml'"))
   assert.ok(JSON.stringify(dispatchStep).includes('ref: tag'))
+  assert.ok(JSON.stringify(dispatchStep).includes('github.rest.actions.createWorkflowDispatch('))
 })
 
 test('auto-release-tag version comparison script behaves across unchanged, bumped and prerelease versions', () => {
