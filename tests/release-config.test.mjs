@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { loadConfigFromFile } from 'electron-vite'
 import YAML from 'yaml'
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -26,6 +27,7 @@ test('package.json keeps version as sole version source, original root commands 
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/)
   assert.equal(pkg.main, './out/main/index.js')
   assert.equal(pkg.packageManager, 'pnpm@12.14.0')
+  assert.ok(statSync(path.join(rootDir, 'pnpm-lock.yaml')).isFile())
   for (const key of ['dev', 'build', 'start', 'dist:mac', 'dist:win', 'dist:linux', 'test', 'test:ui', 'typecheck']) {
     assert.equal(typeof pkg.scripts[key], 'string', `original script ${key} preserved`)
   }
@@ -58,10 +60,20 @@ test('build-release workflow keeps publish=never for verification builds, tag-on
   assert.ok(iso.jobs['boundary-and-typecheck'] && iso.jobs['pure-remote-physical-exclusion'], 'variant isolation CI jobs defined')
 })
 
-test('electron.vite.config main variants select documented entry files and lockfile exists', () => {
-  const fsExists = (rel) => {
-    try { readFileSync(path.join(rootDir, rel)); return true } catch { return false }
+test('electron.vite.config selects the main and local service entries for each build mode', async () => {
+  const child = 'src/main/local-process/child-entry.ts'
+  const inputsByMode = {
+    production: { index: 'src/main/index.ts', 'local-service-child': child },
+    'dual-source': { index: 'src/main/entries/dual-source-main.ts', 'local-service-child': child },
+    'remote-only': { index: 'src/main/entries/remote-only-main.ts' },
+    'no-source': { index: 'src/main/entries/no-source-main.ts' }
   }
-  assert.ok(fsExists('pnpm-lock.yaml'))
-  assert.ok(fsExists('out/main/index.js'))
+  for (const [mode, expected] of Object.entries(inputsByMode)) {
+    const { config } = await loadConfigFromFile({ command: 'build', mode }, undefined, rootDir)
+    const inputs = config.main.build.rollupOptions.input
+    assert.deepEqual(inputs, expected, mode)
+    for (const entry of Object.values(inputs)) {
+      assert.ok(statSync(path.join(rootDir, entry)).isFile(), entry)
+    }
+  }
 })
