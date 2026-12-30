@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { AppSettings } from '../../shared/settings'
+import type { AppSettings } from '@ims/contracts'
 
 export type FieldKind = 'boolean' | 'integer' | 'string' | 'enum' | 'string-array'
 

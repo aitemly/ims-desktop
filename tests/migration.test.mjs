@@ -4,7 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
+import { createTestLocalMigrationPort } from './helpers/test-migration-port.mjs'
 
 let vite
 let computeManifestSha256
@@ -18,17 +19,17 @@ let tempRoot
 
 before(async () => {
   tempRoot = await mkdtemp(join(tmpdir(), 'ims-migration-test-'))
-  vite = await createServer({
+  vite = await createTestViteServer({
     root: new URL('..', import.meta.url).pathname,
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
     appType: 'custom'
   })
-  ;({ computeManifestSha256, decimalText, sha256Hex } = await vite.ssrLoadModule('/src/main/migration/manifest.ts'))
-  ;({ buildLocalMigrationSnapshotSync } = await vite.ssrLoadModule('/src/main/migration/snapshot.ts'))
+  ;({ computeManifestSha256, decimalText, sha256Hex } = await import('@ims/local-service/migration/manifest'))
+  ;({ buildLocalMigrationSnapshotSync } = await import('@ims/local-service/migration/snapshot'))
   ;({ MigrationService } = await vite.ssrLoadModule('/src/main/migration/service.ts'))
-  ;({ DataSourceManager } = await vite.ssrLoadModule('/src/main/data-source/manager.ts'))
+  ;({ DataSourceManager } = await vite.ssrLoadModule('/packages/adapter/src/router.ts'))
 })
 
 after(async () => {
@@ -243,14 +244,19 @@ function createFakeServer(options = {}) {
 
 function createServiceDeps(server, dir, sharedMeta, overrides = {}) {
   const images = imageMap()
-  return {
-    getGoodsSnapshot: () => localGoods(),
+  const meta = createMetadataStore(sharedMeta)
+  const localPort = createTestLocalMigrationPort({
+    goods: () => localGoods(),
     readImageSync: (url) => images.get(url) ?? null,
-    getActiveSource: () => 'local',
-    getSourceInstanceId: () => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
-    getRemoteClient: async () => ({ request: (opts) => server.request(opts) }),
     stagingRootDir: join(dir, 'staging'),
-    metadataStore: createMetadataStore(sharedMeta),
+    sourceInstanceId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+    pointerStore: meta
+  })
+  return {
+    local: localPort,
+    getActiveSource: () => 'local',
+    getRemoteClient: async () => ({ request: (opts) => server.request(opts) }),
+    getTargetKey: () => 'https://migration-test.local',
     sleep: async () => {},
     ...overrides
   }
@@ -315,7 +321,7 @@ test('happy path migrates through staging, verifies catalog, and cleans local te
   const server = createFakeServer()
   const meta = {}
   const service = new MigrationService(createServiceDeps(server, dir, meta))
-  assert.equal(service.switchBlockReason(), null)
+  assert.equal(await service.switchBlockReason(), null)
 
   const pre = await service.precheck()
   assert.equal(pre.ok, true)
@@ -332,7 +338,7 @@ test('happy path migrates through staging, verifies catalog, and cleans local te
   assert.equal(server.createCalls, 1)
   assert.equal(server.commitCalls, 1)
   assert.equal(meta.value, null, 'finished migration clears persisted batch pointer')
-  assert.equal(service.switchBlockReason(), null)
+  assert.equal(await service.switchBlockReason(), null)
   assert.equal(readdirSync(join(dir, 'staging')).length, 0, 'snapshot staging subdirectory removed on completion')
 })
 
@@ -366,22 +372,21 @@ test('idempotent retries, restart resume from staging, and switch blocker integr
   const service1 = new MigrationService(createServiceDeps(server, dir, sharedMeta))
   const first = await service1.start()
   assert.equal(first.ok, false)
-  assert.equal(service1.getState().phase, 'failed')
-  assert.equal(service1.getState().canResume, true)
+  assert.equal((await service1.getState()).phase, 'failed')
+  assert.equal((await service1.getState()).canResume, true)
   assert.ok(sharedMeta.value, 'unfinished pointer persisted in metadata')
 
   // 2) 模拟应用重启：新建实例共享同一 SQLite 指针与暂存目录
   server.failChunkAttempts.clear()
   const service2 = new MigrationService(createServiceDeps(server, dir, sharedMeta))
-  assert.ok(service2.getState().batchId)
-  assert.equal(service2.getState().canResume, true)
-  assert.equal(service2.switchBlockReason() !== null, true)
+  assert.ok((await service2.getState()).batchId)
+  assert.equal((await service2.getState()).canResume, true)
+  assert.equal(await service2.switchBlockReason() !== null, true)
 
   // 接入真实 DataSourceManager 验证切换屏障被迁移阻塞
   const fakeGoods = { list: () => [] }
   const manager = await DataSourceManager.create({
-    local: fakeGoods,
-    remote: fakeGoods,
+    backends: { local: fakeGoods, remote: fakeGoods },
     persistence: { loadActive: () => 'local', saveActive: () => {} },
     switchBlocker: () => service2.switchBlockReason()
   })
@@ -393,7 +398,7 @@ test('idempotent retries, restart resume from staging, and switch blocker integr
   assert.equal(resumed.value.phase, 'completed')
   assert.equal(server.createCalls, 1)
   assert.equal(server.commitCalls, 1)
-  assert.equal(service2.switchBlockReason(), null)
+  assert.equal(await service2.switchBlockReason(), null)
   await manager.switchSource('remote')
   assert.equal(manager.getState().active, 'remote')
 })
@@ -426,12 +431,12 @@ test('commit OUTCOME_UNKNOWN never blind-retries and reconciles via batch query'
   const resultB = await serviceB.start()
   assert.equal(resultB.ok, false)
   assert.equal(resultB.code, 'OUTCOME_UNKNOWN')
-  assert.equal(serviceB.getState().phase, 'failed')
+  assert.equal((await serviceB.getState()).phase, 'failed')
   assert.equal(serverB.batches.size, 1)
 
   const reconciled = await serviceB.reconcile()
   assert.equal(reconciled.ok, true)
-  assert.equal(serviceB.getState().phase, 'idle')
+  assert.equal((await serviceB.getState()).phase, 'idle')
   const resumed = await serviceB.start()
   assert.equal(resumed.ok, true)
   assert.equal(resumed.value.phase, 'completed')
@@ -446,7 +451,7 @@ test('cancel cleans local staging and unlocks switching; lost staging refuses fa
   const sharedMeta = {}
   const service = new MigrationService(createServiceDeps(server, dir, sharedMeta))
   await service.start()
-  assert.equal(service.switchBlockReason() !== null, true)
+  assert.equal(await service.switchBlockReason() !== null, true)
 
   const cancelled = await service.cancel()
   assert.equal(cancelled.ok, true)
@@ -465,10 +470,26 @@ test('cancel cleans local staging and unlocks switching; lost staging refuses fa
 
   server.failChunkAttempts.clear()
   const restarted = new MigrationService(createServiceDeps(server, dir, sharedMeta2))
-  assert.equal(restarted.getState().canResume, false)
+  assert.equal((await restarted.getState()).canResume, false)
   const lostResult = await restarted.start()
   assert.equal(lostResult.ok, false)
   assert.equal(lostResult.code, 'MIGRATION_STAGING_LOST')
   assert.equal(server.batches.size, 0, 'remote orphan batch cancelled instead of fake resume')
-  assert.equal(restarted.switchBlockReason(), null)
+  assert.equal(await restarted.switchBlockReason(), null)
+})
+
+test('switch waits for one async pointer read and fails closed on storage errors', async () => {
+  let reads = 0
+  let rejectRead
+  const pending = new Promise((_, reject) => { rejectRead = reject })
+  const service = new MigrationService({
+    local: { loadMigrationPointer() { reads += 1; return pending } },
+    getTargetKey: () => 'https://migration-test.local'
+  })
+  const reason = service.switchBlockReason()
+  const ready = service.getState()
+  assert.equal(reads, 1)
+  rejectRead(new Error('unavailable'))
+  await assert.rejects(ready, /unavailable/)
+  assert.match(await reason, /无法读取/)
 })

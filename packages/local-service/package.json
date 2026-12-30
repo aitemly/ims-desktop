@@ -1,0 +1,58 @@
+{
+  "name": "@ims/local-service",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./cli": {
+      "types": "./src/cli.ts",
+      "default": "./src/cli.ts"
+    },
+    "./goods": {
+      "types": "./src/goods.ts",
+      "default": "./src/goods.ts"
+    },
+    "./import-plan": {
+      "types": "./src/import-plan.ts",
+      "default": "./src/import-plan.ts"
+    },
+    "./migration/*": {
+      "types": "./src/migration/*.ts",
+      "default": "./src/migration/*.ts"
+    },
+    "./import-excel": {
+      "types": "./src/import-excel.ts",
+      "default": "./src/import-excel.ts"
+    },
+    "./rpc-protocol": {
+      "types": "./src/rpc-protocol.ts",
+      "default": "./src/rpc-protocol.ts"
+    },
+    "./rpc-server": {
+      "types": "./src/rpc-server.ts",
+      "default": "./src/rpc-server.ts"
+    }
+  },
+  "bin": {
+    "ims-local-service": "./dist/cli.js"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "node --test test/*.test.mjs",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@ims/contracts": "workspace:*",
+    "@lostelk/nearest-color": "1.0.4",
+    "exceljs": "4.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,5 +1,4 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { getDatabase } from '../database'
 import { RemoteConfigurationError } from './errors'
 import { normalizeRemoteServiceUrl } from './url'
 
@@ -101,6 +100,6 @@ export class RemoteConnectionConfigStore {
   }
 }
 
-export function createRemoteConnectionConfigStore(): RemoteConnectionConfigStore {
-  return new RemoteConnectionConfigStore(getDatabase())
+export function createRemoteConnectionConfigStore(database: DatabaseSync): RemoteConnectionConfigStore {
+  return new RemoteConnectionConfigStore(database)
 }

@@ -1,9 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { ipcMain, type WebContents } from 'electron'
-import type { ApiResult } from '../../shared/api'
-import { SETTINGS_CHANNELS, type AppSettings, type SettingsMutation } from '../../shared/settings'
-import { getActiveAuthService, type AuthService } from '../auth'
-import { getDatabase } from '../database'
+import type { ApiResult } from '@ims/contracts'
+import { SETTINGS_CHANNELS } from '../ipc/channels'
+import { type AppSettings, type SettingsMutation } from '@ims/contracts'
+import type { AuthService } from '../auth'
 import { readSettings, writeSettings } from './store'
 
 /**
@@ -55,17 +55,7 @@ export class SettingsService {
   }
 }
 
-let activeService: SettingsService | null = null
-
-export function getActiveSettingsService(): SettingsService {
-  if (!activeService) throw new Error('Settings service is not initialized')
-  return activeService
-}
-
-export function registerSettingsHandlers(
-  service: SettingsService = new SettingsService(getDatabase(), getActiveAuthService())
-): void {
-  activeService = service
+export function registerSettingsHandlers(service: SettingsService): void {
   ipcMain.handle(SETTINGS_CHANNELS.get, (event) => service.get(event.sender))
   ipcMain.handle(SETTINGS_CHANNELS.update, (event, patch: unknown) => service.update(event.sender, patch))
 }

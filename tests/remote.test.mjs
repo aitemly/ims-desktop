@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 
 let server
 let normalizeRemoteServiceUrl
@@ -19,7 +19,7 @@ let AuthService
 let registerAuthHandlers
 let registerRemoteHandlers
 let REMOTE_SESSION_FILE_NAME
-let runMigrations
+let initializeAppSchema
 let writeSettings
 
 const NOW = Date.parse('2026-12-24T00:00:00Z')
@@ -31,7 +31,7 @@ before(async () => {
     handlers: new Map(),
     windows: []
   }
-  server = await createServer({
+  server = await createTestViteServer({
     root: resolve(fileURLToPath(new URL('..', import.meta.url))),
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
@@ -68,7 +68,7 @@ before(async () => {
   ;({ RemoteConnectionService } = await server.ssrLoadModule('/src/main/remote/service.ts'))
   ;({ AuthService, registerAuthHandlers } = await server.ssrLoadModule('/src/main/auth.ts'))
   ;({ registerRemoteHandlers } = await server.ssrLoadModule('/src/main/remote/ipc.ts'))
-  ;({ runMigrations } = await server.ssrLoadModule('/src/main/migrations/index.ts'))
+  ;({ initializeAppSchema } = await server.ssrLoadModule('/src/main/app-storage/schema.ts'))
   ;({ writeSettings } = await server.ssrLoadModule('/src/main/settings/store.ts'))
 })
 
@@ -181,7 +181,7 @@ test('service URLs are normalized and only secure or loopback origins are accept
 
 test('connection config is validated, persisted atomically and never accepts tokens', () => {
   const database = new DatabaseSync(':memory:')
-  assert.equal(runMigrations(database), 14)
+  initializeAppSchema(database)
   const store = new RemoteConnectionConfigStore(database)
   assert.deepEqual(store.load(), { serviceUrl: '', username: '' })
 
@@ -223,7 +223,7 @@ test('connection config is validated, persisted atomically and never accepts tok
 
 test('invalid stored connection values are ignored without exposing them', () => {
   const database = new DatabaseSync(':memory:')
-  runMigrations(database)
+  initializeAppSchema(database)
   const now = new Date().toISOString()
   database.prepare('INSERT INTO app_settings VALUES (?, ?, ?, ?)').run('remote', 'serviceUrl', '"http://ims.example"', now)
   database.prepare('INSERT INTO app_settings VALUES (?, ?, ?, ?)').run('remote', 'username', '"admin"', now)
@@ -641,7 +641,7 @@ async function waitForState(service, predicate) {
 
 function migratedDatabase() {
   const database = new DatabaseSync(':memory:')
-  assert.equal(runMigrations(database), 14)
+  initializeAppSchema(database)
   return database
 }
 

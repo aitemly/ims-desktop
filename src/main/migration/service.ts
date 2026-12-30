@@ -1,42 +1,28 @@
-import { randomUUID } from 'node:crypto'
-import { existsSync, rmSync } from 'node:fs'
-import { join, resolve, sep } from 'node:path'
-import type { DataSource } from '../../shared/data-source'
+import type { DataSource } from '@ims/contracts'
 import {
   MIGRATION_SOURCE_SCHEMA_VERSION,
   type MigrationPrecheckInfo,
   type MigrationResult,
   type MigrationResultSummary,
   type MigrationState
-} from '../../shared/migration'
-import type { RemoteRequestOptions, RemoteResponse } from '../remote/client'
-import {
-  buildLocalMigrationSnapshotSync,
-  readSnapshotManifestSync,
-  readSnapshotProgressSync,
-  readVerifiedStagedFile,
-  writeSnapshotProgressSync,
-  type SnapshotManifest
-} from './snapshot'
+} from '@ims/contracts'
+import type { RemoteRequester, RemoteResponse } from '@ims/adapter/http'
+import type { LocalMigrationStagingPort, SnapshotManifest } from '@ims/contracts'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_UPLOAD_ATTEMPTS = 3
 
-export interface MigrationHttpClient {
-  request<T>(options: RemoteRequestOptions): Promise<RemoteResponse<T>>
-}
-
+/**
+ * 迁移协调器只依赖受限本地迁移数据端口与远端请求器获取器：
+ * 不接收同步逐项回调、数据库句柄、窗口或任意文件路径，也不直接读写本地文件或执行 SQL。
+ */
 export interface MigrationServiceDependencies {
-  readonly getGoodsSnapshot: () => readonly import('../../shared/goods').Goods[]
-  readonly readImageSync: (imageUrl: string) => { bytes: Buffer; contentType: string } | null
-  readonly getActiveSource: () => DataSource
-  readonly getSourceInstanceId: () => string
-  readonly getRemoteClient: () => Promise<MigrationHttpClient | null>
-  readonly stagingRootDir: string
-  readonly metadataStore: {
-    load(): string | null
-    save(value: string | null): void
-  }
+  readonly local: LocalMigrationStagingPort
+  readonly getActiveSource: () => DataSource | null
+  readonly getRemoteClient: () => Promise<RemoteRequester | null>
+  /** 当前远端目标标识（如 serviceUrl），用于恢复时校验未完成任务所属目标 */
+  readonly isSwitching?: () => boolean
+  readonly getTargetKey: () => string | null
   readonly sleep?: (ms: number) => Promise<void>
   readonly now?: () => number
 }
@@ -46,6 +32,7 @@ interface LocalMigrationPointer {
   readonly snapshotId: string
   readonly sourceInstanceId: string
   batchId: string | null
+  readonly targetKey: string
 }
 
 interface RemoteMigrationBatch {
@@ -159,6 +146,8 @@ export class MigrationService {
   private pointer: LocalMigrationPointer | null
   private running = false
   private state: MigrationState
+  private initialStateReady?: Promise<void>
+  private operationPending = false
 
   constructor(
     deps: MigrationServiceDependencies,
@@ -168,45 +157,90 @@ export class MigrationService {
     this.onState = onState
     this.sleep = deps.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)))
     this.now = deps.now ?? Date.now
-    this.pointer = this.loadPointer()
-    const manifest = this.pointer ? this.loadManifest(this.pointer) : null
+    this.pointer = null
     this.state = {
       phase: 'idle',
-      batchId: this.pointer?.batchId ?? null,
-      expectedGoodsCount: manifest?.goodsCount ?? 0,
-      expectedColorCount: manifest?.colorCount ?? 0,
-      expectedImageCount: manifest?.imageCount ?? 0,
-      totalChunks: manifest?.chunks.length ?? 0,
+      batchId: null,
+      expectedGoodsCount: 0,
+      expectedColorCount: 0,
+      expectedImageCount: 0,
+      totalChunks: 0,
       uploadedChunks: 0,
       uploadedImages: 0,
       percent: 0,
       errorCode: null,
       errorMessage: null,
-      canResume: Boolean(this.pointer?.batchId && manifest && this.localFilesPresent(this.pointer, manifest)),
-      switchBlocked: this.computeSwitchBlocked(),
+      canResume: false,
+      switchBlocked: false,
       running: false,
       result: null,
       updatedAt: new Date(this.now()).toISOString()
     }
   }
 
-  getState(): MigrationState {
+  private async ready(): Promise<void> {
+    this.initialStateReady ??= this.loadInitialLocalState().catch((error) => {
+      this.initialStateReady = undefined
+      throw error
+    })
+    await this.initialStateReady
+  }
+
+  async getState(): Promise<MigrationState> {
+    await this.ready()
     return { ...this.state }
   }
 
-  /** 供 DataSourceManager.switchBlocker 同步调用：未结束批次或迁移运行期间禁止切换 */
-  switchBlockReason(): string | null {
-    if (this.running || (this.pointer !== null && this.pointer.batchId !== null && this.state.phase !== 'completed' && this.state.phase !== 'cancelled')) {
+  async switchBlockReason(): Promise<string | null> {
+    try {
+      await this.ready()
+    } catch {
+      return '无法读取本地迁移状态，暂时无法切换数据源'
+    }
+    if (this.operationPending) return '正在处理迁移，请稍后再切换数据源'
+    if (this.computeSwitchBlocked()) {
       return '首次迁移尚未完成或正在执行，请先完成或取消迁移后再切换数据源'
     }
     return null
   }
 
-  async precheck(): Promise<MigrationResult<MigrationPrecheckInfo>> {
+  private async execute<T>(run: (targetKey: string | null) => Promise<MigrationResult<T>>): Promise<MigrationResult<T>> {
+    if (this.operationPending || this.deps.isSwitching?.()) return fail('DATA_SOURCE_BUSY', '正在切换数据源或处理迁移')
+    this.operationPending = true
+    try {
+      await this.ready()
+      if (this.pointer && this.pointer.sourceInstanceId !== await this.deps.local.getSourceInstanceId()) {
+        return fail('MIGRATION_SOURCE_MISMATCH', '未完成任务的来源与当前本地库不一致，已保留本地暂存')
+      }
+      const key = this.deps.getTargetKey()
+      if (this.pointer && this.pointer.targetKey !== key) {
+        return fail('MIGRATION_TARGET_MISMATCH', '未完成任务的目标与当前连接不一致，请切回原目标服务')
+      }
+      return await run(key)
+    } catch (error) {
+      return fail(errorCodeOf(error), errorMessageOf(error))
+    } finally {
+      this.operationPending = false
+    }
+  }
+
+  private async remoteClient(targetKey: string | null): Promise<RemoteRequester | null> {
+    const client = await this.deps.getRemoteClient()
+    if (targetKey !== this.deps.getTargetKey()) {
+      throw new MigrationStepError('MIGRATION_TARGET_MISMATCH', '迁移目标已变更')
+    }
+    return client
+  }
+
+  precheck(): Promise<MigrationResult<MigrationPrecheckInfo>> {
+    return this.execute((key) => this.precheckInternal(key))
+  }
+
+  private async precheckInternal(targetKey: string | null): Promise<MigrationResult<MigrationPrecheckInfo>> {
     if (this.deps.getActiveSource() !== 'local') {
       return fail('MIGRATION_SOURCE_NOT_LOCAL', '当前活动数据源不是本地，请先切换到本地数据后再进行首次迁移')
     }
-    const client = await this.deps.getRemoteClient()
+    const client = await this.remoteClient(targetKey)
     if (!client) return fail('UNAUTHENTICATED', '远端尚未登录，请先登录远端服务后再检查迁移目标')
 
     try {
@@ -220,18 +254,13 @@ export class MigrationService {
       const remote = parseRemotePrecheck(response.value)
       if (!remote) return fail('INVALID_SERVER_RESPONSE', '远端迁移预检查响应格式不正确')
 
-      const localGoods = this.deps.getGoodsSnapshot()
-      const localImages = new Set<string>()
-      for (const item of localGoods) {
-        if (item.imageUrl) localImages.add(item.imageUrl)
-        for (const color of item.colors) if (color.imageUrl) localImages.add(color.imageUrl)
-      }
+      const stats = await this.deps.local.getMigrationStats()
       const localBatchId = this.pointer?.batchId ?? null
-      const manifest = this.pointer ? this.loadManifest(this.pointer) : null
+      const manifest = this.pointer ? await this.loadManifest(this.pointer) : null
       const localReady = Boolean(
         this.pointer &&
         manifest &&
-        this.localFilesPresent(this.pointer, manifest)
+        await this.deps.local.hasMigrationSnapshotFiles(manifest)
       )
       const resumable = Boolean(localBatchId && localBatchId === remote.activeBatchId && localReady)
 
@@ -247,9 +276,9 @@ export class MigrationService {
       return {
         ok: true,
         value: {
-          localGoodsCount: localGoods.length,
-          localColorCount: localGoods.reduce((sum, item) => sum + item.colors.length, 0),
-          localImageCount: localImages.size,
+          localGoodsCount: stats.goodsCount,
+          localColorCount: stats.colorCount,
+          localImageCount: stats.imageCount,
           targetEmpty: remote.targetEmpty,
           targetGoodsCount: remote.goodsCount,
           targetColorCount: remote.colorCount,
@@ -264,27 +293,32 @@ export class MigrationService {
     }
   }
 
-  async start(): Promise<MigrationResult<MigrationState>> {
-    if (this.running) return fail('DATA_SOURCE_BUSY', '迁移已在进行中，请勿重复启动')
+  start(): Promise<MigrationResult<MigrationState>> {
+    return this.execute((key) => this.startInternal(key))
+  }
+
+  private async startInternal(targetKey: string | null): Promise<MigrationResult<MigrationState>> {
     if (this.deps.getActiveSource() !== 'local') {
       return fail('MIGRATION_SOURCE_NOT_LOCAL', '请先切换到本地数据后再执行首次迁移')
     }
-    const client = await this.deps.getRemoteClient()
+    const client = await this.remoteClient(targetKey)
     if (!client) return fail('UNAUTHENTICATED', '远端尚未登录，请重新登录后再开始迁移')
 
+    if (!targetKey) return fail('REMOTE_NOT_CONFIGURED', '请先配置迁移目标')
     this.running = true
     this.publish({ errorCode: null, errorMessage: null })
     try {
-      return await this.runMigration(client)
+      return await this.runMigration(client, targetKey)
     } catch (error) {
       const code = errorCodeOf(error)
       const message = errorMessageOf(error)
       const recoverable = this.pointer !== null && this.pointer.batchId !== null
+      const usable = recoverable && await this.hasUsableStaging().catch(() => false)
       this.publish({
         phase: 'failed',
         errorCode: code,
         errorMessage: message,
-        canResume: recoverable && this.hasUsableStaging(),
+        canResume: usable,
         switchBlocked: this.computeSwitchBlocked()
       })
       return fail(code, message)
@@ -294,11 +328,14 @@ export class MigrationService {
     }
   }
 
-  async cancel(): Promise<MigrationResult<MigrationState>> {
-    if (this.running) return fail('DATA_SOURCE_BUSY', '迁移正在执行当前步骤，请等待步骤结束后再取消')
+  cancel(): Promise<MigrationResult<MigrationState>> {
+    return this.execute((key) => this.cancelInternal(key))
+  }
+
+  private async cancelInternal(targetKey: string | null): Promise<MigrationResult<MigrationState>> {
     const batchId = this.pointer?.batchId ?? null
     if (batchId) {
-      const client = await this.deps.getRemoteClient()
+      const client = await this.remoteClient(targetKey)
       if (!client) return fail('UNAUTHENTICATED', '远端未登录，暂时无法取消远端批次；请重新登录后重试')
       let response: RemoteResponse<unknown>
       try {
@@ -314,14 +351,14 @@ export class MigrationService {
         if (response.error.code === 'MIGRATION_STATE_CONFLICT') {
           const remote = await this.fetchBatchSafely(client, batchId)
           if (remote?.status === 'completed') {
-            await this.completeLocally(remote.result)
-            return { ok: true, value: this.getState() }
+            await this.completeLocally(client, remote.result)
+            return { ok: true, value: { ...this.state } }
           }
         }
         return fail(response.error.code, response.error.message)
       }
     }
-    this.clearLocalMigration()
+    await this.clearLocalMigration()
     this.publish({
       phase: 'cancelled',
       batchId: null,
@@ -338,13 +375,17 @@ export class MigrationService {
       result: null,
       switchBlocked: false
     })
-    return { ok: true, value: this.getState() }
+    return { ok: true, value: { ...this.state } }
   }
 
   /** 显式取消远端残留的未结束批次（用户在面板点击确认后调用，绝不自动调用） */
-  async abandonBatch(batchId: string): Promise<MigrationResult<MigrationState>> {
+  abandonBatch(batchId: string): Promise<MigrationResult<MigrationState>> {
+    return this.execute((key) => this.abandonBatchInternal(batchId, key))
+  }
+
+  private async abandonBatchInternal(batchId: string, targetKey: string | null): Promise<MigrationResult<MigrationState>> {
     if (!UUID_PATTERN.test(batchId)) return fail('INVALID_INPUT', '批次 ID 格式不正确')
-    const client = await this.deps.getRemoteClient()
+    const client = await this.remoteClient(targetKey)
     if (!client) return fail('UNAUTHENTICATED', '远端未登录，请先登录后再取消该批次')
     try {
       const response = await client.request<unknown>({
@@ -359,17 +400,21 @@ export class MigrationService {
         return fail(response.error.code, response.error.message)
       }
       if (this.pointer?.batchId === batchId) {
-        this.clearLocalMigration()
+        await this.clearLocalMigration()
         this.publish({ phase: 'idle', batchId: null, canResume: false, switchBlocked: false, errorCode: null, errorMessage: null })
       }
-      return { ok: true, value: this.getState() }
+      return { ok: true, value: { ...this.state } }
     } catch (error) {
       return fail(errorCodeOf(error), `取消结果未确认，请重试：${errorMessageOf(error)}`)
     }
   }
 
-  async reconcile(): Promise<MigrationResult<MigrationState>> {
-    const client = await this.deps.getRemoteClient()
+  reconcile(): Promise<MigrationResult<MigrationState>> {
+    return this.execute((key) => this.reconcileInternal(key))
+  }
+
+  private async reconcileInternal(targetKey: string | null): Promise<MigrationResult<MigrationState>> {
+    const client = await this.remoteClient(targetKey)
     if (!client) return fail('UNAUTHENTICATED', '远端未登录，请重新登录后查询批次状态')
 
     let targetId = this.pointer?.batchId ?? null
@@ -382,7 +427,7 @@ export class MigrationService {
     }
     if (!targetId) {
       this.publish({ phase: 'idle', errorCode: null, errorMessage: null })
-      return { ok: true, value: this.getState() }
+      return { ok: true, value: { ...this.state } }
     }
 
     let remote: RemoteMigrationBatch | null = null
@@ -392,32 +437,32 @@ export class MigrationService {
       return fail('CONNECTION_FAILED', '无法查询远端迁移批次，请检查网络后重试')
     }
     if (!remote) {
-      this.clearLocalMigration()
+      await this.clearLocalMigration()
       this.publish({ phase: 'idle', batchId: null, canResume: false, switchBlocked: false })
-      return { ok: true, value: this.getState() }
+      return { ok: true, value: { ...this.state } }
     }
 
     if (remote.status === 'completed') {
       try {
-        await this.completeLocally(remote.result)
-        return { ok: true, value: this.getState() }
+        await this.completeLocally(client, remote.result)
+        return { ok: true, value: { ...this.state } }
       } catch (error) {
         this.publish({ phase: 'failed', errorCode: 'MIGRATION_VERIFY_FAILED', errorMessage: errorMessageOf(error), batchId: remote.id })
         return fail('MIGRATION_VERIFY_FAILED', errorMessageOf(error))
       }
     }
     if (remote.status === 'cancelled' || remote.status === 'failed') {
-      this.clearLocalMigration()
+      await this.clearLocalMigration()
       this.publish({ phase: 'cancelled', batchId: null, canResume: false, switchBlocked: false })
-      return { ok: true, value: this.getState() }
+      return { ok: true, value: { ...this.state } }
     }
 
     if (this.pointer) {
       if (this.pointer.batchId === null) {
         this.pointer = { ...this.pointer, batchId: remote.id }
-        this.savePointer(this.pointer)
+        await this.savePointer(this.pointer)
       }
-      const usable = this.hasUsableStaging()
+      const usable = await this.hasUsableStaging()
       this.publish({
         phase: 'idle',
         batchId: remote.id,
@@ -428,25 +473,25 @@ export class MigrationService {
         canResume: usable,
         switchBlocked: this.computeSwitchBlocked()
       })
-      return { ok: true, value: this.getState() }
+      return { ok: true, value: { ...this.state } }
     }
-    return { ok: true, value: this.getState() }
+    return { ok: true, value: { ...this.state } }
   }
 
-  private async runMigration(client: MigrationHttpClient): Promise<MigrationResult<MigrationState>> {
+  private async runMigration(client: RemoteRequester, targetKey: string): Promise<MigrationResult<MigrationState>> {
     let pointer = this.pointer
     if (pointer?.batchId) {
       const remote = await this.fetchBatchSafely(client, pointer.batchId)
       if (remote === null) {
         // 远端已无该批次：清理失效本地指针后按全新快照流程重新检查
-        this.clearLocalMigration()
+        await this.clearLocalMigration()
         pointer = null
       } else if (remote.status === 'completed') {
-        await this.completeLocally(remote.result)
-        return { ok: true, value: this.getState() }
+        await this.completeLocally(client, remote.result)
+        return { ok: true, value: { ...this.state } }
       } else if (remote.status === 'uploading' || remote.status === 'ready') {
-        const manifest = this.loadManifest(pointer)
-        if (!manifest || !this.localFilesPresent(pointer, manifest)) {
+        const manifest = await this.loadManifest(pointer)
+        if (!manifest || !(await this.deps.local.hasMigrationSnapshotFiles(manifest))) {
           return await this.handleLostLocalStaging(client, pointer.batchId)
         }
         if (
@@ -465,7 +510,7 @@ export class MigrationService {
         const startChunk = Math.min(Math.max(0, remote.uploadedChunkCount), manifest.chunks.length)
         return await this.uploadAndCommit(client, manifest, startChunk, remote.uploadedImageCount)
       } else {
-        this.clearLocalMigration()
+        await this.clearLocalMigration()
         pointer = null
       }
     }
@@ -489,32 +534,28 @@ export class MigrationService {
       return fail('MIGRATION_ALREADY_ACTIVE', '远端已有未结束的迁移批次')
     }
 
-    this.clearLocalMigration()
-    const snapshotId = randomUUID()
-    const stagingDir = this.stagingDirFor(snapshotId)
-    const sourceInstanceId = this.pointer?.sourceInstanceId ?? this.deps.getSourceInstanceId()
+    await this.clearLocalMigration()
+    const localPort = this.deps.local
+    const sourceInstanceId = await localPort.getSourceInstanceId()
     this.publish({ phase: 'snapshot' })
 
     let manifest: SnapshotManifest
     try {
-      const snapshotGoods = this.deps.getGoodsSnapshot()
-      manifest = buildLocalMigrationSnapshotSync({
-        goods: snapshotGoods,
-        sourceInstanceId,
-        stagingDir,
-        snapshotId,
-        readImageSync: this.deps.readImageSync
-      }).manifest
+      // 一次异步在本地服务受控写入边界内完成一致数据捕获与图片暂存，只返回快照标识与清单
+      const captured = await localPort.captureMigrationSnapshot(sourceInstanceId)
+      manifest = captured.manifest
     } catch (error) {
-      this.removeStagingDirById(snapshotId)
       const message = errorMessageOf(error)
       this.publish({ phase: 'failed', errorCode: 'MIGRATION_SNAPSHOT_FAILED', errorMessage: message })
       return fail('MIGRATION_SNAPSHOT_FAILED', message)
     }
 
-    pointer = { version: 1, snapshotId, sourceInstanceId: manifest.sourceInstanceId, batchId: null }
+    pointer = {
+      version: 1, snapshotId: manifest.snapshotId, sourceInstanceId: manifest.sourceInstanceId, batchId: null,
+      targetKey
+    }
     this.pointer = pointer
-    this.savePointer(pointer)
+    await this.savePointer(pointer)
     this.publish({
       expectedGoodsCount: manifest.goodsCount,
       expectedColorCount: manifest.colorCount,
@@ -544,7 +585,7 @@ export class MigrationService {
         const value = response.value as { id?: unknown } | null
         if (typeof value?.id === 'string' && UUID_PATTERN.test(value.id)) createdId = value.id
       } else {
-        this.clearLocalMigration()
+        await this.clearLocalMigration()
         this.publish({ phase: 'failed', errorCode: response.error.code, errorMessage: response.error.message, batchId: null })
         return fail(response.error.code, response.error.message)
       }
@@ -572,13 +613,13 @@ export class MigrationService {
     }
     pointer = { ...pointer, batchId: createdId }
     this.pointer = pointer
-    this.savePointer(pointer)
+    await this.savePointer(pointer)
     this.publish({ batchId: createdId, switchBlocked: this.computeSwitchBlocked() })
     return await this.uploadAndCommit(client, manifest, 0, 0)
   }
 
   private async uploadAndCommit(
-    client: MigrationHttpClient,
+    client: RemoteRequester,
     manifest: SnapshotManifest,
     startChunkIndex: number,
     initialUploadedImages: number
@@ -586,12 +627,11 @@ export class MigrationService {
     const pointer = this.pointer
     if (!pointer?.batchId) throw new MigrationStepError('MIGRATION_STATE_CONFLICT', '迁移批次指针缺失')
     const batchId = pointer.batchId
-    const stagingDir = this.stagingDirFor(pointer.snapshotId)
     this.publish({ phase: 'uploading', totalChunks: manifest.chunks.length })
 
     for (const chunk of manifest.chunks) {
       if (chunk.chunkNumber < startChunkIndex) continue
-      const bytes = new Uint8Array(readVerifiedStagedFile(stagingDir, chunk.fileName, chunk.sha256, chunk.sizeBytes))
+      const bytes = await this.deps.local.readMigrationStagedFile({ snapshotId: pointer.snapshotId, fileName: chunk.fileName, sha256: chunk.sha256, sizeBytes: chunk.sizeBytes })
       await this.putWithRetries(() =>
         client.request<unknown>({
           method: 'PUT',
@@ -605,11 +645,11 @@ export class MigrationService {
       this.publish({ uploadedChunks: chunk.chunkNumber + 1 })
     }
 
-    const uploadedImageIds = readSnapshotProgressSync(stagingDir)
+    const uploadedImageIds = new Set(await this.deps.local.readMigrationProgress(pointer.snapshotId))
     this.publish({ uploadedImages: initialUploadedImages > uploadedImageIds.size ? initialUploadedImages : uploadedImageIds.size })
     for (const image of manifest.images) {
       if (uploadedImageIds.has(image.id)) continue
-      const bytes = new Uint8Array(readVerifiedStagedFile(stagingDir, image.fileName, image.sha256, image.sizeBytes))
+      const bytes = await this.deps.local.readMigrationStagedFile({ snapshotId: pointer.snapshotId, fileName: image.fileName, sha256: image.sha256, sizeBytes: image.sizeBytes })
       await this.putWithRetries(() =>
         client.request<unknown>({
           method: 'PUT',
@@ -621,7 +661,7 @@ export class MigrationService {
         })
       )
       uploadedImageIds.add(image.id)
-      writeSnapshotProgressSync(stagingDir, uploadedImageIds)
+      await this.deps.local.writeMigrationProgress({ snapshotId: pointer.snapshotId, uploadedImageIds: [...uploadedImageIds] })
       this.publish({ uploadedImages: uploadedImageIds.size })
     }
 
@@ -641,7 +681,7 @@ export class MigrationService {
     } catch (error) {
       if (isTransportFailure(errorCodeOf(error))) {
         const completed = await this.tryReconcileCompletedCommit(client, batchId)
-        if (completed) return { ok: true, value: this.getState() }
+        if (completed) return { ok: true, value: { ...this.state } }
       }
       throw error
     }
@@ -649,8 +689,8 @@ export class MigrationService {
     if (!response.ok) {
       throw new MigrationStepError(response.error.code, response.error.message)
     }
-    await this.completeLocally(response.value)
-    return { ok: true, value: this.getState() }
+    await this.completeLocally(client, response.value)
+    return { ok: true, value: { ...this.state } }
   }
 
   private async putWithRetries(work: () => Promise<RemoteResponse<unknown>>): Promise<RemoteResponse<unknown>> {
@@ -670,26 +710,22 @@ export class MigrationService {
     throw lastError instanceof Error ? lastError : new Error('远端上传失败')
   }
 
-  private async completeLocally(remoteResult: unknown): Promise<void> {
+  private async completeLocally(client: RemoteRequester, remoteResult: unknown): Promise<void> {
     const pointer = this.pointer
-    const manifest = pointer ? this.loadManifest(pointer) : null
-    const client = await this.deps.getRemoteClient()
-    if (client) {
-      // 核验远端目录实际总量与迁移结果一致（FR-08 提交后核验）
-      const page = await client.request<unknown>({
-        method: 'GET',
-        path: '/api/v1/goods',
-        query: { page: 1, pageSize: 1 },
-        timeoutMs: 20_000
-      })
-      if (!page.ok) throw new MigrationStepError(page.error.code, page.error.message)
-      const value = page.value as { overview?: { total?: unknown }; total?: unknown } | null
-      const remoteTotal = value?.overview?.total ?? value?.total
-      if (typeof remoteTotal !== 'number' || remoteTotal !== (manifest?.goodsCount ?? Number.NaN)) {
-        throw new MigrationStepError('MIGRATION_VERIFY_FAILED', '迁移完成后远端货品总数核验不一致，请点击「查询批次状态」复核')
-      }
+    const manifest = pointer ? await this.loadManifest(pointer) : null
+    // 核验远端目录实际总量与迁移结果一致（FR-08 提交后核验）
+    const page = await client.request<unknown>({
+      method: 'GET',
+      path: '/api/v1/goods',
+      query: { page: 1, pageSize: 1 },
+      timeoutMs: 20_000
+    })
+    if (!page.ok) throw new MigrationStepError(page.error.code, page.error.message)
+    const value = page.value as { overview?: { total?: unknown }; total?: unknown } | null
+    const remoteTotal = value?.overview?.total ?? value?.total
+    if (typeof remoteTotal !== 'number' || remoteTotal !== (manifest?.goodsCount ?? Number.NaN)) {
+      throw new MigrationStepError('MIGRATION_VERIFY_FAILED', '迁移完成后远端货品总数核验不一致，请点击「查询批次状态」复核')
     }
-    let summary: MigrationResultSummary
     const resultRecord = remoteResult && typeof remoteResult === 'object' ? (remoteResult as Record<string, unknown>) : {}
     const goodsCount = nonNegativeInt(resultRecord.goodsCount) ?? manifest?.goodsCount ?? 0
     const colorCount = nonNegativeInt(resultRecord.colorCount) ?? manifest?.colorCount ?? 0
@@ -697,12 +733,12 @@ export class MigrationService {
     if (manifest && (goodsCount !== manifest.goodsCount || colorCount !== manifest.colorCount)) {
       throw new MigrationStepError('MIGRATION_VERIFY_FAILED', '迁移结果数量与本地快照不一致')
     }
-    summary = { goodsCount, colorCount, imageCount }
+    const summary: MigrationResultSummary = { goodsCount, colorCount, imageCount }
 
     const expectedTotals = manifest
       ? { expectedGoodsCount: manifest.goodsCount, expectedColorCount: manifest.colorCount, expectedImageCount: manifest.imageCount, totalChunks: manifest.chunks.length }
       : {}
-    this.clearLocalMigration()
+    await this.clearLocalMigration()
     this.publish({
       phase: 'completed',
       batchId: null,
@@ -718,21 +754,21 @@ export class MigrationService {
     })
   }
 
-  private async tryReconcileCompletedCommit(client: MigrationHttpClient, batchId: string): Promise<boolean> {
+  private async tryReconcileCompletedCommit(client: RemoteRequester, batchId: string): Promise<boolean> {
     const remote = await this.fetchBatchSafely(client, batchId).catch(() => null)
     if (remote?.status !== 'completed') return false
     try {
-      await this.completeLocally(remote.result)
+      await this.completeLocally(client, remote.result)
       return true
     } catch {
       return false
     }
   }
 
-  private async handleLostLocalStaging(client: MigrationHttpClient, batchId: string): Promise<MigrationResult<MigrationState>> {
+  private async handleLostLocalStaging(client: RemoteRequester, batchId: string): Promise<MigrationResult<MigrationState>> {
     try {
       await client.request<unknown>({ method: 'DELETE', path: `/api/v1/migrations/${batchId}`, timeoutMs: 20_000 })
-      this.clearLocalMigration()
+      await this.clearLocalMigration()
       this.publish({
         phase: 'failed',
         errorCode: 'MIGRATION_STAGING_LOST',
@@ -754,7 +790,7 @@ export class MigrationService {
   }
 
   private async recoverCreatedBatchId(
-    client: MigrationHttpClient,
+    client: RemoteRequester,
     expected: { sourceInstanceId: string; goodsCount: number; colorCount: number; imageCount: number }
   ): Promise<string | null> {
     try {
@@ -777,7 +813,7 @@ export class MigrationService {
     return null
   }
 
-  private async remotePrecheck(client: MigrationHttpClient): Promise<RemotePrecheckData> {
+  private async remotePrecheck(client: RemoteRequester): Promise<RemotePrecheckData> {
     const response = await client.request<unknown>({
       method: 'POST',
       path: '/api/v1/migrations/precheck',
@@ -790,7 +826,7 @@ export class MigrationService {
     return parsed
   }
 
-  private async fetchBatchSafely(client: MigrationHttpClient, batchId: string): Promise<RemoteMigrationBatch | null> {
+  private async fetchBatchSafely(client: RemoteRequester, batchId: string): Promise<RemoteMigrationBatch | null> {
     const response = await client.request<unknown>({
       method: 'GET',
       path: `/api/v1/migrations/${batchId}`,
@@ -809,73 +845,62 @@ export class MigrationService {
     return this.pointer !== null && this.pointer.batchId !== null || this.running
   }
 
-  private hasUsableStaging(): boolean {
+  private async hasUsableStaging(): Promise<boolean> {
     if (!this.pointer) return false
-    const manifest = this.loadManifest(this.pointer)
-    return Boolean(manifest && this.localFilesPresent(this.pointer, manifest))
+    const manifest = await this.loadManifest(this.pointer)
+    return Boolean(manifest && (await this.deps.local.hasMigrationSnapshotFiles(manifest)))
   }
 
-  private localFilesPresent(pointer: LocalMigrationPointer, manifest: SnapshotManifest): boolean {
-    const stagingDir = this.stagingDirFor(pointer.snapshotId)
-    return (
-      manifest.chunks.every((chunk) => existsSync(join(stagingDir, chunk.fileName))) &&
-      manifest.images.every((image) => existsSync(join(stagingDir, image.fileName)))
-    )
-  }
-
-  private stagingDirFor(snapshotId: string): string {
-    if (!UUID_PATTERN.test(snapshotId)) throw new Error('快照标识无效')
-    return join(this.deps.stagingRootDir, snapshotId)
-  }
-
-  private loadManifest(pointer: LocalMigrationPointer): SnapshotManifest | null {
-    try {
-      const manifest = readSnapshotManifestSync(this.stagingDirFor(pointer.snapshotId))
-      if (!manifest || manifest.sourceInstanceId !== pointer.sourceInstanceId) return null
-      return manifest
-    } catch {
-      return null
+  private async loadManifest(pointer: LocalMigrationPointer): Promise<SnapshotManifest | null> {
+    const manifest = await this.deps.local.loadMigrationManifest(pointer.snapshotId)
+    if (manifest && manifest.sourceInstanceId !== pointer.sourceInstanceId) {
+      throw new MigrationStepError('MIGRATION_SOURCE_MISMATCH', '本地暂存来源不一致')
     }
+    return manifest
   }
 
-  private clearLocalMigration(): void {
+  private async clearLocalMigration(): Promise<void> {
     const pointer = this.pointer
+    await this.deps.local.saveMigrationPointer(null)
     this.pointer = null
-    this.deps.metadataStore.save(null)
-    if (pointer) this.removeStagingDirById(pointer.snapshotId)
+    if (pointer) await this.deps.local.discardMigrationSnapshot(pointer.snapshotId)
   }
 
-  private removeStagingDirById(snapshotId: string): void {
-    if (!UUID_PATTERN.test(snapshotId)) return
-    const root = resolve(this.deps.stagingRootDir)
-    const target = resolve(root, snapshotId)
-    if (target !== join(root, snapshotId) || !target.startsWith(`${root}${sep}`)) return
-    try {
-      if (existsSync(target)) rmSync(target, { recursive: true, force: true })
-    } catch {
-      // 临时目录清理失败不影响本地业务数据；启动或下次迁移再清理
+  private parsePointerText(raw: string | null): LocalMigrationPointer | null {
+    if (raw === null) return null
+    const pointer = JSON.parse(raw) as LocalMigrationPointer
+    if (pointer?.version !== 1 || !UUID_PATTERN.test(pointer.snapshotId) ||
+        typeof pointer.sourceInstanceId !== 'string' || typeof pointer.targetKey !== 'string' || !pointer.targetKey ||
+        (pointer.batchId !== null && !UUID_PATTERN.test(pointer.batchId))) {
+      throw new MigrationStepError('MIGRATION_STATE_CONFLICT', '本地迁移记录无效')
+    }
+    return pointer
+  }
+
+  private applyInitialLocal(pointer: LocalMigrationPointer | null, manifest: SnapshotManifest | null, filesOk: boolean): void {
+    this.pointer = pointer
+    this.state = {
+      ...this.state,
+      batchId: pointer?.batchId ?? null,
+      expectedGoodsCount: manifest?.goodsCount ?? 0,
+      expectedColorCount: manifest?.colorCount ?? 0,
+      expectedImageCount: manifest?.imageCount ?? 0,
+      totalChunks: manifest?.chunks.length ?? 0,
+      canResume: Boolean(pointer?.batchId && manifest && filesOk),
+      switchBlocked: this.computeSwitchBlocked()
     }
   }
 
-  private loadPointer(): LocalMigrationPointer | null {
-    try {
-      const raw = this.deps.metadataStore.load()
-      if (!raw) return null
-      const parsed = JSON.parse(raw) as LocalMigrationPointer
-      if (parsed?.version !== 1 || !UUID_PATTERN.test(parsed.snapshotId) || typeof parsed.sourceInstanceId !== 'string') return null
-      return {
-        version: 1,
-        snapshotId: parsed.snapshotId,
-        sourceInstanceId: parsed.sourceInstanceId,
-        batchId: typeof parsed.batchId === 'string' && UUID_PATTERN.test(parsed.batchId) ? parsed.batchId : null
-      }
-    } catch {
-      return null
-    }
+  private async loadInitialLocalState(): Promise<void> {
+    const pointer = this.parsePointerText(await this.deps.local.loadMigrationPointer())
+    const manifest = pointer ? await this.loadManifest(pointer) : null
+    const filesOk = pointer && manifest ? await this.deps.local.hasMigrationSnapshotFiles(manifest) : false
+    this.applyInitialLocal(pointer, manifest, filesOk)
+    this.publish({ batchId: this.state.batchId, canResume: this.state.canResume })
   }
 
-  private savePointer(pointer: LocalMigrationPointer): void {
-    this.deps.metadataStore.save(JSON.stringify(pointer))
+  private async savePointer(pointer: LocalMigrationPointer): Promise<void> {
+    await this.deps.local.saveMigrationPointer(JSON.stringify(pointer))
   }
 
   private publish(patch: Partial<MigrationState>): void {
@@ -889,7 +914,7 @@ export class MigrationService {
     }
     if (this.onState) {
       try {
-        this.onState(this.getState())
+        this.onState({ ...this.state })
       } catch {
         // 窗口广播失败不中断迁移主流程
       }

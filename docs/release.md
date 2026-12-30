@@ -12,12 +12,12 @@
 
 ## GitHub Actions 自动打包与发布（`.github/workflows/build-release.yml`）
 
-构建平台矩阵：macOS ARM64（`dmg` + `zip`）、macOS x64（`dmg` + `zip`）、Windows x64（`nsis`）。所有构建前先在 `ubuntu-24.04` 上执行 `pnpm run typecheck` 和 `pnpm test` 质量门禁。所有运行环境均为 Node `24.19.0`、pnpm `12.14.0`（由 `packageManager` 字段声明）。
+构建平台矩阵：macOS ARM64（`dmg` + `zip`）、macOS x64（`dmg` + `zip`）、Windows x64（`nsis`）。所有构建前先在 `ubuntu-24.04` 上执行 `pnpm run typecheck`、`pnpm run test:boundaries`（依赖方向与四入口静态依赖图边界）和 `pnpm test` 质量门禁。标准发布包使用 `pnpm run build` 编译标准桌面入口（含本地 Utility Process 子进程入口），四变体独立编译与物理排除本地包冷安装检查另由 `.github/workflows/variant-isolation.yml` 门禁执行。所有运行环境均为 Node `24.19.0`、pnpm `12.14.0`（由 `packageManager` 字段声明）。
 
 1. **PR（合并请求）→ 测试包**
    - 触发时机：PR 创建、更新（新提交推送）、重新打开，以及在 Actions 页面手动触发（`workflow_dispatch`）。
    - 版本号：`<package.json version>-pr.<PR号>.<run_number>`（合法 SemVer 预发布版本，例如 `0.10.0-pr.12.34`；手动触发为 `-dev.<run_number>`）。同一 PR 再次推送会自动取消上一次未完成的测试包构建。
-   - 产出：每个平台的安装包作为 GitHub Actions Artifact 上传（保留 **7 天**），workflow 自动在 PR 下创建或更新一条评论，列出各平台产物下载链接和构建记录。
+   - 产出：每个平台的安装包作为 GitHub Actions Artifact 上传（保留 **7 天**），构建时固定 `--publish never`，**不发布到 GitHub Releases，也不进入正式自动更新源**；`release/*.yml` 仅随 Artifact 供下载核对。workflow 自动在 PR 下创建或更新一条评论，列出各平台产物下载链接和构建记录。
 
 2. **Release（正式版）→ 正式包**
    - 触发时机：推送符合 `v*` 的 Git 标签。正式版标签严格为 `vX.Y.Z`（如 `v0.10.1`），且 CI 会强制校验标签版本与 `package.json` 的 `version` 完全一致，不一致直接失败。
@@ -41,7 +41,7 @@
 
 ## 自动更新（electron-updater + GitHub Releases）
 
-客户端集成 `electron-updater`（GitHub provider：`aitemly/ims-desktop`），`electron-builder.yml` 中配置了 `publish`，打包时会自动生成 `app-update.yml`、`latest-mac.yml` / `latest.yml` 及 `.blockmap`。
+客户端集成 `electron-updater`（GitHub provider：`aitemly/ims-desktop`），`electron-builder.yml` 中配置了 `publish`，打包时会自动生成 `app-update.yml`、`latest-mac.yml` / `latest.yml` 及 `.blockmap`。`version` 唯一来源为 `package.json`（`appId = com.ims.local`、`artifactName` 模板不变）；本地架构调整不改变版本号规则与更新源配置。
 
 ### 客户端行为
 

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import { registerSharedContract } from './helpers/remote-goods-contract.mjs'
 
 let server
@@ -20,7 +20,7 @@ const context = (generation = 0) => ({ source: 'remote', generation, undoContext
 before(async () => {
   testDirectory = await mkdtemp(join(tmpdir(), 'ims-remote-goods-'))
   globalThis.__imsRemoteGoodsTest = { directory: testDirectory }
-  server = await createServer({
+  server = await createTestViteServer({
     root: new URL('..', import.meta.url).pathname,
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
@@ -45,10 +45,10 @@ before(async () => {
     }]
   })
   ;({ RemoteHttpClient } = await server.ssrLoadModule('/src/main/remote/client.ts'))
-  ;({ RemoteGoodsDataAccess, RemoteGoodsError } = await server.ssrLoadModule('/src/main/data-access/remote-goods.ts'))
-  databaseModule = await server.ssrLoadModule('/src/main/database.ts')
+  ;({ RemoteGoodsDataAccess, RemoteGoodsError } = await server.ssrLoadModule('/packages/adapter/src/remote-goods.ts'))
+  databaseModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   databaseModule.initializeDatabase()
-  ;({ createLocalGoodsDataAccess } = await server.ssrLoadModule('/src/main/goods.ts'))
+  ;({ createLocalGoodsDataAccess } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts'))
 })
 
 after(async () => {
@@ -391,6 +391,10 @@ function localInput(articleNumber, overrides = {}) {
 registerSharedContract('LocalGoodsDataAccess', async () => {
   resetLocal()
   return createLocalGoodsDataAccess()
+}, {
+  source: 'local',
+  supportsUndo: true,
+  listImageFiles: () => readdir(join(testDirectory, 'goods-images')).catch(() => [])
 })
 
 function createRemoteHarness(server = new FakeRemoteServer()) {

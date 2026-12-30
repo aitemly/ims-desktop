@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import { mergeChannelManifests } from '../scripts/merge-update-manifests.mjs'
 
 let createInitialUpdateState
@@ -13,7 +13,7 @@ let UpdateService
 let server
 
 test.before(async () => {
-  server = await createServer({
+  server = await createTestViteServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
@@ -122,7 +122,7 @@ test('service never auto-downloads and completes the manual check → download �
 
   // 未检查更新前不能直接下载或安装
   assert.equal((await service.download()).ok, false)
-  assert.equal(service.install().ok, false)
+  assert.equal((await service.install()).ok, false)
 
   updater.checkResult = { version: '0.11.0', releaseNotes: '新增自动升级' }
   const checked = await service.check()
@@ -148,11 +148,11 @@ test('service never auto-downloads and completes the manual check → download �
   await service.openReleasePage()
   assert.deepEqual(externalUrls, ['https://github.com/aitemly/ims-desktop/releases/tag/v0.11.0'])
 
-  assert.equal(service.install().ok, true)
+  assert.equal((await service.install()).ok, true)
   assert.equal(getBeforeInstallCalls(), 1)
   assert.deepEqual(updater.calls.quitAndInstall, [[false, true]])
   // 重复点击不再触发安装
-  assert.equal(service.install().ok, false)
+  assert.equal((await service.install()).ok, false)
   service.dispose()
 })
 
@@ -264,4 +264,30 @@ sha512: ccc
     () => mergeChannelManifests([arm, arm.replace('sha512: aaa', 'sha512: zzz')]),
     /sha512 不一致/
   )
+})
+
+test('failed installation restores the local service once and allows retry', async () => {
+  let recoveries = 0
+  const { service, updater } = makeService({ service: {
+    onInstallFailure: async () => { recoveries += 1 }
+  } })
+  updater.checkResult = { version: '0.11.0' }
+  await service.check()
+  await service.download()
+  updater.emit('update-downloaded', { version: '0.11.0' })
+  const install = updater.quitAndInstall.bind(updater)
+  updater.quitAndInstall = () => {
+    const error = new Error('installation failed')
+    updater.emit('error', error)
+    throw error
+  }
+  assert.equal((await service.install()).ok, false)
+  assert.equal(recoveries, 1)
+  updater.quitAndInstall = install
+  assert.equal((await service.install()).ok, true)
+  updater.emit('error', new Error('installer exited'))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(recoveries, 2)
+  assert.equal((await service.install()).ok, true)
+  service.dispose()
 })

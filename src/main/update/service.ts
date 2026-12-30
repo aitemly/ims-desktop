@@ -1,5 +1,5 @@
-import type { ApiResult } from '../../shared/api'
-import { UPDATE_RELEASES_PAGE_URL, type UpdateProgress, type UpdateState } from '../../shared/update'
+import type { ApiResult } from '@ims/contracts'
+import { UPDATE_RELEASES_PAGE_URL, type UpdateProgress, type UpdateState } from '@ims/contracts'
 import {
   createInitialUpdateState,
   describeUpdateError,
@@ -37,7 +37,8 @@ export interface UpdateServiceOptions {
   isPackaged: boolean
   getAutoCheck: () => boolean
   openExternal: (url: string) => Promise<unknown>
-  beforeInstall?: () => void
+  beforeInstall?: () => void | Promise<void>
+  onInstallFailure?: () => Promise<void>
   /** 仅允许 loopback 地址；用于本地端到端验证 */
   feedUrlOverride?: string | null
   autoCheckDelayMs?: number
@@ -73,6 +74,7 @@ export class UpdateService {
   private intervalId: unknown = null
   private started = false
   private installing = false
+  private recovery?: Promise<void>
   private autoCheckingInFlight: Promise<unknown> | null = null
   private downloadInFlight: Promise<unknown> | null = null
 
@@ -177,17 +179,21 @@ export class UpdateService {
     }
   }
 
-  install(): ApiResult<null> {
+  async install(): Promise<ApiResult<null>> {
     if (this.state.status !== 'downloaded' || this.installing) {
       return this.failure('请等待更新包下载完成后再重启安装。')
     }
     this.installing = true
     try {
-      this.options.beforeInstall?.()
-      this.options.updater.quitAndInstall(false, true)
+      await this.options.beforeInstall?.()
+      if (!this.recovery) this.options.updater.quitAndInstall(false, true)
+      if (this.recovery) {
+        await this.recovery
+        return this.failure('更新安装失败，请重试。')
+      }
       return { ok: true, value: null }
     } catch (error) {
-      this.installing = false
+      await this.recoverAfterInstallFailure()
       return this.failure(describeUpdateError(error))
     }
   }
@@ -300,7 +306,23 @@ export class UpdateService {
     this.applyEvent({ type: 'update-downloaded' })
   }
 
+  private recoverAfterInstallFailure(): Promise<void> {
+    this.recovery ??= Promise.resolve()
+      .then(() => this.options.onInstallFailure?.())
+      .catch((error) => { this.options.onError?.('安装失败后无法恢复本地服务', error) })
+      .finally(() => {
+        this.installing = false
+        this.recovery = undefined
+      })
+    return this.recovery
+  }
+
   private readonly handleUpdaterError = (error: unknown): void => {
+    if (this.installing) {
+      void this.recoverAfterInstallFailure()
+      this.options.onError?.(describeUpdateError(error), error)
+      return
+    }
     const message = describeUpdateError(error)
     const action: 'check' | 'download' = this.state.status === 'downloading' || this.downloadInFlight
       ? 'download'

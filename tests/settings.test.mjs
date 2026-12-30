@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { after, before, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 
 let server
-let runMigrations
+let initializeAppSchema
 let readSettings
 let writeSettings
 let AuthService
@@ -39,7 +39,7 @@ class FakeSender extends EventEmitter {
 
 before(async () => {
   globalThis.__imsSettingsTest = { handlers, windows }
-  server = await createServer({
+  server = await createTestViteServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
@@ -64,13 +64,13 @@ before(async () => {
       }
     }]
   })
-  ;({ runMigrations } = await server.ssrLoadModule('/src/main/migrations/index.ts'))
+  ;({ initializeAppSchema } = await server.ssrLoadModule('/src/main/app-storage/schema.ts'))
   ;({ readSettings, writeSettings } = await server.ssrLoadModule('/src/main/settings/store.ts'))
   ;({ AuthService, registerAuthHandlers } = await server.ssrLoadModule('/src/main/auth.ts'))
   ;({ protectedHandle } = await server.ssrLoadModule('/src/main/auth-guard.ts'))
   ;({ SettingsService, registerSettingsHandlers } = await server.ssrLoadModule('/src/main/settings/index.ts'))
-  ;({ AUTH_CHANNELS } = await server.ssrLoadModule('/src/shared/auth.ts'))
-  ;({ SETTINGS_CHANNELS } = await server.ssrLoadModule('/src/shared/settings.ts'))
+  ;({ AUTH_CHANNELS } = await server.ssrLoadModule('/src/main/ipc/channels.ts'))
+  ;({ SETTINGS_CHANNELS } = await server.ssrLoadModule('/src/main/ipc/channels.ts'))
   ;({ verifyPassword } = await server.ssrLoadModule('/src/main/password.ts'))
 })
 
@@ -81,7 +81,7 @@ after(async () => {
 
 /** 每个用例独立的库与服务实例；窗口列表换成可控的假实现 */
 function setup(database = new DatabaseSync(':memory:')) {
-  assert.equal(runMigrations(database), 14)
+  initializeAppSchema(database)
   const auth = new AuthService(database)
   registerAuthHandlers(auth)
   const settings = new SettingsService(database, auth)
@@ -102,35 +102,11 @@ function setup(database = new DatabaseSync(':memory:')) {
   }
 }
 
-/** 复刻 v12 的库状态：迁移 1–12 已应用，auth_user 中是 never-personalized 的种子行 */
-async function v12Fixture({ personalized }) {
-  const database = new DatabaseSync(':memory:')
-  database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-  const files = [
-    '001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods',
-    '005-rename-colors', '006-add-color-images', '007-add-color-hex-source', '008-add-color-name-source',
-    '009-round-measurements', '010-add-carton-sizes', '011-goods-packaging', '012-create-auth-user'
-  ]
-  for (const [index, file] of files.entries()) {
-    const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
-    up(database)
-    database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
-  }
-  database.exec(`
-    INSERT INTO goods (id, name, article_number, created_at, updated_at)
-    VALUES (7, '升级前货品', 'BEFORE-UPGRADE', '2026-10-01T00:00:00.000Z', '2026-10-02T00:00:00.000Z');
-  `)
-  if (personalized) {
-    database.prepare('UPDATE auth_user SET must_change_password = 0, updated_at = ? WHERE id = 1').run('2026-10-03T00:00:00.000Z')
-  }
-  return database
-}
-
 function sentOn(sender, channel) {
   return sender.sent.filter((event) => event.channel === channel).map((event) => event.payload)
 }
 
-test('a fresh database migrates to v14 with no settings rows and no credentials', (t) => {
+test('a fresh database starts with no settings rows and no credentials', (t) => {
   const env = setup()
   try {
     const settings = readSettings(env.database)
@@ -147,61 +123,6 @@ test('a fresh database migrates to v14 with no settings rows and no credentials'
       ok: true,
       value: { auth: { loginEnabled: false, username: null, credentialConfigured: false }, update: { autoCheck: true } }
     })
-  } finally {
-    env.database.close()
-  }
-})
-
-test('upgrading a personalized v12 account keeps the credential and enables login', async () => {
-  const database = await v12Fixture({ personalized: true })
-  try {
-    const original = { ...database.prepare('SELECT * FROM auth_user').get() }
-    assert.equal(runMigrations(database), 14)
-    const row = database.prepare('SELECT * FROM auth_user').get()
-    assert.equal(row.username, original.username)
-    assert.equal(row.password_hash, original.password_hash)
-    assert.equal(row.password_version, original.password_version)
-    assert.equal(Object.hasOwn(row, 'must_change_password'), false)
-    assert.deepEqual(readSettings(database).auth, {
-      loginEnabled: true,
-      username: original.username,
-      credentialConfigured: true
-    })
-    assert.equal(database.prepare('SELECT article_number AS name FROM goods WHERE id = 7').get().name, 'BEFORE-UPGRADE')
-  } finally {
-    database.close()
-  }
-})
-
-test('upgrading an untouched v12 seed discards it and stays passwordless', async () => {
-  const database = await v12Fixture({ personalized: false })
-  try {
-    assert.equal(runMigrations(database), 14)
-    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM auth_user').get().count, 0)
-    assert.deepEqual(readSettings(database).auth, {
-      loginEnabled: false,
-      username: null,
-      credentialConfigured: false
-    })
-    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM app_settings').get().count, 0)
-  } finally {
-    database.close()
-  }
-})
-
-test('reopening the database or re-running migrations keeps settings and credentials', async () => {
-  const env = setup()
-  try {
-    const sender = new FakeSender(2)
-    env.track(sender)
-    assert.equal((await env.call(AUTH_CHANNELS.setCredentials, sender, {
-      username: 'alan', password: 'long-enough-password', confirmPassword: 'long-enough-password', enableLogin: true
-    })).ok, true)
-    const before = { settings: readSettings(env.database), row: { ...env.database.prepare('SELECT * FROM auth_user').get() } }
-    assert.equal(runMigrations(env.database), 14)
-    assert.equal(runMigrations(env.database), 14)
-    assert.deepEqual(readSettings(env.database), before.settings)
-    assert.deepEqual({ ...env.database.prepare('SELECT * FROM auth_user').get() }, before.row)
   } finally {
     env.database.close()
   }
@@ -689,7 +610,7 @@ test('disabling login clears every session and reopens business channels', async
     assert.deepEqual(sentOn(other, AUTH_CHANNELS.stateChanged).at(-1), {
       loginEnabled: true, username: 'alan', signedIn: false
     })
-    assert.deepEqual(guarded(sender), ['visible'])
+    assert.deepEqual(await guarded(sender), ['visible'])
     assert.equal(sideEffects, 1)
 
     other.sent.length = 0
@@ -702,7 +623,7 @@ test('disabling login clears every session and reopens business channels', async
     assert.deepEqual(sentOn(other, AUTH_CHANNELS.stateChanged).at(-1), { loginEnabled: false })
     assert.equal(sentOn(other, SETTINGS_CHANNELS.changed).length, 1)
     // 关闭后业务通道对任何窗口放行
-    assert.deepEqual(guarded(other), ['visible'])
+    assert.deepEqual(await guarded(other), ['visible'])
     assert.equal(sideEffects, 2)
   } finally {
     env.database.close()

@@ -1,18 +1,38 @@
-// 生成 100 条随机货品（每条 3-10 个颜色，含主图），写入应用真实数据库：
-//   macOS: ~/Library/Application Support/IMS Local/ims-local.db
-//   Windows: %APPDATA%/IMS Local/ims-local.db
-// 用法：node scripts/seed-goods.mjs
-// 复用应用自身的校验、入库与图片保存逻辑（通过 vite SSR 加载 src/main 模块，electron 模块打桩）。
-import { createServer } from 'vite'
+// 纯 Node 独立种子脚本（不依赖 Electron、Vite 或桌面安装目录）。
+// 生成 N 条带图片与多颜色的确定性测试货品，直接写入 @ims/local-service 独立 Node 服务（无 Electron、无 Vite SSR、无打桩）。
+// 默认写入新的系统临时目录（不触碰桌面安装用户目录）；如需指定目录请显式传 --data-dir <path>。
+// 用法：
+//   node scripts/seed-goods.mjs --count 100 --data-dir /tmp/my-ims-data
+//   node scripts/seed-goods.mjs   # 自动创建临时数据目录并打印路径
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir, homedir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { deflateSync } from 'node:zlib'
-import { mkdirSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { createLocalService } from '@ims/local-service'
 
-const USER_DATA = process.platform === 'win32'
-  ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'IMS Local')
-  : join(homedir(), 'Library', 'Application Support', 'IMS Local')
-const GOODS_COUNT = 100
+const args = process.argv.slice(2)
+let dataDirArg
+let count = 100
+let useAppData = false
+for (let i = 0; i < args.length; i += 1) {
+  const arg = args[i]
+  if (arg === '--data-dir') dataDirArg = resolve(args[++i])
+  else if (arg === '--count') count = Number(args[++i])
+  else if (arg === '--use-default-app-data') useAppData = true
+  else if (arg === '--help' || arg === '-h') {
+    console.log('用法：node scripts/seed-goods.mjs [--count N] [--data-dir <目录> | --use-default-app-data]')
+    process.exit(0)
+  } else {
+    throw new Error(`未知参数：${arg}`)
+  }
+}
+if (!Number.isSafeInteger(count) || count < 1 || count > 5000) throw new Error('count 须为 1–5000 的整数')
+
+const USER_DATA = dataDirArg ?? (useAppData
+  ? (process.platform === 'win32'
+      ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'IMS Desktop')
+      : join(homedir(), 'Library', 'Application Support', 'IMS Desktop'))
+  : await mkdtemp(join(tmpdir(), 'ims-seed-data-')))
 
 // ---------- 可复现随机数 ----------
 function mulberry32(seed) {
@@ -160,50 +180,19 @@ function buildGoodsInput(index) {
   }
 }
 
-// ---------- 加载应用模块并写入 ----------
-const handlers = new Map()
-const server = await createServer({
-  configFile: false,
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-  optimizeDeps: { noDiscovery: true, include: [] },
-  appType: 'custom',
-  ssr: { noExternal: ['electron'] },
-  plugins: [{
-    name: 'seed-electron-bridge',
-    enforce: 'pre',
-    resolveId(id) { return id === 'electron' ? '\0seed-electron' : null },
-    load(id) {
-      if (id !== '\0seed-electron') return null
-      return `
-        export const app = { getPath: () => ${JSON.stringify(USER_DATA)} };
-        export const ipcMain = { handle: (name, handler) => globalThis.__imsSeedHandlers.set(name, handler) };
-        export const net = { fetch: () => { throw new Error('net.fetch not used by seed') } };
-        export const protocol = { handle: () => {} };
-      `
-    }
-  }]
-})
-
-globalThis.__imsSeedHandlers = handlers
-
+const service = createLocalService({ dataDir: USER_DATA })
 try {
-  const databaseModule = await server.ssrLoadModule('/src/main/database.ts')
-  const info = databaseModule.initializeDatabase()
-  databaseModule.getDatabase().exec('PRAGMA busy_timeout = 10000')
-  console.log(`数据库：${info.filePath} (schema v${info.schemaVersion})`)
+  const info = service.initialize()
+  service.database.exec('PRAGMA busy_timeout = 10000')
+  console.log(`本地服务数据目录：${USER_DATA}（业务库 ${info.filePath}，schema v${info.schemaVersion}）`)
 
-  const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
-  const localGoods = goodsModule.createLocalGoodsDataAccess()
-  mkdirSync(join(USER_DATA, 'goods-images'), { recursive: true })
   const context = { source: 'local', generation: 0, undoContextId: 'seed-script' }
-  const create = (input) => localGoods.create(context, input)
-
   let created = 0
   let skipped = 0
   let colorTotal = 0
-  for (let i = 0; i < GOODS_COUNT; i++) {
+  for (let i = 0; i < count; i++) {
     const input = buildGoodsInput(i)
-    const result = await create(input)
+    const result = await service.goods.create(context, input)
     if (result.ok) {
       created++
       colorTotal += result.goods.colors.length
@@ -211,11 +200,9 @@ try {
       skipped++
       console.warn(`跳过 ${input.articleNumber}：${result.message}`)
     }
-    if ((i + 1) % 20 === 0) console.log(`进度 ${i + 1}/${GOODS_COUNT}`)
+    if ((i + 1) % 20 === 0 || i + 1 === count) console.log(`进度 ${i + 1}/${count}`)
   }
   console.log(`完成：新增 ${created} 条货品（共 ${colorTotal} 个颜色），跳过 ${skipped} 条`)
 } finally {
-  const databaseModule = await server.ssrLoadModule('/src/main/database.ts')
-  databaseModule.closeDatabase()
-  await server.close()
+  service.close()
 }

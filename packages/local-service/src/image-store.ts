@@ -1,0 +1,150 @@
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import {
+  goodsImageFileName,
+  goodsImageUrl,
+  isGoodsImageFileName,
+  type GoodsImageChange
+} from '@ims/contracts'
+
+export { goodsImageFileName, goodsImageUrl, isGoodsImageFileName }
+
+export const IMAGE_SCHEME = 'ims-image'
+
+const EXTENSION_MIMES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif'
+}
+
+export interface LocalImageStoreOptions {
+  readonly imagesDir: string
+  readonly trashDir?: string
+}
+
+/** 本地图片文件存储：纯 Node 文件系统实现，目录由实例注入，不依赖 Electron 或全局路径。 */
+export class LocalImageStore {
+  readonly directory: string
+  readonly trashDirectory: string
+
+  constructor(options: LocalImageStoreOptions) {
+    this.directory = options.imagesDir
+    this.trashDirectory = options.trashDir ?? join(dirname(options.imagesDir), 'goods-images-trash')
+    // 允许方法作为回调裸引用传递（例如 .map(imageStore.delete)）
+    this.save = this.save.bind(this)
+    this.delete = this.delete.bind(this)
+    this.trash = this.trash.bind(this)
+    this.restore = this.restore.bind(this)
+    this.read = this.read.bind(this)
+    this.readSync = this.readSync.bind(this)
+    this.unchanged = this.unchanged.bind(this)
+  }
+
+  ensureDirectory(): string {
+    mkdirSync(this.directory, { recursive: true })
+    return this.directory
+  }
+
+  url(fileName: string): string {
+    return goodsImageUrl(fileName)
+  }
+
+  fileNameFromUrl(url: string): string {
+    return goodsImageFileName(url)
+  }
+
+  isValidFileName(fileName: string): boolean {
+    return isGoodsImageFileName(fileName)
+  }
+
+  resolveFilePath(fileName: string): string | null {
+    if (!isGoodsImageFileName(fileName)) return null
+    const primary = join(this.directory, fileName)
+    return existsSync(primary) ? primary : null
+  }
+
+  readSync(fileName: string): { bytes: Buffer; contentType: string } | null {
+    const filePath = this.resolveFilePath(fileName)
+    if (!filePath) return null
+    const extension = fileName.split('.').pop() ?? 'png'
+    try {
+      return { bytes: readFileSync(filePath), contentType: EXTENSION_MIMES[extension] ?? 'image/png' }
+    } catch {
+      return null
+    }
+  }
+
+  async read(fileName: string): Promise<{ bytes: Buffer; contentType: string } | null> {
+    if (!isGoodsImageFileName(fileName)) return null
+    const extension = fileName.split('.').pop() ?? 'png'
+    try {
+      const bytes = await readFile(join(this.directory, fileName))
+      return { bytes, contentType: EXTENSION_MIMES[extension] ?? 'image/png' }
+    } catch (error) {
+      if (isMissing(error)) return null
+      throw error
+    }
+  }
+
+  unchanged(image: GoodsImageChange | undefined, url: string | null | undefined): boolean {
+    if (!image || image.kind === 'keep') return true
+    if (image.kind === 'remove') return !url
+    if (!url || !url.startsWith(`${IMAGE_SCHEME}://local/`)) return false
+    const file = goodsImageFileName(url)
+    return this.readSync(file)?.bytes.equals(image.data) ?? false
+  }
+
+  async save(extension: string, data: Uint8Array): Promise<string> {
+    const directory = this.ensureDirectory()
+    const fileName = `${randomUUID()}.${extension}`
+    try {
+      await writeFile(join(directory, fileName), data)
+    } catch (error) {
+      await this.delete(fileName)
+      throw error
+    }
+    return fileName
+  }
+
+  async delete(fileName: string): Promise<void> {
+    try {
+      await rm(join(this.directory, fileName), { force: true })
+    } catch (error) {
+      console.error(`Failed to delete goods image ${fileName}:`, error)
+    }
+  }
+
+  emptyTrash(): void {
+    rmSync(this.trashDirectory, { recursive: true, force: true })
+  }
+
+  async trash(fileName: string): Promise<void> {
+    try {
+      mkdirSync(this.trashDirectory, { recursive: true })
+      await rename(join(this.directory, fileName), join(this.trashDirectory, fileName))
+    } catch (error) {
+      if (!isMissing(error)) {
+        console.error(`Failed to trash goods image ${fileName}:`, error)
+      }
+    }
+  }
+
+  async restore(fileName: string): Promise<void> {
+    try {
+      mkdirSync(this.directory, { recursive: true })
+      await rename(join(this.trashDirectory, fileName), join(this.directory, fileName))
+    } catch (error) {
+      if (!isMissing(error)) {
+        console.error(`Failed to restore goods image ${fileName}:`, error)
+      }
+    }
+  }
+}
+
+function isMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === 'ENOENT'
+}

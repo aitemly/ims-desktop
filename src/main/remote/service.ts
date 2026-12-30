@@ -1,6 +1,8 @@
 import { Buffer } from 'node:buffer'
-import type { RemoteConnectionError, RemoteConnectionState, RemoteResult } from '../../shared/remote'
-import { RemoteHttpClient, type RemoteHttpClientOptions, type RemoteRequestOptions, type RemoteResponse } from './client'
+import type { RemoteConnectionError, RemoteConnectionState, RemoteResult } from '@ims/contracts'
+import { RemoteHttpClient, type RemoteHttpClientOptions } from './client'
+import type { RemoteRequester, RemoteRequestOptions } from '@ims/adapter/http'
+import { DataSourceError } from '@ims/adapter/errors'
 import type { RemoteConnectionConfig, RemoteConnectionConfigStore } from './config-store'
 import { RemoteConfigurationError, RemoteHttpError } from './errors'
 import type { RemoteSession, RemoteSessionStore } from './session-store'
@@ -16,10 +18,6 @@ const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/
 
 const MEMORY_ONLY_WARNING = '此设备无法安全保存远端会话，重启后需重新登录'
 const LOGOUT_UNCONFIRMED_WARNING = '本机已退出，服务端会话撤销未确认'
-
-export interface RemoteRequester {
-  request<T>(options: RemoteRequestOptions): Promise<RemoteResponse<T>>
-}
 
 export interface RemoteConnectionServiceOptions {
   readonly config: Pick<RemoteConnectionConfigStore, 'load' | 'save'>
@@ -133,6 +131,10 @@ export class RemoteConnectionService {
     error: null
   }
 
+  private sessionContextSeq = 0
+  private lastTrackedToken: string | null = null
+  private lastTrackedUrl: string | null = null
+
   constructor(private readonly options: RemoteConnectionServiceOptions) {
     this.createClient = options.createClient ?? ((clientOptions) => new RemoteHttpClient(clientOptions))
     this.now = options.now ?? Date.now
@@ -141,6 +143,24 @@ export class RemoteConnectionService {
   subscribe(listener: RemoteListener): () => void {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
+  }
+
+  /**
+   * 非敏感会话上下文键：serviceUrl 变化、Token 变更、会话清除/重建时序号递增。
+   * 用于按会话隔离远端适配器实例与 ETag 缓存，绝不暴露 Token 本身。
+   */
+  getSessionContextKey(): string {
+    this.trackSessionContext()
+    return `${this.config.serviceUrl}#${this.sessionContextSeq}`
+  }
+
+  private trackSessionContext(): void {
+    const token = this.options.sessions.get()?.token ?? null
+    if (token !== this.lastTrackedToken || this.config.serviceUrl !== this.lastTrackedUrl) {
+      this.sessionContextSeq += 1
+      this.lastTrackedToken = token
+      this.lastTrackedUrl = this.config.serviceUrl
+    }
   }
 
   /** 只等待本地配置与加密会话恢复；远端网络校验在后台进行，不阻塞应用启动。 */
@@ -253,7 +273,16 @@ export class RemoteConnectionService {
 
   /** 仅供主进程内部（如首次迁移编排）获取绑定当前会话的鉴权请求器；不跨 IPC */
   authenticatedClient(): RemoteRequester {
-    return this.client()
+    const key = this.getSessionContextKey()
+    const client = this.client()
+    return {
+      request: async <T>(options: RemoteRequestOptions) => {
+        if (key !== this.getSessionContextKey()) {
+          throw new DataSourceError('STALE_DATA_SOURCE', '远端会话或服务地址已变更，请重新加载')
+        }
+        return client.request<T>(options)
+      }
+    }
   }
 
   private client(): RemoteRequester {
@@ -609,6 +638,7 @@ export class RemoteConnectionService {
 
   private publish(patch: Partial<RemoteConnectionState>): void {
     this.state = { ...this.state, ...patch }
+    this.trackSessionContext()
     for (const listener of this.listeners) {
       try {
         listener(this.state)

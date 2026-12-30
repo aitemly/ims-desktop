@@ -5,14 +5,15 @@ import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { createServer } from 'vite'
+import { createTestViteServer } from './helpers/test-server.mjs'
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { createUiTestRenderer } from './helpers/ui-render.mjs'
 import { fileURLToPath } from 'node:url'
 
 let server
+let renderUi
 let databaseModule
-let runMigrations
+let assembly
 let createColorDraft
 let GoodsForm
 let GoodsTable
@@ -52,7 +53,7 @@ before(async () => {
     exposed,
     fetchImage: async (url) => new Response(await readFile(fileURLToPath(url)))
   }
-  server = await createServer({
+  server = await createTestViteServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
@@ -82,44 +83,41 @@ before(async () => {
       }
     }]
   })
-  ;({ runMigrations } = await server.ssrLoadModule('/src/main/migrations/index.ts'))
-  databaseModule = await server.ssrLoadModule('/src/main/database.ts')
+  renderUi = (await createUiTestRenderer(server)).render
+  databaseModule = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   databaseModule.initializeDatabase()
-  const authModule = await server.ssrLoadModule('/src/main/auth.ts')
-  const authService = new authModule.AuthService(databaseModule.getDatabase())
-  authModule.registerAuthHandlers(authService)
-  const settingsModule = await server.ssrLoadModule('/src/main/settings/index.ts')
-  settingsModule.registerSettingsHandlers(new settingsModule.SettingsService(databaseModule.getDatabase(), authService))
+  const { createLocalTestAssembly } = await import('./helpers/local-test-assembly.mjs')
+  const helperExports = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const localExportLoader = async (url) => {
+    if (!url || !url.startsWith('ims-image://local/')) return null
+    const fileName = url.slice('ims-image://local/'.length)
+    const bytes = await readFile(join(directory, 'goods-images', fileName)).catch(() => null)
+    return bytes ? { bytes, contentType: 'image/png' } : null
+  }
+  assembly = await createLocalTestAssembly({
+    localService: databaseModule.getDefaultLocalService(),
+    load: (p) => server.ssrLoadModule(p),
+    loadImage: localExportLoader,
+    importTemplate: helperExports.importTemplateWorkbook
+  })
+  const authService = assembly.authService
   // 默认免登录：只设置凭据、不开启登录，业务通道无需会话即可调用
   const credentials = await handlers.get('auth:set-credentials')(testEvent, {
-    username: 'admin', password: 'goods-test-password', confirmPassword: 'goods-test-password'
+    username: 'admin', password: 'test-password-12345', confirmPassword: 'test-password-12345'
   })
   assert.equal(credentials.ok, true)
   assert.equal(credentials.value.settings.auth.loginEnabled, false)
   assert.equal(credentials.value.auth.loginEnabled, false)
-  const goodsModule = await server.ssrLoadModule('/src/main/goods.ts')
-  const { DataSourceManager } = await server.ssrLoadModule('/src/main/data-source/manager.ts')
-  const { createAppMetadataDataSourcePersistence } = await server.ssrLoadModule('/src/main/data-source/store.ts')
-  const { registerDataSourceHandlers } = await server.ssrLoadModule('/src/main/data-source/ipc.ts')
-  // 与生产一致：只注入本地数据访问，远端后端保持未提供
-  const transferModule = await server.ssrLoadModule('/src/main/goods-transfer.ts')
-  const dataSourceManager = await DataSourceManager.create({
-    local: goodsModule.createLocalGoodsDataAccess(),
-    transfer: { local: transferModule.createLocalGoodsImportTransfer() },
-    persistence: createAppMetadataDataSourcePersistence()
-  })
-  goodsModule.registerGoodsHandlers(dataSourceManager)
-  registerDataSourceHandlers(dataSourceManager)
-  transferModule.registerGoodsTransferHandlers({ manager: dataSourceManager })
   await server.ssrLoadModule('/src/preload/index.ts')
-  ;({ createColorDraft } = await server.ssrLoadModule('/src/renderer/src/components/goods-drafts.ts'))
-  ;({ GoodsForm } = await server.ssrLoadModule('/src/renderer/src/components/GoodsForm.tsx'))
-  ;({ GoodsTable } = await server.ssrLoadModule('/src/renderer/src/components/GoodsTable.tsx'))
-  ;({ GoodsGrid } = await server.ssrLoadModule('/src/renderer/src/components/GoodsGrid.tsx'))
-  ;({ GoodsStockDialog } = await server.ssrLoadModule('/src/renderer/src/components/GoodsStockDialog.tsx'))
+  ;({ createColorDraft } = await server.ssrLoadModule('/apps/ui/src/components/goods-drafts.ts'))
+  ;({ GoodsForm } = await server.ssrLoadModule('/apps/ui/src/components/GoodsForm.tsx'))
+  ;({ GoodsTable } = await server.ssrLoadModule('/apps/ui/src/components/GoodsTable.tsx'))
+  ;({ GoodsGrid } = await server.ssrLoadModule('/apps/ui/src/components/GoodsGrid.tsx'))
+  ;({ GoodsStockDialog } = await server.ssrLoadModule('/apps/ui/src/components/GoodsStockDialog.tsx'))
 })
 
 after(async () => {
+  assembly?.close()
   databaseModule?.closeDatabase()
   await server?.close()
   delete globalThis.__imsGoodsTest
@@ -130,7 +128,7 @@ function call(channel, ...args) {
   return handlers.get(`goods:${channel}`)(testEvent, ...args)
 }
 
-const UI_PASSWORD = 'goods-test-password'
+const UI_PASSWORD = 'test-password-12345'
 
 /** 切换登录开关：关闭走密码确认；凭据已清除时按首次开启流程重建。 */
 async function setLoginEnabled(enabled) {
@@ -179,166 +177,6 @@ function imageFilePath(url) {
   return join(directory, 'goods-images', new URL(url).pathname.slice(1))
 }
 
-test('version 2 data survives migration with zero defaults; migrations are repeatable', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    const { up: createMetadata } = await server.ssrLoadModule('/src/main/migrations/001-create-app-metadata.ts')
-    const { up: createGoods } = await server.ssrLoadModule('/src/main/migrations/002-create-products.ts')
-    createMetadata(database)
-    createGoods(database)
-    database.exec(`
-      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (1, 'create-app-metadata', '2026-10-19'), (2, 'create-products', '2026-10-19');
-      INSERT INTO products VALUES (1, '旧货品', 'OLD-001', 'old.png', '2026-10-19', '2026-10-19');
-      INSERT INTO product_skus VALUES (1, 1, 'OLD-SKU', '红色', '#FF0000', 0);
-    `)
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    const goods = database.prepare('SELECT * FROM goods').get()
-    const color = database.prepare('SELECT * FROM goods_colors').get()
-    assert.equal(goods.name, '旧货品')
-    assert.equal(goods.image_file, 'old.png')
-    assert.equal(color.code, 'OLD-SKU')
-    for (const row of [goods, color]) {
-      assert.equal(row.unit_price_cents, 0)
-      assert.equal(row.weight, 0)
-    }
-    assert.equal(goods.volume, 0)
-    assert.equal(goods.capacity, 0)
-    assert.equal('volume' in color, false)
-    assert.equal('carton_size' in color, false)
-    assert.equal(color.stock, 0)
-    assert.equal(color.image_file, null)
-    assert.throws(() => database.prepare('UPDATE goods_colors SET stock = -1').run())
-    assert.throws(() => database.prepare('UPDATE goods_colors SET stock = 1.5').run())
-  } finally {
-    database.close()
-  }
-})
-
-test('version 3 upgrades preserve values, identifiers, constraints, foreign keys and indexes', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    database.exec('PRAGMA foreign_keys = ON')
-    const { up: createMetadata } = await server.ssrLoadModule('/src/main/migrations/001-create-app-metadata.ts')
-    const { up: createLegacyTables } = await server.ssrLoadModule('/src/main/migrations/002-create-products.ts')
-    const { up: addLegacyAttributes } = await server.ssrLoadModule('/src/main/migrations/003-add-product-attributes.ts')
-    createMetadata(database)
-    createLegacyTables(database)
-    addLegacyAttributes(database)
-    database.exec(`
-      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES
-        (1, 'create-app-metadata', '2026-10-19'),
-        (2, 'create-products', '2026-10-19'),
-        (3, 'add-product-attributes', '2026-10-19');
-      INSERT INTO products (id, name, article_number, image_file, created_at, updated_at, unit_price_cents, volume, weight)
-        VALUES (41, '历史名称', 'LEGACY-001', 'kept.png', '2026-10-18', '2026-10-19', 1299, 0.002, 0.35);
-      INSERT INTO product_skus (id, product_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight)
-        VALUES (72, 41, 'LEGACY-SKU', '绿色', '#28876C', 0, 17, 1399, 0.003, 0.45);
-    `)
-    const previousGoods = database.prepare('SELECT * FROM products').get()
-    const previousColor = database.prepare('SELECT * FROM product_skus').get()
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods').get() }, { ...previousGoods, volume: 0, capacity: 0, carton_size: '' })
-    const { product_id: legacyId, volume: removedVolume, ...previousColorFields } = previousColor
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...previousColorFields, goods_id: legacyId, image_file: null, color_hex_source: 'input', color_name_source: 'input' })
-    assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
-    const foreignKey = database.prepare('PRAGMA foreign_key_list(goods_colors)').get()
-    assert.equal(foreignKey.table, 'goods')
-    assert.equal(foreignKey.from, 'goods_id')
-    assert.equal(foreignKey.on_delete, 'CASCADE')
-    assert.ok(database.prepare('PRAGMA index_list(goods_colors)').all().some((index) => index.name === 'idx_goods_colors_goods_id'))
-    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name IN ('products', 'product_skus', 'idx_product_skus_product_id')").get().count, 0)
-    assert.throws(() => database.prepare("INSERT INTO goods (name, article_number, created_at, updated_at) VALUES ('重复', 'LEGACY-001', '', '')").run())
-    const inserted = database.prepare("INSERT INTO goods (name, article_number, created_at, updated_at) VALUES ('新货品', 'AFTER-MIGRATION', '', '')").run()
-    assert.ok(Number(inserted.lastInsertRowid) > 41)
-    database.prepare('DELETE FROM goods WHERE id = ?').run(41)
-    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM goods_colors').get().count, 0)
-  } finally {
-    database.close()
-  }
-})
-
-test('version 4 color migration preserves records, order, stock, code uniqueness and cascading deletion', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    database.exec(`
-      PRAGMA foreign_keys = ON;
-      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
-    `)
-    const legacyMigrations = [
-      ['001-create-app-metadata', 'create-app-metadata'],
-      ['002-create-products', 'create-products'],
-      ['003-add-product-attributes', 'add-product-attributes'],
-      ['004-rename-goods', 'rename-goods']
-    ]
-    for (const [index, [file, name]] of legacyMigrations.entries()) {
-      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
-      up(database)
-      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, name, '2026-10-19')
-    }
-    database.exec(`
-      INSERT INTO goods (id, name, article_number, image_file, created_at, updated_at, unit_price_cents, volume, weight)
-        VALUES (41, '历史货品', 'BEFORE-COLORS', 'retained.png', '2026-10-18', '2026-10-19', 1299, 0.002, 0.35);
-      INSERT INTO goods_skus (id, goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight) VALUES
-        (72, 41, 'LEGACY-SKU-A', '绿色', '#28876C', 3, 17, 1399, 0.003, 0.45),
-        (73, 41, 'LEGACY-SKU-B', '黑色', '#000000', 1, 3, 1499, 0.004, 0.55);
-    `)
-    const previousGoods = database.prepare('SELECT * FROM goods').get()
-    const previousColors = database.prepare('SELECT * FROM goods_skus ORDER BY sort_order').all()
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods').get() }, { ...previousGoods, volume: 0, capacity: 0, carton_size: '' })
-    assert.deepEqual(
-      database.prepare('SELECT * FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })),
-      previousColors.map((row) => ({ ...withoutPackaging(row), image_file: null, color_hex_source: 'input', color_name_source: 'input' }))
-    )
-    assert.equal(database.prepare('SELECT SUM(stock) AS stock FROM goods_colors WHERE goods_id = 41').get().stock, 20)
-    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name IN ('goods_skus', 'idx_goods_skus_goods_id')").get().count, 0)
-    assert.ok(database.prepare('PRAGMA index_list(goods_colors)').all().some((index) => index.name === 'idx_goods_colors_goods_id'))
-    assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
-    assert.throws(() => database.prepare("INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order) VALUES (41, 'LEGACY-SKU-A', '重复', '#FFFFFF', 4)").run())
-    const nextColor = database.prepare("INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order) VALUES (41, 'NEW-COLOR', '白色', '#FFFFFF', 4)").run()
-    assert.ok(Number(nextColor.lastInsertRowid) > 73)
-    database.prepare('DELETE FROM goods WHERE id = 41').run()
-    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM goods_colors').get().count, 0)
-  } finally {
-    database.close()
-  }
-})
-
-test('version 5 color image migration keeps existing colors and defaults the new field to null', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-    const files = [
-      ['001-create-app-metadata', 'create-app-metadata'],
-      ['002-create-products', 'create-products'],
-      ['003-add-product-attributes', 'add-product-attributes'],
-      ['004-rename-goods', 'rename-goods'],
-      ['005-rename-colors', 'rename-colors']
-    ]
-    for (const [index, [file, name]] of files.entries()) {
-      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
-      up(database)
-      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, name, '2026-10-19')
-    }
-    database.exec(`
-      INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '旧货品', 'BEFORE-IMAGES', '', '');
-      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, stock, unit_price_cents, volume, weight)
-        VALUES (1, 'EXISTING-COLOR', '原有颜色', '#28876C', 2, 11, 299, 0.002, 0.25);
-    `)
-    const previous = database.prepare('SELECT * FROM goods_colors').get()
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, { ...withoutPackaging(previous), image_file: null, color_hex_source: 'input', color_name_source: 'input' })
-  } finally {
-    database.close()
-  }
-})
-
 test('every goods, transfer and data source IPC channel rejects unauthenticated callers while login is enabled', async () => {
   const channels = [...handlers.keys()].filter((name) =>
     name.startsWith('goods:') || name.startsWith('goods-transfer:') || name.startsWith('dataSource:'))
@@ -346,7 +184,7 @@ test('every goods, transfer and data source IPC channel rejects unauthenticated 
   const sender = new FakeSender(2)
   const event = { sender }
   // 默认免登录：任何窗口都能调用
-  assert.ok(Array.isArray(handlers.get('goods:list')(event)))
+  assert.ok(Array.isArray(await handlers.get('goods:list')(event)))
   await setLoginEnabled(true)
   try {
     for (const channel of channels) {
@@ -354,42 +192,40 @@ test('every goods, transfer and data source IPC channel rejects unauthenticated 
     }
     const login = await handlers.get('auth:login')(event, { username: 'admin', password: UI_PASSWORD })
     assert.equal(login.ok, true)
-    assert.ok(Array.isArray(handlers.get('goods:list')(event)))
+    assert.ok(Array.isArray(await handlers.get('goods:list')(event)))
   } finally {
     await setLoginEnabled(false)
     handlers.get('auth:logout')(event)
   }
 })
 
-test('legacy images move to the goods directory and mixed directories remain readable', async () => {
-  const legacyDirectory = join(directory, 'product-images')
-  const goodsDirectory = join(directory, 'goods-images')
-  const fileName = '00000000-0000-4000-8000-000000000001.png'
-  const fallbackFile = '00000000-0000-4000-8000-000000000002.png'
-  await mkdir(legacyDirectory)
-  await writeFile(join(legacyDirectory, fileName), 'legacy-image-bytes')
-  const images = await server.ssrLoadModule('/src/main/goods-images.ts')
-  images.handleGoodsImageProtocol()
-  await assert.rejects(access(legacyDirectory))
-  assert.equal(await readFile(join(goodsDirectory, fileName), 'utf8'), 'legacy-image-bytes')
-  const handler = imageHandlers.get('ims-image')
-  assert.equal(await (await handler({ url: images.goodsImageUrl(fileName) })).text(), 'legacy-image-bytes')
-  // 畸形转义序列按普通文件名处理：命中白名单拒绝，而不是让处理器抛异常
-  assert.equal((await handler({ url: 'ims-image://local/%E0%A4%A.png' })).status, 404)
-  await mkdir(legacyDirectory)
-  await writeFile(join(legacyDirectory, fallbackFile), 'fallback-image-bytes')
-  images.handleGoodsImageProtocol()
-  assert.equal(await (await imageHandlers.get('ims-image')({ url: images.goodsImageUrl(fallbackFile) })).text(), 'fallback-image-bytes')
-  const saved = await images.saveGoodsImage('png', new TextEncoder().encode('new-image-bytes'))
-  assert.equal(await readFile(join(goodsDirectory, saved), 'utf8'), 'new-image-bytes')
-  await images.deleteGoodsImage(fallbackFile)
-  await assert.rejects(access(join(legacyDirectory, fallbackFile)))
-  await images.deleteGoodsImage(saved)
-  await assert.rejects(access(join(goodsDirectory, saved)))
+test('image protocol serves restricted bytes without creating or renaming directories', async () => {
+  const images = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const freshDir = await mkdtemp(join(tmpdir(), 'ims-proto-pure-'))
+  const pathExists = async (p) => { try { await access(p); return true } catch { return false } }
+  try {
+    const { createLocalService } = await import('@ims/local-service')
+    const freshService = createLocalService({ dataDir: freshDir })
+    freshService.initialize()
+    const targetFile = '00000000-0000-4000-8000-000000000001.png'
+    handleProtocol(images, freshService)
+    const handler = imageHandlers.get('ims-image')
+    assert.equal((await handler({ url: images.goodsImageUrl(targetFile) })).status, 404)
+    assert.equal(await pathExists(join(freshDir, 'goods-images')), false)
+    assert.equal((await handler({ url: 'ims-image://local/%E0%A4%A.png' })).status, 404)
+
+    freshService.close()
+  } finally {
+    await rm(freshDir, { recursive: true, force: true })
+  }
 })
 
+function handleProtocol(images, service) {
+  images.handleGoodsImageProtocol({ resolveLocalImage: (name) => service.readImageData({ fileName: name }) })
+}
+
 test('image protocol requires a session once password login is enabled', async () => {
-  const images = await server.ssrLoadModule('/src/main/goods-images.ts')
+  const images = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const fileName = '00000000-0000-4000-8000-000000000099.png'
   await mkdir(join(directory, 'goods-images'), { recursive: true })
   await writeFile(join(directory, 'goods-images', fileName), 'protected-image')
@@ -417,7 +253,7 @@ test('image protocol requires a session once password login is enabled', async (
 })
 
 test('image protocol routes by host without cross-source fallback and guards remote URLs', async () => {
-  const images = await server.ssrLoadModule('/src/main/goods-images.ts')
+  const images = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const localFile = '00000000-0000-4000-8000-0000000000aa.png'
   const missingLocal = '00000000-0000-4000-8000-0000000000bb.png'
   const remoteId = '22222222-2222-4222-8222-222222222222'
@@ -483,28 +319,6 @@ test('image protocol routes by host without cross-source fallback and guards rem
   }
 })
 
-test('color provenance migration preserves existing black and custom values as manual and validates source values', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images']
-    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-    for (const [index, file] of files.entries()) {
-      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
-      up(database)
-      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
-    }
-    database.exec(`INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '', 'OLD-SOURCE', '', '');
-      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, image_file) VALUES
-        (1, 'OLD-BLACK', '', '#000000', 0, 'kept.png'), (1, 'OLD-RED', '', '#FF0000', 1, NULL)`)
-    const before = database.prepare('SELECT * FROM goods_colors ORDER BY id').all()
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    assert.deepEqual(database.prepare('SELECT * FROM goods_colors ORDER BY id').all().map((row) => ({ ...row })), before.map((row) => ({ ...withoutPackaging(row), color_hex_source: 'input', color_name_source: 'auto' })))
-    assert.throws(() => database.prepare("UPDATE goods_colors SET color_hex_source = 'invalid'").run())
-  } finally { database.close() }
-})
-
-// 必须排在所有会写入撤销栈的用例之前：撤销栈是模块级共享的，这里依赖它一开始为空。
 test('undo history keeps only the most recent 100 operations', async () => {
   assert.equal((await call('undo')).ok, false, 'this test must run before any other undoable operation')
 
@@ -551,7 +365,7 @@ test('color provenance survives editing, stock updates and delete undo, includin
 })
 
 test('Excel imports preserve automatic provenance for untouched hex values and mark changed hex values as manual input', async () => {
-  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('SOURCE-IMPORT', { colors: [
     { code: 'SOURCE-IMPORT-01', colorName: '', colorHex: '#0055FF', colorHexSource: 'auto', stock: 2 }
   ] }))).goods
@@ -567,8 +381,8 @@ test('Excel imports preserve automatic provenance for untouched hex values and m
 })
 
 test('public color palette maps hex to Chinese names while preserving manually edited names', async () => {
-  const { colorNameFromHex } = await server.ssrLoadModule('/src/shared/color-names.ts')
-  const { createColorDraft, withColorHex } = await server.ssrLoadModule('/src/renderer/src/components/goods-drafts.ts')
+  const { colorNameFromHex } = await server.ssrLoadModule('/apps/ui/src/model/color-names.ts')
+  const { createColorDraft, withColorHex } = await server.ssrLoadModule('/apps/ui/src/components/goods-drafts.ts')
   assert.equal(colorNameFromHex('#000000'), '黑色')
   assert.equal(colorNameFromHex('#FFFFFF'), '白色')
   assert.equal(colorNameFromHex('#ff0000'), '红色')
@@ -588,7 +402,7 @@ test('public color palette maps hex to Chinese names while preserving manually e
 })
 
 test('automatic color names persist through updates, imports and undo; explicit name edits become manual', async () => {
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('AUTO-NAME', { colors: [{
     code: 'AUTO-NAME-01', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', colorHexSource: 'auto', stock: 2
   }] }))).goods
@@ -611,8 +425,8 @@ test('automatic color names persist through updates, imports and undo; explicit 
 
 test('Excel hex-only imports generate automatic names and preserve manual or explicit names', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { parseImport } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('HEX-NAMES', { colors: [
     { code: 'HEX-AUTO', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', stock: 1 },
     { code: 'HEX-MANUAL', colorName: '客户指定', colorNameSource: 'input', colorHex: '#FF0000', stock: 2 },
@@ -666,51 +480,6 @@ test('Excel hex-only imports generate automatic names and preserve manual or exp
       await call('remove', goods.id)
     }
   }
-})
-
-test('color name source migration preserves existing names and allows automatic filling for empty names', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images', '007-add-color-hex-source']
-    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-    for (const [index, file] of files.entries()) {
-      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
-      up(database)
-      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
-    }
-    database.exec(`INSERT INTO goods (id, name, article_number, created_at, updated_at) VALUES (1, '', 'OLD-NAMES', '', '');
-      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order) VALUES
-        (1, 'CUSTOM-NAME', '客户指定色', '#FF0000', 0), (1, 'EMPTY-NAME', '', '#000000', 1)`)
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    assert.deepEqual(database.prepare('SELECT color_name, color_name_source FROM goods_colors ORDER BY sort_order').all().map((row) => ({ ...row })), [
-      { color_name: '客户指定色', color_name_source: 'input' }, { color_name: '', color_name_source: 'auto' }
-    ])
-    assert.throws(() => database.prepare("UPDATE goods_colors SET color_name_source = 'invalid'").run())
-  } finally { database.close() }
-})
-
-test('measurement migration rounds goods and color values to four decimal places', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images', '007-add-color-hex-source', '008-add-color-name-source']
-    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-    for (const [index, file] of files.entries()) {
-      const { up } = await server.ssrLoadModule(`/src/main/migrations/${file}.ts`)
-      up(database)
-      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
-    }
-    database.exec(`
-      INSERT INTO goods (id, name, article_number, created_at, updated_at, volume, weight)
-        VALUES (1, '', 'OLD-MEASUREMENTS', '', '', 1.23456, 2.34567);
-      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, volume, weight)
-        VALUES (1, 'OLD-COLOR', '', '#000000', 0, 3.45678, 4.56789);
-    `)
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    assert.deepEqual({ ...database.prepare('SELECT volume, weight FROM goods').get() }, { volume: 0, weight: 2.3457 })
-    assert.deepEqual({ ...database.prepare('SELECT weight FROM goods_colors').get() }, { weight: 4.5679 })
-  } finally { database.close() }
 })
 
 test('color thumbnails persist, survive edits and renames, and clean up on replacement or deletion', async () => {
@@ -846,19 +615,19 @@ test('color thumbnails appear in the form and both views; plain colors keep thei
   value.colors[0].image = uploadImage()
   const created = await call('create', value)
   const noop = () => {}
-  const form = renderToStaticMarkup(createElement(GoodsForm, { goods: created.goods, onClose: noop, onSaved: noop }))
+  const form = renderUi(createElement(GoodsForm, { goods: created.goods, onClose: noop, onSaved: noop }))
   assert.match(form, /颜色缩略图/)
   assert.match(form, /aria-label="颜色缩略图说明"/)
   assert.match(form, /更换缩略图/)
   assert.match(form, /备用色值/)
   for (const View of [GoodsGrid, GoodsTable]) {
-    const html = renderToStaticMarkup(createElement(View, { goods: [created.goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
+    const html = renderUi(createElement(View, { goods: [created.goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
     assert.match(html, /class="color-swatch image zoomable"/)
     assert.match(html, /goods-thumb [a-z]+ zoomable/)
     assert.ok(html.includes(created.goods.colors[0].imageUrl))
   }
   const plain = await call('update', created.goods.id, { ...value, colors: [{ ...created.goods.colors[0], image: { kind: 'remove' } }] })
-  const html = renderToStaticMarkup(createElement(GoodsGrid, { goods: [plain.goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
+  const html = renderUi(createElement(GoodsGrid, { goods: [plain.goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
   assert.doesNotMatch(html, /class="color-swatch image"/)
   assert.match(html, /background-color:#28876C/)
   await call('remove', created.goods.id)
@@ -897,8 +666,8 @@ test('data source bridge reports local mode and refuses remote while no remote b
     { active: 'local', generation: 0, transitioning: false, availableSources: { local: true, remote: false } }
   )
   assert.equal(typeof initial.undoContextId, 'string')
-  await assert.rejects(() => api.switch({ target: 'remote' }), /远端数据暂未开放/)
-  await assert.rejects(() => api.switch({ target: 'cloud' }), /未知的数据源/)
+  await assert.rejects(() => api.switch({ target: 'remote' }), { code: 'REMOTE_DATA_UNAVAILABLE', message: '远端数据暂未开放' })
+  await assert.rejects(() => api.switch({ target: 'cloud' }), { code: 'INVALID_DATA_SOURCE', message: '未知的数据源' })
   const after = await api.getState()
   assert.equal(after.active, 'local')
   assert.equal(after.generation, initial.generation)
@@ -966,7 +735,7 @@ test('batch deletion and undo roll back the entire batch on a database error or 
 })
 
 test('batch import is atomic and rechecks previewed records at confirmation', async () => {
-  const { importGoodsBatch, validateGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch, validateGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const first = input('BATCH-001')
   const second = input('BATCH-002')
   const checked = validateGoodsBatch([first, second])
@@ -992,8 +761,8 @@ test('batch import is atomic and rechecks previewed records at confirmation', as
 
 test('Excel template imports goods packaging, validates capacity and ignores obsolete color packaging', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/src/main/goods-import.ts')
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.load(await importTemplateWorkbook())
   const sheet = workbook.getWorksheet('货品数据')
@@ -1058,7 +827,7 @@ test('Excel template imports goods packaging, validates capacity and ignores obs
 
 test('legacy Excel color packaging and volume columns are ignored', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const { parseImport } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const workbook = new ExcelJS.Workbook()
   const sheet = workbook.addWorksheet('货品数据')
   sheet.addRow(['货号', '颜色编码', '颜色色值', '货品箱规（cm）', '颜色箱规（cm）', '货品体积（cm³）', '颜色体积（cm³）'])
@@ -1072,7 +841,7 @@ test('legacy Excel color packaging and volume columns are ignored', async () => 
 })
 
 test('import upserts matched colors in place, appends new colors, preserves images and omitted colors, and skips unchanged writes', async () => {
-  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const created = await call('create', input('UPSERT', {
     image: uploadImage(), colors: ['A', 'B', 'C'].map((code, index) => ({
       code: `UPSERT-${code}`, colorName: code, colorHex: '#28876C', stock: index + 1,
@@ -1122,7 +891,7 @@ test('import upserts matched colors in place, appends new colors, preserves imag
 })
 
 test('import previews goods attribute changes and rolls back mixed updates and creates on failure', async () => {
-  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('IMPORT-UPDATE', { colors: [
     { code: 'IMPORT-UPDATE-01', colorName: '绿色', colorHex: '#28876C', stock: 2 }
   ] }))).goods
@@ -1152,8 +921,8 @@ test('import previews goods attribute changes and rolls back mixed updates and c
 
 test('partial Excel updates preserve blank or omitted fields, accept explicit zero, and retain Excel row numbers', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { parseImport } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('PARTIAL-001', { image: uploadImage(), colors: [
     { code: 'PARTIAL-01', colorName: '绿色', colorHex: '#28876C', stock: 9, unitPrice: 8.88, image: uploadImage() },
     { code: 'PARTIAL-02', colorName: '红色', colorHex: '#FF0000', stock: 4 }
@@ -1188,8 +957,8 @@ function importInspector(hex = '#FF0000') {
 
 test('Excel image import groups main pictures, previews thumbnails, generates automatic colors and skips identical reimports', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/src/main/goods-import.ts')
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { parseImport, importTemplateWorkbook } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.load(await importTemplateWorkbook())
   const sheet = workbook.getWorksheet('货品数据')
@@ -1224,7 +993,7 @@ test('Excel image import groups main pictures, previews thumbnails, generates au
 
 test('Excel image import rejects conflicting, ambiguous, misplaced, invalid and oversized pictures and image links', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const { parseImport } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   async function preview(setup, inspector = importInspector()) {
     const workbook = new ExcelJS.Workbook()
     const sheet = workbook.addWorksheet('货品数据')
@@ -1260,7 +1029,7 @@ test('Excel image import rejects conflicting, ambiguous, misplaced, invalid and 
 })
 
 test('picture-only batch updates clean replaced files, preserve omitted colors, and roll back all staged pictures on failure', async () => {
-  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch, previewGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const value = input('PICTURE-UPDATE', { image: uploadImage(), colors: [
     { code: 'PICTURE-UPDATE-A', colorName: '绿色', colorHex: '#28876C', image: uploadImage() },
     { code: 'PICTURE-UPDATE-B', colorName: '绿色', colorHex: '#28876C', image: uploadImage() }
@@ -1301,7 +1070,7 @@ test('picture-only batch updates clean replaced files, preserve omitted colors, 
 
 test('Excel image updates preserve manual sources and update only automatic values unless explicitly filled', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { parseImport } = await server.ssrLoadModule('/src/main/goods-import.ts')
+  const { parseImport } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('PICTURE-SOURCES', { colors: [
     { code: 'PICTURE-SOURCES-A', colorName: '红色', colorNameSource: 'auto', colorHex: '#FF0000', colorHexSource: 'auto' },
     { code: 'PICTURE-SOURCES-B', colorName: '指定名称', colorNameSource: 'input', colorHex: '#123456', colorHexSource: 'picker' }
@@ -1339,8 +1108,8 @@ test('Excel image updates preserve manual sources and update only automatic valu
 
 test('image import rejects unsupported cell-image archives and excessive expanded workbook or batch image size', async () => {
   const ExcelJS = (await import('exceljs')).default
-  const { validateImportArchive } = await server.ssrLoadModule('/src/main/goods-import-images.ts')
-  const { validateGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { validateImportArchive } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
+  const { validateGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   assert.throws(() => validateImportArchive(Buffer.from('bad file')), /无效/)
   assert.throws(() => validateImportArchive(Buffer.alloc(20 * 1024 * 1024 + 1)), /20 MB/)
   const workbook = new ExcelJS.Workbook()
@@ -1363,7 +1132,7 @@ test('image import rejects unsupported cell-image archives and excessive expande
 test('Excel exports selected fields with numeric cells, literal formula text and portable images', async () => {
   const ExcelJS = (await import('exceljs')).default
   const { documentWorkbook, documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
-  const { exportValue } = await server.ssrLoadModule('/src/shared/goods-transfer.ts')
+  const { exportValue } = await import('@ims/contracts')
   const created = await call('create', input('EXPORT-001', { name: '=HYPERLINK("https://example.com")' }))
   const goods = created.goods
   const fields = ['articleNumber', 'name', 'colorStock', 'colorUnitPrice', 'colorImageUrl']
@@ -1397,7 +1166,7 @@ test('Excel exports selected fields with numeric cells, literal formula text and
 test('Excel exports numeric formats and local dates that match Excel previews and PDF displays', async () => {
   const ExcelJS = (await import('exceljs')).default
   const { documentWorkbook, documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
-  const { EXPORT_FIELDS, exportValue } = await server.ssrLoadModule('/src/shared/goods-transfer.ts')
+  const { EXPORT_FIELDS, exportValue } = await import('@ims/contracts')
   const created = await call('create', input('000123', {
     colors: [{ code: '000007', colorName: '绿色', colorHex: '#28876C', stock: 7 }]
   }))
@@ -1458,7 +1227,7 @@ test('Excel exports numeric formats and local dates that match Excel previews an
 })
 
 test('PDF card titles identify goods and colors independently of selected fields and preserve preview snapshots', async () => {
-  const { prepareExportDocument } = await server.ssrLoadModule('/src/main/goods-transfer.ts')
+  const { prepareExportDocument } = (Object.assign({}, await server.ssrLoadModule('/src/main/goods-transfer.ts'), await server.ssrLoadModule('/tests/helpers/in-process-local.ts')))
   const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
   const created = await call('create', input('PDF-TITLE-001', { colors: [
     { code: 'PDF-TITLE-A', colorName: '深蓝色', colorHex: '#000080', stock: 3 },
@@ -1468,7 +1237,7 @@ test('PDF card titles identify goods and colors independently of selected fields
   const goods = created.goods
   try {
     const colorRequest = { goodsIds: [goods.id], dimension: 'color', format: 'pdf', fields: ['colorStock'] }
-    const prepared = await prepareExportDocument(colorRequest)
+    const prepared = await prepareExportDocument(colorRequest, { goods: [goods], loadImage: async () => null })
     const expectedTitles = goods.colors.map((color) => [goods.articleNumber, color.code, color.colorName].filter(Boolean).join(' · '))
     assert.deepEqual(prepared.document.cardTitles, expectedTitles)
     assert.deepEqual(prepared.document.fields, ['colorStock'])
@@ -1476,7 +1245,7 @@ test('PDF card titles identify goods and colors independently of selected fields
     assert.deepEqual([...prepared.html.matchAll(/<h2>(.*?)<\/h2>/g)].map((match) => match[1]), expectedTitles)
     assert.doesNotMatch(prepared.html, /货品资料 · \d|<dt>货号<\/dt>|<dt>颜色编码<\/dt>/)
 
-    const goodsExport = await prepareExportDocument({ ...colorRequest, dimension: 'goods', fields: ['stock'] })
+    const goodsExport = await prepareExportDocument({ ...colorRequest, dimension: 'goods', fields: ['stock'] }, { goods: [goods], loadImage: async () => null })
     assert.match(goodsExport.html, /<h2>PDF-TITLE-001<\/h2>/)
 
     const changed = await call('update', goods.id, { ...goods, image: { kind: 'keep' },
@@ -1484,7 +1253,7 @@ test('PDF card titles identify goods and colors independently of selected fields
     })
     assert.equal(changed.ok, true)
     assert.equal(documentHtml(prepared.document), prepared.html, 'saved PDF keeps the previewed titles')
-    assert.deepEqual((await prepareExportDocument({ ...colorRequest, format: 'xlsx' })).document.cardTitles, undefined)
+    assert.deepEqual((await prepareExportDocument({ ...colorRequest, format: 'xlsx' }, { goods: [goods], loadImage: async () => null })).document.cardTitles, undefined)
   } finally { await call('remove', goods.id) }
 })
 
@@ -1565,7 +1334,7 @@ test('export filenames use local time through the current minute with filesystem
 
 test('PDF presentation updates escape user text, toggle watermarks and preserve frozen goods', async () => {
   const { documentHtml } = await server.ssrLoadModule('/src/main/goods-transfer-document.ts')
-  const { decoratePdfHtml, DEFAULT_PDF_OPTIONS, normalizePdfOptions, pdfExportTime } = await server.ssrLoadModule('/src/shared/pdf-export.ts')
+  const { decoratePdfHtml, DEFAULT_PDF_OPTIONS, normalizePdfOptions, pdfExportTime } = await import('@ims/contracts')
   const document = { title: '货品资料', format: 'pdf', fields: ['articleNumber'], rows: [['KEPT-001']], exportedAt: '2026/10/21 10:20:30' }
   const original = documentHtml(document)
   assert.match(original, /<!--pdf-company-start-->遠成箱包<!--pdf-company-end-->/)
@@ -1611,7 +1380,7 @@ test('paged queries have stable ordering, complete colors, global totals and rec
     for (const goods of created) {
       database.prepare('UPDATE goods SET updated_at = ? WHERE id = ?').run('2026-10-20T00:00:00.000Z', goods.id)
     }
-    const pages = [1, 2, 3].map((page) => call('list-page', { page, pageSize: 3, keyword: ' paging- ' }))
+    const pages = await Promise.all([1, 2, 3].map((page) => call('list-page', { page, pageSize: 3, keyword: ' paging- ' })))
     assert.deepEqual(pages.map((page) => page.items.length), [3, 3, 1])
     assert.ok(pages.every((page) => page.total === 7 && page.pageSize === 3))
     assert.deepEqual(pages.flatMap((page) => page.items.map((goods) => goods.id)), created.map((goods) => goods.id).reverse())
@@ -1630,7 +1399,7 @@ test('paged queries have stable ordering, complete colors, global totals and rec
       totalValueCents: allGoods.flatMap((goods) => goods.colors).reduce((sum, color) => sum + BigInt(Math.round(color.unitPrice * 100)) * BigInt(color.stock), 0n).toString()
     })
     await call('remove', created[0].id)
-    const clamped = call('list-page', { page: 3, pageSize: 3, keyword: 'PAGING-' })
+    const clamped = await call('list-page', { page: 3, pageSize: 3, keyword: 'PAGING-' })
     assert.equal(clamped.page, 2)
     assert.equal(clamped.total, 6)
     assert.equal(clamped.items.length, 3)
@@ -1640,8 +1409,8 @@ test('paged queries have stable ordering, complete colors, global totals and rec
 })
 
 test('catalog valuation uses color prices, stays global through search and paging, and follows stock, price, deletion and undo', async () => {
-  const baseline = BigInt(call('list-page', { page: 1, pageSize: 1 }).overview.totalValueCents)
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const baseline = BigInt((await call('list-page', { page: 1, pageSize: 1 })).overview.totalValueCents)
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const value = input('VALUATION', { unitPrice: 999, colors: [
     { code: 'VALUATION-A', colorName: '红色', colorHex: '#FF0000', unitPrice: 10.01, stock: 3 },
     { code: 'VALUATION-B', colorName: '绿色', colorHex: '#00FF00', unitPrice: 0.10, stock: 7 },
@@ -1650,36 +1419,36 @@ test('catalog valuation uses color prices, stays global through search and pagin
   ] })
   const created = await call('create', value)
   assert.equal(created.ok, true)
-  const read = (keyword = '', page = 1) => BigInt(call('list-page', { page, pageSize: 1, keyword }).overview.totalValueCents) - baseline
+  const read = async (keyword = '', page = 1) => BigInt((await call('list-page', { page, pageSize: 1, keyword })).overview.totalValueCents) - baseline
   try {
-    assert.equal(read(), 3073n)
-    assert.equal(read('VALUATION'), 3073n)
-    assert.equal(read('missing-valuation'), 3073n)
-    assert.equal(read('', 2), 3073n)
+    assert.equal(await read(), 3073n)
+    assert.equal(await read('VALUATION'), 3073n)
+    assert.equal(await read('missing-valuation'), 3073n)
+    assert.equal(await read('', 2), 3073n)
     const stocks = created.goods.colors.map((color, index) => ({ id: color.id, stock: index === 0 ? 4 : color.stock }))
     assert.equal((await call('update-stock', created.goods.id, stocks)).ok, true)
-    assert.equal(read(), 4074n)
+    assert.equal(await read(), 4074n)
     assert.equal((await call('undo')).ok, true)
-    assert.equal(read(), 3073n)
+    assert.equal(await read(), 3073n)
     await importGoodsBatch([{ ...value, colors: [{ ...value.colors[0], unitPrice: 20.02 }] }])
-    assert.equal(read(), 6076n)
+    assert.equal(await read(), 6076n)
     await call('remove', created.goods.id)
-    assert.equal(read(), 0n)
+    assert.equal(await read(), 0n)
     assert.equal((await call('undo')).ok, true)
-    assert.equal(read(), 6076n)
+    assert.equal(await read(), 6076n)
   } finally { await call('remove', created.goods.id) }
 })
 
 test('catalog valuation preserves cents beyond the JavaScript safe range and SQLite integer range', async () => {
-  const baseline = BigInt(call('list-page', { page: 1, pageSize: 1 }).overview.totalValueCents)
+  const baseline = BigInt((await call('list-page', { page: 1, pageSize: 1 })).overview.totalValueCents)
   const created = await call('create', input('VALUATION-LARGE', { colors: [
     { code: 'VALUATION-LARGE-A', colorName: '', colorHex: '#000000', unitPrice: 90071992547409, stock: Number.MAX_SAFE_INTEGER }
   ] }))
   assert.equal(created.ok, true)
   try {
-    const result = call('list-page', { page: 1, pageSize: 1 }).overview.totalValueCents
+    const result = (await call('list-page', { page: 1, pageSize: 1 })).overview.totalValueCents
     assert.equal(BigInt(result) - baseline, 9007199254740900n * 9007199254740991n)
-    const { formatPriceCents } = await server.ssrLoadModule('/src/renderer/src/components/GoodsAttributes.tsx')
+    const { formatPriceCents } = await server.ssrLoadModule('/apps/ui/src/components/GoodsAttributes.tsx')
     assert.equal(formatPriceCents('0'), '0.00')
     assert.equal(formatPriceCents('10'), '0.10')
     assert.equal(formatPriceCents('123456789'), '1,234,567.89')
@@ -1698,11 +1467,11 @@ test('paged search matches names and color codes across pages and treats wildcar
   assert.equal(result.ok, true)
   try {
     for (const keyword of ['分页搜索名称', 'match-', '%_\\']) {
-      const page = call('list-page', { page: 1, pageSize: 1, keyword })
+      const page = await call('list-page', { page: 1, pageSize: 1, keyword })
       assert.equal(page.total, 1)
       assert.deepEqual(page.items, [result.goods])
     }
-    const empty = call('list-page', { page: 50, pageSize: 20, keyword: 'nonexistent-paging-search' })
+    const empty = await call('list-page', { page: 50, pageSize: 20, keyword: 'nonexistent-paging-search' })
     assert.equal(empty.total, 0)
     assert.equal(empty.page, 1)
     assert.deepEqual(empty.items, [])
@@ -1712,14 +1481,14 @@ test('paged search matches names and color codes across pages and treats wildcar
   }
 })
 
-test('paged queries validate IPC input and bound page size', () => {
+test('paged queries validate IPC input and bound page size', async () => {
   for (const query of [
     null, {}, { page: 0, pageSize: 20 }, { page: 1.5, pageSize: 20 },
     { page: Infinity, pageSize: 20 }, { page: '1', pageSize: 20 },
     { page: 1, pageSize: 0 }, { page: 1, pageSize: 101 }, { page: 1, pageSize: 2.5 },
     { page: 1, pageSize: 20, keyword: 123 }
   ]) {
-    assert.throws(() => call('list-page', query))
+    await assert.rejects(() => call('list-page', query))
   }
 })
 
@@ -1753,10 +1522,11 @@ test('new color drafts copy current defaults, start with zero stock, and keep in
 })
 
 test('carton size suggestions normalize and deduplicate all valid database values', async () => {
-  const { listCartonSizes } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { listCartonSizes } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const database = new DatabaseSync(':memory:')
   try {
-    runMigrations(database)
+    const { initializeCatalog } = await import('../packages/local-service/src/database.ts')
+    initializeCatalog(database)
     assert.deepEqual(listCartonSizes(database), [])
     const insert = database.prepare("INSERT INTO goods (name, article_number, created_at, updated_at, carton_size) VALUES ('箱规', ?, '', '', ?)")
     const sizes = ['', ' ', '75*44*74', '75*44*74', ' 75 × 44 x 74 ', '10*20*30', '2*3*4', '.5*2.1234*3',
@@ -1790,8 +1560,8 @@ test('carton size suggestions reflect creates, updates, removals and undo throug
 })
 
 test('carton sizes normalize separators and calculate rounded volumes in drafts', async () => {
-  const { normalizeCartonSize, volumeFromCartonSize } = await server.ssrLoadModule('/src/shared/goods.ts')
-  const { withCartonSize } = await server.ssrLoadModule('/src/renderer/src/components/goods-drafts.ts')
+  const { normalizeCartonSize, volumeFromCartonSize } = await import('@ims/contracts')
+  const { withCartonSize } = await server.ssrLoadModule('/apps/ui/src/components/goods-drafts.ts')
   assert.equal(normalizeCartonSize(' 75 × 44 x 74 '), '75*44*74')
   assert.equal(volumeFromCartonSize('75*44*74'), 0.2442)
   assert.equal(volumeFromCartonSize('111.11*111.11*100'), 1.2345)
@@ -1806,7 +1576,7 @@ test('carton sizes normalize separators and calculate rounded volumes in drafts'
 })
 
 test('dominant color counts visible RGB pixels, preserves black and ignores fully transparent pixels', async () => {
-  const { dominantHex } = await server.ssrLoadModule('/src/renderer/src/components/dominant-color.ts')
+  const { dominantHex } = await server.ssrLoadModule('/apps/ui/src/components/dominant-color.ts')
   assert.equal(dominantHex(new Uint8ClampedArray([
     255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0,
     200, 16, 32, 255, 0, 85, 255, 255, 200, 16, 32, 255
@@ -1878,32 +1648,6 @@ test('goods packaging derives cubic meters, ignores obsolete color fields and su
   assert.deepEqual((await call('list')).find((goods) => goods.id === blank.goods.id), blank.goods)
   await call('remove', created.goods.id)
   await call('remove', blank.goods.id)
-})
-
-test('legacy blank carton sizes preserve historical volumes until a size is provided or cleared', async () => {
-  const created = await call('create', input('CARTON-LEGACY'))
-  databaseModule.getDatabase().prepare('UPDATE goods SET carton_size = ?, volume = ? WHERE id = ?').run('', 12.5, created.goods.id)
-  const legacy = (await call('list')).find((goods) => goods.id === created.goods.id)
-  const preserved = await call('update', legacy.id, {
-    ...legacy, name: '历史体积保留', image: { kind: 'keep' }, volume: 999,
-    colors: legacy.colors.map((color) => ({ ...color, volume: 999 }))
-  })
-  assert.equal(preserved.ok, true)
-  assert.equal(preserved.goods.volume, 12.5)
-  assert.equal('volume' in preserved.goods.colors[0], false)
-  const calculated = await call('update', legacy.id, {
-    ...preserved.goods, image: { kind: 'keep' }, cartonSize: '75*44*74',
-    colors: preserved.goods.colors.map((color) => ({ ...color, cartonSize: '10*20*30' }))
-  })
-  assert.equal(calculated.goods.volume, 0.2442)
-  assert.equal('volume' in calculated.goods.colors[0], false)
-  const cleared = await call('update', legacy.id, {
-    ...calculated.goods, image: { kind: 'keep' }, cartonSize: '',
-    colors: calculated.goods.colors.map((color) => ({ ...color, cartonSize: '' }))
-  })
-  assert.equal(cleared.goods.volume, 0)
-  assert.equal('volume' in cleared.goods.colors[0], false)
-  await call('remove', legacy.id)
 })
 
 test('article numbers are required and unique, while goods names may repeat', async () => {
@@ -1993,7 +1737,7 @@ test('forms and both goods views display carton sizes and readonly computed volu
   const result = await call('create', input('RENDER', { cartonSize: '75*44*74', capacity: 5, colors: [{ code: 'RENDER-01', colorName: '绿色', colorHex: '#28876C', stock: 12, unitPrice: 0.29, cartonSize: '1*1*0.002', volume: 999, weight: 0.125 }] }))
   const goods = result.goods
   const noop = () => {}
-  const form = renderToStaticMarkup(createElement(GoodsForm, { goods, onClose: noop, onSaved: noop }))
+  const form = renderUi(createElement(GoodsForm, { goods, onClose: noop, onSaved: noop }))
   const stockInput = form.match(/<input[^>]*aria-label="货品库存"[^>]*>/)?.[0]
   assert.ok(stockInput)
   assert.match(stockInput, /readonly=""/i)
@@ -2017,13 +1761,13 @@ test('forms and both goods views display carton sizes and readonly computed volu
   assert.doesNotMatch(form, /SKU|Sku|sku/)
   assert.match(form, /aria-label="货号说明"/)
   assert.equal(form.match(/<input[^>]*class="mono"[^>]*readOnly=""/g)?.length, 2, 'edit form should freeze article number and color code')
-  const createForm = renderToStaticMarkup(createElement(GoodsForm, { goods: null, onClose: noop, onSaved: noop }))
+  const createForm = renderUi(createElement(GoodsForm, { goods: null, onClose: noop, onSaved: noop }))
   assert.match(createForm, /aria-label="货号说明"/)
   assert.equal(createForm.match(/value="0"/g)?.length, 5)
   assert.equal(createForm.match(/readOnly=""/g)?.length, 3, 'create form should have readonly stock and volume summaries')
   assert.ok(createForm.indexOf('>货号<') < createForm.indexOf('货品名称'), 'article number should be the first goods field')
   for (const View of [GoodsTable, GoodsGrid]) {
-    const html = renderToStaticMarkup(createElement(View, { goods: [goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
+    const html = renderUi(createElement(View, { goods: [goods], onEdit: noop, onManageStock: noop, onDelete: noop }))
     assert.match(html, /单价（元）/)
     assert.match(html, /箱规（cm）/)
     assert.match(html, /单箱体积（m³）/)
@@ -2094,7 +1838,7 @@ test('stock management updates only color stock and validates input and ownershi
   assert.equal(unchanged.stock, 70)
 
   const noop = () => {}
-  const html = renderToStaticMarkup(createElement(GoodsStockDialog, { goods: updated.goods, onClose: noop, onSaved: noop }))
+  const html = renderUi(createElement(GoodsStockDialog, { goods: updated.goods, onClose: noop, onSaved: noop }))
   assert.match(html, /库存管理/)
   assert.match(html, /STOCK/)
   assert.match(html, /绿色 库存/)
@@ -2212,7 +1956,7 @@ test('undo rejects stock changes after colors were edited', async () => {
 })
 
 test('stock undo rejects later edits, imports and added colors without changing newer data', async () => {
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   for (const change of ['edit', 'import', 'new-color']) {
     const articleNumber = `UNDO-STALE-${change}`
     const original = (await call('create', input(articleNumber, { colors: [
@@ -2240,7 +1984,7 @@ test('stock undo rejects later edits, imports and added colors without changing 
 })
 
 test('consecutive stock undos work after unrelated imports and no-op reimports', async () => {
-  const { importGoodsBatch } = await server.ssrLoadModule('/src/main/goods.ts')
+  const { importGoodsBatch } = await server.ssrLoadModule('/tests/helpers/in-process-local.ts')
   const original = (await call('create', input('UNDO-CHAIN', { colors: [
     { code: 'UNDO-CHAIN-A', colorName: '红色', colorHex: '#FF0000', stock: 10 }
   ] }))).goods
@@ -2299,37 +2043,9 @@ test('names are optional and article numbers and color codes freeze after creati
 })
 
 
-test('version 10 packaging migration converts cubic meters once and removes color packaging only', async () => {
-  const database = new DatabaseSync(':memory:')
-  try {
-    database.exec('PRAGMA foreign_keys = ON')
-    const files = ['001-create-app-metadata', '002-create-products', '003-add-product-attributes', '004-rename-goods', '005-rename-colors', '006-add-color-images', '007-add-color-hex-source', '008-add-color-name-source', '009-round-measurements', '010-add-carton-sizes']
-    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
-    for (const [index, file] of files.entries()) {
-      const { up } = await server.ssrLoadModule('/src/main/migrations/' + file + '.ts')
-      up(database)
-      database.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(index + 1, file, '')
-    }
-    database.exec(`INSERT INTO goods (id, name, article_number, created_at, updated_at, carton_size, volume, weight)
-      VALUES (1, '包装箱', 'PACKAGING-MIGRATION', '', '', '75*44*74', 244200, 300);
-      INSERT INTO goods_colors (goods_id, code, color_name, color_hex, sort_order, stock, carton_size, volume, weight)
-      VALUES (1, 'PACKAGING-MIGRATION-A', '红色', '#FF0000', 0, 13, '10*20*30', 6000, 12);`)
-    const color = database.prepare('SELECT * FROM goods_colors').get()
-    assert.equal(runMigrations(database), 14)
-    assert.equal(runMigrations(database), 14)
-    const goods = database.prepare('SELECT * FROM goods').get()
-    assert.equal(goods.volume, 0.2442)
-    assert.equal(goods.capacity, 0)
-    assert.equal(goods.carton_size, '75*44*74')
-    assert.equal(goods.weight, 300)
-    assert.deepEqual({ ...database.prepare('SELECT * FROM goods_colors').get() }, withoutPackaging(color))
-    assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), [])
-  } finally { database.close() }
-})
-
 test('carton counts use total goods stock, round up, handle unset capacity and follow stock undo', async () => {
-  const { cartonsForStock } = await server.ssrLoadModule('/src/shared/goods.ts')
-  const { exportValue } = await server.ssrLoadModule('/src/shared/goods-transfer.ts')
+  const { cartonsForStock } = await import('@ims/contracts')
+  const { exportValue } = await import('@ims/contracts')
   for (const [stock, capacity, count] of [[0, 0, null], [12, 0, null], [0, 12, 0], [24, 12, 2], [25, 12, 3], [1, 12, 1], [Number.MAX_SAFE_INTEGER, 2, 4503599627370496]]) {
     assert.equal(cartonsForStock(stock, capacity), count)
   }
