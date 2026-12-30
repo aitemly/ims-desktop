@@ -42,7 +42,8 @@ jobs:
           set -euo pipefail
           base_version="$(node -p "require('./package.json').version")"
 
-          if [[ "$EVENT_NAME" == "push" ]]; then
+          # workflow_dispatch 在标签 ref 上触发时同样视为正式发版（供自动打标签后显式触发使用）
+          if [[ "$EVENT_NAME" == "push" || ( "$EVENT_NAME" == "workflow_dispatch" && "$TAG_NAME" == v* ) ]]; then
             if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "::error::标签 '$TAG_NAME' 不符合正式版格式 vX.Y.Z（例如 v0.10.1）。"
               exit 1
@@ -248,7 +249,7 @@ jobs:
 
   release:
     name: 发布 GitHub Release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/tags/v')
     needs: [prepare, build]
     runs-on: ubuntu-24.04
     permissions:
