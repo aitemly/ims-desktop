@@ -84,7 +84,7 @@ jobs:
         with:
           script: |
             const tag = `v${{ steps.version.outputs.version }}`;
-            await github.rest.actions.createWorkflowDispatchEvent({
+            await github.rest.actions.createWorkflowDispatch({
               owner: context.repo.owner,
               repo: context.repo.repo,
               workflow_id: 'build-release.yml',
