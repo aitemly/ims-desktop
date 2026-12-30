@@ -9,7 +9,7 @@
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.remote-only.json && tsc --noEmit -p packages/contracts/tsconfig.json && tsc --noEmit -p packages/mock-service/tsconfig.json && tsc --noEmit -p apps/ui/tsconfig.json && tsc --noEmit -p packages/local-service/tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.remote-only.json && tsc --noEmit -p packages/contracts/tsconfig.json && tsc --noEmit -p packages/mock-service/tsconfig.json && tsc --noEmit -p apps/ui/tsconfig.json && tsc --noEmit -p packages/excel-import/tsconfig.json && tsc --noEmit -p packages/local-service/tsconfig.json",
     "test": "node --test tests/*.test.mjs packages/local-service/test/*.test.mjs",
     "test:contract": "node --test tests/remote-goods.integration.mjs",
     "test:ui": "pnpm run build && electron tests/catalog-ui.electron.cjs",
@@ -49,6 +49,7 @@
     "test:variant-isolation": "pnpm run test:boundaries && pnpm run test:pure-remote:package"
   },
   "dependencies": {
+    "@ims/excel-import": "workspace:*",
     "@lostelk/nearest-color": "1.0.4",
     "electron-updater": "6.8.11",
     "exceljs": "4.4.0",

@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { createServer as createNetServer } from 'node:net'
 import { createServer } from 'vite'
 import zlib from 'node:zlib'
+import ExcelJS from 'exceljs'
+import { IMPORT_WRITABLE_FIELDS } from '@ims/contracts'
 import { registerSharedContract } from './helpers/remote-goods-contract.mjs'
 import { createTestLocalMigrationPort } from './helpers/test-migration-port.mjs'
 
@@ -40,6 +42,9 @@ let RemoteGoodsDataAccess
 let RemoteImageResolver
 let MigrationService
 let access
+let client
+let createRemoteImportTransfer
+let importTemplateWorkbook
 
 function runDocker(args) {
   return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -125,9 +130,11 @@ before(async () => {
   })
   ;({ RemoteHttpClient } = await viteServer.ssrLoadModule('/src/main/remote/client.ts'))
   ;({ RemoteGoodsDataAccess } = await viteServer.ssrLoadModule('/packages/adapter/src/remote-goods.ts'))
+  ;({ createRemoteImportTransfer } = await viteServer.ssrLoadModule('/packages/adapter/src/remote-import.ts'))
+  ;({ importTemplateWorkbook } = await viteServer.ssrLoadModule('/packages/excel-import/src/index.ts'))
   ;({ RemoteImageResolver } = await viteServer.ssrLoadModule('/src/main/remote/image-resolver.ts'))
   ;({ MigrationService } = await viteServer.ssrLoadModule('/src/main/migration/service.ts'))
-  const client = new RemoteHttpClient({
+  client = new RemoteHttpClient({
     serviceUrl: serverUrl,
     session: { getAccessToken: () => token, clear: async () => {} },
     fetch: globalThis.fetch
@@ -159,14 +166,14 @@ after(async () => {
 function resetRemoteData() {
   runDocker([
     'exec', container, 'psql', '-U', 'ims', '-d', databaseName, '-v', 'ON_ERROR_STOP=1',
-    '-c', 'TRUNCATE migration_images, migration_chunks, migration_batches, goods_colors, goods, image_objects RESTART IDENTITY CASCADE'
+    '-c', 'TRUNCATE goods_undo_images, goods_undo_entries, import_preview_images, import_previews, export_preview_images, export_previews, migration_images, migration_chunks, migration_batches, goods_colors, goods, image_objects RESTART IDENTITY CASCADE'
   ])
 }
 
 registerSharedContract('Real ims-service RemoteGoodsDataAccess', async () => {
   resetRemoteData()
   return new RemoteGoodsDataAccess(globalThis.__imsRealContract.client)
-})
+}, { source: 'remote', supportsUndo: true })
 
 test('real service handles two-adapter optimistic conflicts and real image upload/read', async () => {
   resetRemoteData()
@@ -402,4 +409,135 @@ test('real service completes first migration end-to-end with image mapping, veri
   assert.equal(again.code, 'MIGRATION_TARGET_NOT_EMPTY')
   const finalList = await httpClient.request({ method: 'GET', path: '/api/v1/goods', query: { page: 1, pageSize: 10 } })
   assert.equal(finalList.value.total, 2)
+})
+
+
+function makeImportContext() {
+  return { source: 'remote', generation: 0, undoContextId: '33333333-3333-4333-8333-333333333333' }
+}
+
+async function makeImportWorkbook(rows, imageBuffer = null) {
+  const workbook = new ExcelJS.Workbook()
+  const sheet = workbook.addWorksheet('货品数据')
+  sheet.getRow(1).values = IMPORT_WRITABLE_FIELDS.map((field) => field.label)
+  for (const values of rows) {
+    sheet.addRow(IMPORT_WRITABLE_FIELDS.map((field) => values[field.key] ?? null))
+  }
+  if (imageBuffer) {
+    const imageId = workbook.addImage({ buffer: imageBuffer, extension: 'png' })
+    const imageColumn = IMPORT_WRITABLE_FIELDS.findIndex((field) => field.key === 'imageUrl')
+    sheet.addImage(imageId, { tl: { col: imageColumn, row: 1 }, ext: { width: 32, height: 32 } })
+  }
+  return new Uint8Array(await workbook.xlsx.writeBuffer())
+}
+
+function fakeImportInspector() {
+  return {
+    async inspect() { return { thumbnail: 'data:image/png;base64,iVBORw0KGgo=', hex: '#FF8000' } },
+    close() {}
+  }
+}
+
+test('real service remote undo restores stock and deletion through RemoteGoodsDataAccess', async () => {
+  resetRemoteData()
+  const adapter = new RemoteGoodsDataAccess(client)
+  const ctx = makeImportContext()
+  const created = await adapter.create(ctx, {
+    articleNumber: 'REAL-UNDO-1', name: 'Undo target', unitPrice: 10, cartonSize: '', capacity: 0, weight: 1,
+    image: { kind: 'keep' }, colors: [{ code: 'REAL-UNDO-C1', colorName: '黑', colorHex: '#000000', stock: 3 }]
+  })
+  assert.equal(created.ok, true)
+  const colorId = created.goods.colors[0].id
+  await adapter.updateStock(ctx, created.goods.id, [{ id: colorId, stock: 11 }])
+  assert.equal((await adapter.undo(ctx)).ok, true)
+  assert.equal((await adapter.list(ctx)).find((item) => item.id === created.goods.id).stock, 3)
+  assert.equal((await adapter.undo(ctx)).ok, false)
+  await adapter.remove(ctx, created.goods.id)
+  assert.equal((await adapter.undo(ctx)).ok, true)
+  assert.equal((await adapter.list(ctx)).some((item) => item.id === created.goods.id), true)
+})
+
+test('real service remote Excel import previews and confirms images atomically and enforces baseline and single use', async () => {
+  resetRemoteData()
+  const template = await importTemplateWorkbook()
+  assert.ok(template.byteLength > 1000, 'shared package generates valid template without local RPC')
+  const adapter = new RemoteGoodsDataAccess(client)
+  const transfer = createRemoteImportTransfer({
+    remoteService: {
+      async getState() { return { status: 'authenticated' } },
+      getSessionContextKey: () => 'real-import-session',
+      authenticatedClient: () => client
+    },
+    inspectorFactory: fakeImportInspector
+  })
+
+  const initial = await adapter.create(makeImportContext(), {
+    articleNumber: 'EXCEL-EXIST', name: 'Before import', unitPrice: 12, cartonSize: '10*20*30', capacity: 5, weight: 1,
+    image: { kind: 'keep' }, colors: [{ code: 'EXCEL-KEEP', colorName: '红', colorHex: '#AA0000', stock: 7 }]
+  })
+  assert.equal(initial.ok, true)
+  const bytes = await makeImportWorkbook([
+    { articleNumber: 'EXCEL-EXIST', name: 'After import', code: 'EXCEL-KEEP', colorHex: '#AA0000', colorStock: 12 },
+    { articleNumber: 'EXCEL-EXIST', name: 'After import', code: 'EXCEL-ADDED', colorHex: '#00AA00', colorStock: 4 },
+    { articleNumber: 'EXCEL-NEW', name: 'New item', code: 'EXCEL-NEW-C', colorHex: '#123456', colorStock: 2 }
+  ], makePng(4, 3))
+
+  const session = await transfer.previewImport(bytes)
+  assert.equal(session.preview.issues.length, 0, JSON.stringify(session.preview.issues))
+  assert.ok(session.previewHandle)
+  assert.equal(session.preview.rows.length, 3)
+  assert.deepEqual(session.preview.rows.map((row) => row.row).sort((a, b) => a - b), [2, 3, 4])
+  assert.equal(session.preview.summary.createdGoodsCount, 1)
+  assert.equal(session.preview.summary.updatedGoodsCount, 1)
+
+  const imported = await transfer.confirmImport(session.previewHandle)
+  assert.equal(imported.createdGoodsCount, 1)
+  assert.equal(imported.updatedGoodsCount, 1)
+  await assert.rejects(() => transfer.confirmImport(session.previewHandle), (error) => error.code === 'PREVIEW_EXPIRED')
+
+  const goods = await adapter.list(makeImportContext())
+  const updated = goods.find((item) => item.articleNumber === 'EXCEL-EXIST')
+  const created = goods.find((item) => item.articleNumber === 'EXCEL-NEW')
+  assert.equal(updated.name, 'After import')
+  assert.equal(updated.colors.length, 2)
+  assert.equal(updated.colors.find((color) => color.code === 'EXCEL-KEEP').stock, 12)
+  assert.ok(created)
+  const imageUrl = created.imageUrl || updated.imageUrl
+  assert.match(imageUrl, /^ims-image:\/\/remote\//)
+  const imageResponse = await fetch(`${globalThis.__imsRealContract.serverUrl}/api/v1/images/${imageUrl.split('/').pop()}`, {
+    headers: { authorization: `Bearer ${globalThis.__imsRealContract.token}` }
+  })
+  assert.equal(imageResponse.status, 200)
+
+  const conflictPreview = await transfer.previewImport(await makeImportWorkbook([
+    { articleNumber: 'EXCEL-EXIST', name: 'Baseline conflict', code: 'EXCEL-KEEP', colorHex: '#AA0000', colorStock: 99 }
+  ]))
+  const fresh = new RemoteGoodsDataAccess(client)
+  const current = (await fresh.list(makeImportContext())).find((item) => item.articleNumber === 'EXCEL-EXIST')
+  await fresh.updateStock(makeImportContext(), current.id, current.colors.map((color) => ({ id: color.id, stock: color.stock + 1 })))
+  await assert.rejects(() => transfer.confirmImport(conflictPreview.previewHandle), (error) => error.code === 'IMPORT_BASELINE_CHANGED')
+})
+
+test('real export snapshot freezes goods and selected row counts independent of later writes', async () => {
+  resetRemoteData()
+  const adapter = new RemoteGoodsDataAccess(client)
+  const first = await adapter.create(makeImportContext(), {
+    articleNumber: 'SNAP-1', name: 'Snapshot original', unitPrice: 5, cartonSize: '', capacity: 0, weight: 1,
+    image: { kind: 'keep' }, colors: [{ code: 'SNAP-1-A', colorHex: '#000000', stock: 1 }, { code: 'SNAP-1-B', colorHex: '#111111', stock: 2 }]
+  })
+  const second = await adapter.create(makeImportContext(), {
+    articleNumber: 'SNAP-2', name: 'Snapshot second', unitPrice: 6, cartonSize: '', capacity: 0, weight: 1,
+    image: { kind: 'keep' }, colors: [{ code: 'SNAP-2-A', colorHex: '#000000', stock: 3 }]
+  })
+  assert.equal(first.ok && second.ok, true)
+  const prepared = await adapter.prepareExportSnapshot(makeImportContext(), {
+    goodsIds: [first.goods.id, second.goods.id], dimension: 'color', format: 'xlsx', fields: ['articleNumber', 'code']
+  })
+  assert.equal(prepared.goods.length, 2)
+  await adapter.update(makeImportContext(), first.goods.id, {
+    articleNumber: 'SNAP-1', name: 'Changed after prepare', unitPrice: 5, cartonSize: '', capacity: 0, weight: 1,
+    image: { kind: 'keep' }, colors: first.goods.colors.map((color) => ({ ...color, image: { kind: 'keep' } }))
+  })
+  assert.equal(prepared.goods[0].name, 'Snapshot original')
+  assert.equal(prepared.goods[0].colors.length, 2)
 })

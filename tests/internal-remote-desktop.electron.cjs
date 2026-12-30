@@ -123,9 +123,23 @@ async function main() {
 
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.data-source-current').textContent.includes('远端数据')`), true)
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.catalog-content').textContent.includes('桌面本地业务行')`), false, 'local row not shown on remote source')
-      assert.equal(await window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === '批量导入').disabled`), true, 'remote import disabled in real desktop UI')
+      assert.equal(await window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === '批量导入').disabled`), false, 'remote import enabled in real desktop UI')
       const stateOnRemote = await window.webContents.executeJavaScript(`window.dataSourceApi.getState()`)
-      assert.equal(stateOnRemote.capabilities.undo, false)
+      assert.equal(stateOnRemote.capabilities.undo, true)
+      assert.equal(stateOnRemote.capabilities.importExcel, true)
+      const remoteUndoProof = await window.webContents.executeJavaScript(`(async () => {
+        const rows = await window.goodsApi.list()
+        const target = rows.find((item) => item.articleNumber === 'DUAL-001')
+        const initialStock = target.stock
+        const colorId = target.colors[0].id
+        const changed = await window.goodsApi.updateStock(target.id, [{ id: colorId, stock: initialStock + 6 }])
+        if (!changed.ok) throw new Error(changed.message)
+        const undone = await window.goodsApi.undo()
+        const after = (await window.goodsApi.list()).find((item) => item.id === target.id)
+        return { undone, initialStock, finalStock: after.stock }
+      })()`)
+      assert.equal(remoteUndoProof.undone.ok, true, JSON.stringify(remoteUndoProof))
+      assert.equal(remoteUndoProof.finalStock, remoteUndoProof.initialStock)
       assert.equal(stateOnRemote.active, 'remote')
 
       // 切回本地 → 本地数据恢复、导入能力恢复

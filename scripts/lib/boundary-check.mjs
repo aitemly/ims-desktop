@@ -26,6 +26,7 @@ export function boundaryForPath(relPath) {
   if (normalized === 'src/main/goods-transfer.ts') return 'transfer-orchestrator'
   if (normalized.startsWith('src/main/app-storage/')) return 'app-storage'
   if (normalized.startsWith('packages/local-service/')) return 'local-service'
+  if (normalized.startsWith('packages/excel-import/')) return 'excel-import'
   if (normalized.startsWith('packages/adapter/')) return 'adapter'
   if (normalized.startsWith('packages/mock-service/src/')) return 'mock-service'
   if (normalized.startsWith('apps/ui/src/') || normalized.startsWith('packages/ui/src/')) return 'ui-workspace'
@@ -150,6 +151,11 @@ export function analyzeFile(filePath, code) {
   return { filePath: relPath, imports, globalRefs, bridgeRefs, typeRefs, tripleSlashRefs }
 }
 
+function resolvedWithin(relFilePath, specifier, prefix) {
+  const resolved = resolveRelative(relFilePath, specifier)
+  return resolved !== null && resolved.startsWith(prefix)
+}
+
 function resolveRelative(relFilePath, specifier) {
   if (!specifier || !specifier.startsWith('.')) return null
   return path.posix.normalize(path.posix.join(path.posix.dirname(relFilePath), specifier))
@@ -267,6 +273,13 @@ export function checkAnalyzedFiles(analyses) {
             fail(item.kind, `app-storage 禁止依赖本地业务实现/业务迁移/旧业务库单例：${spec}`, item.line)
           }
         }
+      } else if (boundary === 'excel-import') {
+        if (isElectronImport(spec) || isReactImport(spec)) fail(item.kind, 'excel-import 禁止依赖 Electron/React：' + spec, item.line)
+        else if (spec.includes('local-service') || spec.startsWith('@ims/adapter') || spec.startsWith('src/main') || spec.startsWith('apps/')) {
+          fail(item.kind, 'excel-import 禁止依赖本地服务、远端适配器或宿主：' + spec, item.line)
+        } else if (resolveRelative(relPath, spec) && !resolvedWithin(relPath, spec, 'packages/excel-import/src/')) {
+          fail(item.kind, 'excel-import 禁止相对越界导入：' + spec, item.line)
+        }
       } else if (boundary === 'local-service') {
         if (isElectronImport(spec)) fail(item.kind, `local-service 禁止${tag} Electron：${spec}`, item.line)
         else if (isReactImport(spec)) fail(item.kind, `local-service 禁止${tag} React：${spec}`, item.line)
@@ -302,8 +315,8 @@ export function checkAnalyzedFiles(analyses) {
         else if (localTargets.has(resolved) || resolved.startsWith('src/main/migrations')) fail(item.kind, `导入导出编排禁止导入本地数据库或本地业务读写实现：${spec}`, item.line)
       } else if (boundary === 'adapter') {
         const resolvedAdapter = (resolveRelative(relPath, spec) ?? '').replace(/\.(ts|tsx)$/, '')
-        if (spec !== '@ims/contracts' && spec !== 'node:crypto' && !resolvedAdapter.startsWith('packages/adapter/src/')) {
-          fail(item.kind, `adapter 仅可引用契约、包内模块和 node:crypto：${spec}`, item.line)
+        if (spec !== '@ims/contracts' && spec !== '@ims/excel-import' && spec !== 'node:crypto' && !resolvedAdapter.startsWith('packages/adapter/src/')) {
+          fail(item.kind, `adapter 仅可引用契约、共享 Excel 导入包、包内模块和 node:crypto：${spec}`, item.line)
         }
       }
     }

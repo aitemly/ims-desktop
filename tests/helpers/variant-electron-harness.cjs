@@ -110,7 +110,9 @@ async function handleCommand(msg) {
     if (cmd === 'manager') {
       const fn = comp.dataSourceManager[args.method]
       if (typeof fn !== 'function') throw new Error(`unknown manager method ${args.method}`)
-      const value = await fn.apply(comp.dataSourceManager, args.args || [])
+      const rawArgs = args.args || []
+      const callArgs = args.method === 'previewImport' && Array.isArray(rawArgs[0]) ? [Uint8Array.from(rawArgs[0]), ...rawArgs.slice(1)] : rawArgs
+      const value = await fn.apply(comp.dataSourceManager, callArgs)
       return send(id, { ok: true, result: value === undefined ? null : value })
     }
 

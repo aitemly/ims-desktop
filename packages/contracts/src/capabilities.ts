@@ -39,5 +39,5 @@ export const LOCAL_SOURCE_CAPABILITIES: ServiceCapabilities = Object.freeze(crea
 }))
 
 export const REMOTE_SOURCE_CAPABILITIES: ServiceCapabilities = Object.freeze(createServiceCapabilities({
-  goods: true, stock: true, images: true, undo: false, importExcel: false, exportExcel: true, firstMigration: false
+  goods: true, stock: true, images: true, undo: true, importExcel: true, exportExcel: true, firstMigration: false
 }))

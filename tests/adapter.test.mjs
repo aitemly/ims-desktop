@@ -165,26 +165,18 @@ test('Task 05 four assemblies run shared routing invariants plus assembly-specif
     assert.equal(manager.supportsImport(), true)
   }
 
-  // 2. 纯远端装配（本地后端不存在）：本地调用绝不落库，撤销/导入在后台硬拒绝
+  // 2. 纯远端装配：撤销直接走远端后端；未注册导入 transfer 时导入能力关闭
   {
     const remote = fakeBackend('remote')
-    const localTransfer = fakeTransfer('local')
     const persistence = makePersistence(null)
     const manager = await DataSourceManager.create({ backends: { remote }, defaultSource: 'remote', persistence })
-    void localTransfer
     await assertActiveRoutingInvariants(manager, { remote }, 'remote')
     assert.deepEqual(manager.getState().availableSources, { local: false, remote: true })
-    assert.equal(manager.getState().capabilities.undo, false)
+    assert.equal(manager.getState().capabilities.undo, true)
     assert.equal(manager.getState().capabilities.importExcel, false)
-
-    // 远端默认不支持撤销：即便 backend 声明了 undo 方法，后台仍显式拒绝且从不调用
-    await assert.rejects(() => manager.undo(), { code: 'UNDO_UNAVAILABLE' })
-    assert.equal(remote.calls.filter((c) => c.method === 'undo').length, 0)
-    // 远端导入受限且绝不写本地
     assert.equal(manager.supportsImport(), false)
     await assert.rejects(() => manager.previewImport(new Uint8Array([1])), { code: 'REMOTE_IMPORT_UNAVAILABLE' })
     await assert.rejects(() => manager.confirmImport('b'), { code: 'REMOTE_IMPORT_UNAVAILABLE' })
-    // 本地后端缺失：即使显式切换也失败，原选择与持久化值不变
     const before = manager.getState()
     await assert.rejects(() => manager.switchSource('local'), { code: 'LOCAL_DATA_UNAVAILABLE' })
     assert.deepEqual(manager.getState(), before)
@@ -205,11 +197,13 @@ test('Task 05 four assemblies run shared routing invariants plus assembly-specif
     const switched = await manager.switchSource('remote')
     assert.equal(switched.active, 'remote')
     assert.equal(switched.generation, beforeSwitchGen + 1)
-    assert.equal(manager.getState().capabilities.undo, false)
+    assert.equal(manager.getState().capabilities.undo, true)
     const remoteList = await manager.list()
     assert.equal(remoteList[0].marker, 'REMOTE-ROW')
     assert.ok(!localList.some((item) => item.marker === 'REMOTE-ROW'))
-    await assert.rejects(() => manager.undo(), { code: 'UNDO_UNAVAILABLE' })
+    const undone = await manager.undo()
+    assert.equal(undone.ok, true)
+    assert.equal(remote.calls.filter((c) => c.method === 'undo').length, 1)
 
     await manager.switchSource('local')
     assert.equal((await manager.list())[0].marker, 'LOCAL-ROW')

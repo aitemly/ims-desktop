@@ -131,6 +131,7 @@ function priceCents(price) {
 class FakeRemoteServer {
   constructor() {
     this.goods = []
+    this.undoEntries = []
     this.images = new Map()
     this.calls = []
     this.nextGoodsId = 1
@@ -146,6 +147,7 @@ class FakeRemoteServer {
     const path = parsed.pathname.startsWith('/ims/') ? parsed.pathname.slice(4) : parsed.pathname
     const entry = { method, path, query: parsed.searchParams, headers, body: init.body }
     this.calls.push(entry)
+    this.currentUndoContext = headers.get('x-undo-context')
     if (this.failNext) {
       const failure = this.failNext
       this.failNext = null
@@ -208,13 +210,40 @@ class FakeRemoteServer {
         if (current && current.version !== item.version) return errorResponse('CONFLICT', '版本冲突', 409)
       }
       const deletedIds = []
+      const deletedItems = []
       for (const item of body.items) {
         if (this.goods.some((goods) => goods.id === item.id)) {
+          deletedItems.push(structuredClone(this.goods.find((goods) => goods.id === item.id)))
           this.goods = this.goods.filter((goods) => goods.id !== item.id)
           if (!deletedIds.includes(item.id)) deletedIds.push(item.id)
         }
       }
+      if (deletedItems.length) this.recordUndo('delete', deletedItems)
       return jsonResponse({ ok: true, value: { deletedIds } })
+    }
+
+    if (method === 'POST' && path === '/api/v1/undo') {
+      const contextId = headers.get('x-undo-context')
+      let index = -1
+      for (let i = this.undoEntries.length - 1; i >= 0; i -= 1) {
+        if (this.undoEntries[i].contextId === contextId) { index = i; break }
+      }
+      if (index < 0) return errorResponse('UNDO_EMPTY', '没有可撤销的操作', 409)
+      const [entry] = this.undoEntries.splice(index, 1)
+      if (entry.kind === 'stock') {
+        const data = entry.items[0]
+        const current = this.goods.find((goods) => goods.id === data.goodsId)
+        if (!current) return errorResponse('UNDO_CONFLICT', '货品不存在', 409)
+        for (const prev of data.previous) {
+          const color = current.colors.find((item) => item.id === prev.id)
+          if (color) color.stock = prev.stock
+        }
+        current.stock = current.colors.reduce((sum, color) => sum + color.stock, 0)
+        current.version = String(Number(current.version) + 1)
+        return jsonResponse({ ok: true, value: { summary: '已撤销库存修改' } })
+      }
+      for (const item of entry.items) this.goods.push({ ...item, version: String(Number(item.version) + 1) })
+      return jsonResponse({ ok: true, value: { summary: '已撤销删除' } })
     }
 
     const stockMatch = /^\/api\/v1\/goods\/(\d+)\/stocks$/.exec(path)
@@ -226,6 +255,7 @@ class FakeRemoteServer {
       if (body.colors.length !== current.colors.length || body.colors.some((item) => !current.colors.some((color) => color.id === item.id))) {
         return errorResponse('INVALID_INPUT', '库存集合不完整', 422)
       }
+      const previousStocks = current.colors.map((color) => ({ id: color.id, stock: color.stock }))
       const nextColors = current.colors.map((color) => ({
         ...color,
         stock: body.colors.find((item) => item.id === color.id).stock
@@ -233,6 +263,7 @@ class FakeRemoteServer {
       const changed = nextColors.some((color, index) => color.stock !== current.colors[index].stock)
       const next = apiGoods({ ...current, version: changed ? Number(current.version) + 1 : Number(current.version), colors: nextColors, updatedAt: changed ? '2026-12-24T00:01:00Z' : current.updatedAt })
       Object.assign(current, next)
+      if (changed) this.recordUndo('stock', [{ goodsId: current.id, previous: previousStocks }])
       return jsonResponse({ ok: true, value: { goods: current, changed } }, 200, { etag: `"${current.version}"` })
     }
 
@@ -247,6 +278,7 @@ class FakeRemoteServer {
       if (method === 'DELETE') {
         if (!current) return new Response(null, { status: 204 })
         if (headers.get('if-match') !== `"${current.version}"`) return errorResponse('CONFLICT', '版本冲突', 409)
+        this.recordUndo('delete', [structuredClone(current)])
         this.goods = this.goods.filter((goods) => goods.id !== id)
         return new Response(null, { status: 204 })
       }
@@ -279,6 +311,10 @@ class FakeRemoteServer {
     }
 
     return errorResponse('NOT_FOUND', `未实现 ${method} ${path}`, 404)
+  }
+
+  recordUndo(kind, items, contextId) {
+    this.undoEntries.push({ kind, items, contextId: contextId ?? this.currentUndoContext })
   }
 
   imageFromChange(change) {
@@ -406,7 +442,7 @@ function createRemoteHarness(server = new FakeRemoteServer()) {
   return { server, client, access: new RemoteGoodsDataAccess(client) }
 }
 
-registerSharedContract('RemoteGoodsDataAccess', async () => createRemoteHarness().access)
+registerSharedContract('RemoteGoodsDataAccess', async () => createRemoteHarness().access, { source: 'remote', supportsUndo: true })
 
 test('remote version cache is scoped by generation and never auto-fetches on mutation', async () => {
   const { server, client } = createRemoteHarness()
