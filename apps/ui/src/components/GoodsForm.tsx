@@ -416,7 +416,6 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
         </header>
 
         <div className="dialog-body">
-          {error && <p className="form-error" role="alert">{error}</p>}
           <fieldset className="form-fields-set" disabled={saving}>
           <section className="form-image">
             <h3 className="form-section-title field-heading">货品主图<FieldHelp label="货品主图">{`支持 PNG、JPG、WebP、GIF，不超过 ${GOODS_IMAGE_MAX_BYTES / 1024 / 1024} MB；可直接粘贴（⌘V / Ctrl+V）剪贴板中的图片。`}</FieldHelp></h3>
@@ -708,6 +707,7 @@ export function GoodsForm({ goods, onClose, onSaved }: GoodsFormProps) {
         </div>
 
         <footer className="dialog-footer">
+          {error && <p className="form-error" role="alert">{error}</p>}
           {extractingKeys.size > 0 && <span className="form-help" role="status">正在提取主色，请稍候…</span>}
           <button type="button" className="button" onClick={onClose} disabled={saving}>
             取消
