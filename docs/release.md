@@ -7,7 +7,7 @@
 - **PATCH（补丁号）**：向后兼容的缺陷修复、文案/样式微调、测试补充等，使用 `pnpm version patch`。
 - **MINOR（次版本号）**：向后兼容的新功能或较大功能迭代，使用 `pnpm version minor`；PATCH 归零。
 - **MAJOR（主版本号）**：不兼容的架构调整或数据格式变更（例如旧版本无法读取升级后的数据库、升级后不能回退旧构建等），使用 `pnpm version major`；MINOR 和 PATCH 归零。
-- 每次正式发版必须递增版本号，不允许复用或移动已推送的 `vX.Y.Z` 标签；历史发布提交使用 `chore(release): X.Y.Z` 格式。
+- 每次正式发版必须递增版本号，不允许复用或移动已推送的 `vX.Y.Z` 标签；历史发布提交使用 `chore(release): X.Y.Z` 格式。若合并到 `main` 的 PR 中版本号有变化，`auto-release-tag.yml` 会自动创建 `vX.Y.Z` 标签；标签已存在或版本号非正式版格式时工作流报错提示人工处理。
 - CI 中的测试包不修改仓库内的 `package.json`，而是通过 electron-builder 的 `-c.extraMetadata.version` 临时注入版本号。
 
 ## GitHub Actions 自动打包与发布（`.github/workflows/build-release.yml`）
@@ -20,8 +20,10 @@
    - 产出：每个平台的安装包作为 GitHub Actions Artifact 上传（保留 **7 天**），构建时固定 `--publish never`，**不发布到 GitHub Releases，也不进入正式自动更新源**；`release/*.yml` 仅随 Artifact 供下载核对。workflow 自动在 PR 下创建或更新一条评论，列出各平台产物下载链接和构建记录。
 
 2. **Release（正式版）→ 正式包**
-   - 触发时机：推送符合 `v*` 的 Git 标签。正式版标签严格为 `vX.Y.Z`（如 `v0.10.1`），且 CI 会强制校验标签版本与 `package.json` 的 `version` 完全一致，不一致直接失败。
-   - 标准发布步骤（在干净的 main 或发布分支上）：
+   - 触发方式一（自动打标签）：PR 合并到 `main` 时，`.github/workflows/auto-release-tag.yml` 对比合并前后 `package.json` 的 `version`；发生变化时校验其为正式版 `X.Y.Z` 格式、标签 `vX.Y.Z` 远端尚不存在，随后在该合并提交上推送 `vX.Y.Z` 标签，并在该标签 ref 上触发 `build-release.yml` 正式构建（因 GitHub 限制，默认 `GITHUB_TOKEN` 推送的标签不会触发 `on: push` workflow，故由工作流显式触发 `workflow_dispatch`）。
+   - 触发方式二（手动推标签）：推送符合 `v*` 的 Git 标签。正式版标签严格为 `vX.Y.Z`（如 `v0.10.1`），且 CI 会强制校验标签版本与 `package.json` 的 `version` 完全一致，不一致直接失败。
+   - 触发方式三（手动重跑标签构建）：在现有标签 ref 上手动触发 `build-release.yml`（`gh workflow run build-release.yml --ref v0.11.1`），同样按正式版流程校验版本并发布 Release；在分支 ref 上手动触发仍构建 `-dev.<run_number>` 测试包。
+   - 手动推标签的标准发布步骤（在干净的 main 或发布分支上）：
 
      ```bash
      # 1. 递增版本号（patch 可替换为 minor / major），不自动打 tag

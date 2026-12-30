@@ -1,0 +1,93 @@
+name: Auto Tag Release
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - main
+
+# 注意：使用仓库默认 GITHUB_TOKEN 推送标签不会触发 on: push(tags) 的 workflow，
+# 因此推送标签后额外通过 workflow_dispatch 在标签 ref 上显式触发 build-release.yml。
+permissions:
+  contents: write
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: auto-release-tag
+  cancel-in-progress: false
+
+jobs:
+  tag-and-release:
+    name: 检测版本号变化并打标签触发 Release
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-24.04
+    steps:
+      # 检出合并到 main 后的 merge commit（已在 main 上，非 PR 分支代码）；拉取全量历史以读取合并前提交
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+      - id: version
+        name: 对比合并前后的 package.json 版本号
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const { execFileSync } = require("node:child_process");
+            const baseSha = process.env.BASE_SHA;
+            const mergeSha = process.env.MERGE_SHA;
+            const readVersion = (ref) => JSON.parse(
+              execFileSync("git", ["show", `${ref}:package.json`], { encoding: "utf8" }),
+            ).version;
+            const before = readVersion(baseSha);
+            const after = readVersion(mergeSha);
+            console.log(`合并前版本: ${before} (${baseSha.slice(0, 7)})`);
+            console.log(`合并后版本: ${after} (${mergeSha.slice(0, 7)})`);
+            const changed = before !== after;
+            if (changed) {
+              const re = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+              if (!re.test(after)) {
+                console.error(`::error::新版本号 ${after} 不是正式版 X.Y.Z 格式，无法自动发布正式版。`);
+                process.exit(1);
+              }
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed}\nversion=${after}\n`);
+          '
+
+      - id: tag
+        name: 创建并推送版本标签
+        if: steps.version.outputs.changed == 'true'
+        env:
+          TAG_NAME: v${{ steps.version.outputs.version }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG_NAME" >/dev/null 2>&1; then
+            echo "::error::标签 $TAG_NAME 已存在于远端；按规则不复用或移动已推送标签，请先确认版本号。"
+            exit 1
+          fi
+          git tag "$TAG_NAME" "$MERGE_SHA"
+          git push origin "refs/tags/$TAG_NAME"
+          echo "已推送标签 $TAG_NAME"
+
+      - name: 触发正式 Release 构建
+        if: steps.version.outputs.changed == 'true'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const tag = `v${{ steps.version.outputs.version }}`;
+            await github.rest.actions.createWorkflowDispatchEvent({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'build-release.yml',
+              ref: tag,
+            });
+            core.notice(`已推送标签 ${tag}，并在该标签 ref 上触发 build-release.yml 正式构建`);
