@@ -1563,10 +1563,14 @@ input::placeholder {
 }
 
 .confirm-body {
-  padding: 22px 26px 6px;
+  display: flex;
+  align-items: center;
+  padding: 14px 26px;
 }
 
 .confirm-body p {
+  flex: 1;
+  min-width: 0;
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.8;

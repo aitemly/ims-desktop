@@ -1000,6 +1000,22 @@ async function main() {
     await waitFor(() => !!document.querySelector('.confirm-dialog'), 'delete confirmation dialog')
     assert.match(await evaluate(() => document.querySelector('.confirm-dialog #confirm-dialog-message').textContent), /10 件货品/)
     assert.match(await evaluate(() => document.querySelector('.confirm-dialog #confirm-dialog-message').textContent), /全部颜色/)
+    const confirmLayout = await evaluate(() => {
+      const body = document.querySelector('.confirm-dialog .confirm-body')
+      const message = body.querySelector('p')
+      const bodyBox = body.getBoundingClientRect()
+      const messageBox = message.getBoundingClientRect()
+      const style = getComputedStyle(body)
+      return {
+        display: style.display,
+        alignItems: style.alignItems,
+        topGap: messageBox.top - bodyBox.top,
+        bottomGap: bodyBox.bottom - messageBox.bottom
+      }
+    })
+    assert.equal(confirmLayout.display, 'flex', JSON.stringify(confirmLayout))
+    assert.equal(confirmLayout.alignItems, 'center', JSON.stringify(confirmLayout))
+    assert.ok(Math.abs(confirmLayout.topGap - confirmLayout.bottomGap) <= 1, JSON.stringify(confirmLayout))
     await click('取消')
     assert.equal(await evaluate(() => document.querySelector('.confirm-dialog') === null), true)
     assert.equal(await selectedCount(), 10)
