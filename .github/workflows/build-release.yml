@@ -158,9 +158,20 @@ jobs:
           # 正式发布只使用标准入口（含本地 Utility Process 子进程包 local-service-child.js）；验证包 --publish never 绝不进入正式更新源
           pnpm run build
           # 通过 extraMetadata 注入版本号，不改动工作区中的 package.json
-          pnpm exec electron-builder --${{ matrix.target }} --${{ matrix.arch }} \
-            --publish never \
-            -c.extraMetadata.version="$APP_VERSION"
+          # macOS dmgbuild 偶发无法卸载镜像（Resource busy），仅对该已知错误最多重试 3 次
+          log_file="$RUNNER_TEMP/electron-builder-${{ matrix.platform }}.log"
+          for attempt in 1 2 3; do
+            if pnpm exec electron-builder --${{ matrix.target }} --${{ matrix.arch }} \
+              --publish never \
+              -c.extraMetadata.version="$APP_VERSION" 2>&1 | tee "$log_file"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -qE "Unable to detach device cleanly|couldn't eject .*Resource busy" "$log_file"; then
+              exit 1
+            fi
+            echo "::warning::electron-builder DMG detach 失败（第 $attempt 次），15 秒后重试"
+            sleep 15
+          done
 
       - name: 上传安装包产物
         uses: actions/upload-artifact@v7
